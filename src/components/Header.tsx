@@ -4,6 +4,7 @@ import {
   ChevronDown,
   Download,
   Eye,
+  Gamepad2,
   HelpCircle,
   Languages,
   LogOut,
@@ -15,19 +16,20 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { usePreferences } from '../context/preferencesStore'
-import { formatFullDate } from '../lib/date'
 import type { WebPushStatus } from '../lib/pushService'
 import { isSupabaseConfigured } from '../lib/supabase'
-import type { SurfaceMode, UserProfile } from '../types'
+import type { AppSection, SurfaceMode, UserProfile } from '../types'
 import { DisplaySettingsPopover } from './DisplaySettingsPopover'
 import { UserAvatar } from './UserAvatar'
 
 interface HeaderProps {
   profile: UserProfile
+  activeSection: AppSection
   surfaceMode: SurfaceMode
   canInstallPwa: boolean
   socialBadgeCount: number
   webPushStatus: WebPushStatus
+  onSelectSection: (section: AppSection) => void
   onEnableWebPush: () => void
   onOpenFriendsDrawer: () => void
   onOpenOnboardingTour: () => void
@@ -40,10 +42,12 @@ interface HeaderProps {
 
 export function Header({
   profile,
+  activeSection,
   surfaceMode,
   canInstallPwa,
   socialBadgeCount,
   webPushStatus,
+  onSelectSection,
   onEnableWebPush,
   onOpenFriendsDrawer,
   onOpenOnboardingTour,
@@ -76,24 +80,45 @@ export function Header({
 
   return (
     <header className="glass-header sticky top-0 z-30 safe-top">
-      <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-1.5 px-3 sm:gap-2 sm:px-6">
-        {/* Left: Minimalist Notion-style Workspace Brand */}
-        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+      <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-1.5 px-2.5 sm:gap-2 sm:px-6">
+        {/* Left: Minimalist Notion-style Workspace Brand (click to return to Study Planner) */}
+        <button
+          id="header-brand-planner-btn"
+          type="button"
+          onClick={() => onSelectSection('planner')}
+          title={t.studyPlannerNavLabel}
+          className="flex min-w-0 shrink-0 items-center gap-1.5 rounded-xl py-1 pr-1 text-left transition hover:opacity-85 sm:gap-2 cursor-pointer"
+        >
           <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#2e483b] text-[#faf8f5] dark:bg-[#3f6f58] sm:h-8 sm:w-8">
             <BookOpen className="h-4 w-4 stroke-[2]" />
           </div>
-          <div className="flex min-w-0 items-baseline gap-2.5">
-            <span className="hidden truncate text-[13px] font-semibold tracking-tight text-[#2f3437] dark:text-[#eceeed] min-[440px]:inline sm:text-base">
-              {t.appName}
-            </span>
-            <span className="hidden text-xs text-[#6b6f76] dark:text-[#989f9c] xl:inline">
-              {formatFullDate(lang)}
-            </span>
-          </div>
-        </div>
+          <span className="hidden whitespace-nowrap text-[13px] font-semibold tracking-tight text-[#2f3437] dark:text-[#eceeed] min-[520px]:inline sm:text-base">
+            {t.appName}
+          </span>
+        </button>
 
-        {/* Right: Friends & Chat, Streak Pill, Display Settings, Help Tour (?), Language, Dark Mode, PWA Install, Profile Menu */}
+        {/* Right: Mini Game, Friends & Chat, Streak Pill, Display Settings, Help Tour (?), Language, Dark Mode, PWA Install, Profile Menu */}
         <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+          {/* Mini Game Navigation Tab */}
+          <button
+            id="header-minigame-btn"
+            type="button"
+            aria-pressed={activeSection === 'minigame'}
+            onClick={() =>
+              onSelectSection(activeSection === 'minigame' ? 'planner' : 'minigame')
+            }
+            title={t.miniGameNavLabel}
+            aria-label={t.miniGameNavLabel}
+            className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2 text-xs font-semibold transition sm:px-3 cursor-pointer ${
+              activeSection === 'minigame'
+                ? 'border-[#2e483b] bg-[#2e483b] text-white shadow-xs dark:border-[#4d9a76] dark:bg-[#3f765b] dark:text-white'
+                : 'border-amber-300/80 bg-amber-50/90 text-amber-900 hover:bg-amber-100/95 dark:border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-200 dark:hover:bg-amber-500/25'
+            }`}
+          >
+            <Gamepad2 className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden sm:inline">{t.miniGameNavLabel}</span>
+          </button>
+
           {/* Friends & LINE-style Chat Button with Red Unread Badge */}
           <button
             id="header-friends-btn"
@@ -121,7 +146,7 @@ export function Header({
             type="button"
             onClick={onOpenProfileModal}
             title={t.streakTitle(profile.streak_count, profile.longest_streak)}
-            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-amber-200/90 bg-amber-50/90 px-2 py-1 text-[11px] font-semibold text-amber-800 shadow-2xs transition hover:bg-amber-100/90 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25 sm:px-3 sm:text-sm cursor-pointer tabular-nums"
+            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-amber-200/90 bg-amber-50/90 px-1.5 py-1 text-[11px] font-semibold text-amber-800 shadow-2xs transition hover:bg-amber-100/90 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25 sm:px-3 sm:text-sm cursor-pointer tabular-nums"
           >
             <span aria-hidden="true">🔥</span>
             <span>
@@ -253,6 +278,14 @@ export function Header({
                     <span className="font-semibold text-amber-800 dark:text-amber-300 tabular-nums">
                       🔥 {profile.streak_count} ({t.menuLongestPrefix}{' '}
                       {profile.longest_streak})
+                    </span>
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between text-xs">
+                    <span className="text-[#6b6f76] dark:text-[#a4aaa7]">
+                      {t.menuCreditsLabel}
+                    </span>
+                    <span className="font-semibold text-amber-800 dark:text-amber-300 tabular-nums">
+                      🪙 {profile.credits.toLocaleString()} {t.creditsUnit}
                     </span>
                   </div>
                 </div>

@@ -7,6 +7,7 @@ export interface UserProfile {
   streak_count: number
   longest_streak: number
   study_progress: number
+  credits: number
   last_login_date: string | null
   created_at?: string
   updated_at?: string
@@ -84,6 +85,48 @@ export interface ChatMessage {
   is_read: boolean
   is_edited?: boolean
   created_at: string
+}
+
+export type AppSection = 'planner' | 'minigame'
+
+export type XoMultiplier = 1 | 2 | 3 | 5 | 10
+
+export type XoSymbol = 'X' | 'O'
+
+export type XoCell = '' | XoSymbol
+
+export type XoGameStatus = 'waiting' | 'playing' | 'finished' | 'cancelled'
+
+export type XoEndReason = 'win' | 'draw' | 'timeout' | 'forfeit' | 'cancelled'
+
+export interface XoPlayerBrief {
+  id: string
+  display_name: string
+  avatar_url?: string | null
+  friend_code?: string | null
+}
+
+export interface XoGame {
+  id: string
+  player_x_id: string
+  player_o_id: string | null
+  multiplier: XoMultiplier
+  stake: number
+  payout: number
+  board: XoCell[]
+  current_turn: XoSymbol
+  status: XoGameStatus
+  winner_id: string | null
+  winner_symbol: XoSymbol | 'DRAW' | null
+  end_reason: XoEndReason | null
+  turn_timeout_seconds: number
+  turn_started_at: string | null
+  move_count: number
+  credits_deducted: boolean
+  settled: boolean
+  created_at: string
+  updated_at: string
+  finished_at: string | null
 }
 
 export type TaskFilterStatus = 'all' | 'pending' | 'completed'

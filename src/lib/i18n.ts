@@ -323,6 +323,12 @@ export const translations = {
       'แสดงปุ่มโหมดปิดการเคลื่อนไหวในแถบตั้งค่าหลัก',
     advancedShowReduceMotionBtnDesc:
       'เมื่อเปิดใช้งาน ปุ่ม "ปิดการเคลื่อนไหว" จะแสดงในหน้าต่างตั้งค่าหน้าจอมุมบนขวา (ค่าเริ่มต้น: ซ่อนไว้)',
+    advancedVideoSoundTitle: 'เสียงวิดีโอพื้นหลัง',
+    advancedVideoSoundDesc:
+      'เปิดเสียงบรรยากาศธรรมชาติให้เข้ากับวิดีโอทั้ง 10 ฉากแบบนุ่มนวล (หยุดอัตโนมัติเมื่อปิดหรือสลับเป็นภาพนิ่ง)',
+    advancedVideoSoundVolumeLabel: 'ระดับความดังเสียงบรรยากาศ',
+    advancedVideoSoundPhotoHint:
+      'สลับพื้นหลังเป็นโหมด "วิดีโอธรรมชาติ" เพื่อฟังเสียงบรรยากาศของแต่ละฉาก',
     advancedStateOn: 'เปิดอยู่',
     advancedStateOff: 'ปิดอยู่',
     // First-Time Onboarding Tour
@@ -466,6 +472,72 @@ export const translations = {
     chatMediaVideoBadge: 'วิดีโอ HD/4K',
     chatMediaAudioBadge: 'ข้อความเสียง',
     chatMediaDocBadge: 'ไฟล์เอกสาร',
+    // Mini Game (Real-time XO & Credits)
+    miniGameNavLabel: 'มินิเกม',
+    studyPlannerNavLabel: 'แผนอ่านหนังสือ',
+    menuCreditsLabel: 'เครดิตคงเหลือ',
+    creditsUnit: 'เครดิต',
+    xoPageTitle: 'Mini Game — เกม XO ออนไลน์',
+    xoPageSubtitle:
+      'จับคู่ผู้เล่นแบบเรียลไทม์ เลือกตัวคูณเดิมพันและลุ้นรับเครดิตคูณ 2 เท่า',
+    xoBackToPlanner: 'กลับหน้า Study Planner',
+    xoYourCreditsLabel: 'เครดิตของคุณ',
+    xoChooseMultiplierTitle: 'เลือกโหมดคูณแต้มก่อนจับคู่',
+    xoChooseMultiplierDesc:
+      'ระบบจะจับคู่เฉพาะผู้เล่นที่เลือกตัวคูณเดียวกัน และหักเครดิตเมื่อจับคู่สำเร็จเท่านั้น',
+    xoEntryCostLabel: (stake: number) => `ใช้ ${stake} เครดิต`,
+    xoWinRewardLabel: (payout: number) => `ชนะได้ ${payout} เครดิต`,
+    xoInsufficientBadge: 'เครดิตไม่พอ',
+    xoInsufficientWarning: (needed: number, current: number) =>
+      `เครดิตของคุณไม่เพียงพอสำหรับโหมดนี้ (ต้องการ ${needed} เครดิต แต่มี ${current} เครดิต)`,
+    xoFindMatchBtn: 'ค้นหาคู่แข่ง',
+    xoStartingSearch: 'กำลังเชื่อมต่อ...',
+    xoRulesTitle: 'กติกาและระบบเครดิต',
+    xoRulesList: [
+      'จับคู่เฉพาะผู้เล่นออนไลน์ที่เลือกตัวคูณระดับเดียวกันแบบเรียลไทม์',
+      'หักเครดิตทั้งสองฝั่งทันทีเมื่อจับคู่สำเร็จและเริ่มเกม',
+      'ฝ่ายชนะได้รับเครดิตรางวัลเต็มจำนวน (2 เท่าของที่ลง) หากเสมอคืนเครดิตให้ทั้งสองฝั่งเต็มจำนวน',
+      'แต่ละตามีเวลาเดิน 20 วินาที หากหมดเวลาจะถูกปรับแพ้บายเพื่อป้องกันการทิ้งเกม',
+    ],
+    xoSearchingTitle: 'กำลังค้นหาคู่แข่งออนไลน์...',
+    xoSearchingSub: (multLabel: string, stake: number) =>
+      `กำลังจับคู่ผู้เล่นในโหมด ${multLabel} (ยังไม่หัก ${stake} เครดิตจนกว่าจะพบคู่แข่ง)`,
+    xoCancelSearchBtn: 'ยกเลิกการค้นหา',
+    xoCancellingSearch: 'กำลังยกเลิก...',
+    xoPreviewBotHint:
+      'โหมดทดลองบนเครื่อง: ระบบจะจำลองคู่แข่งออนไลน์ให้อัตโนมัติภายใน 2 วินาที',
+    xoYouTag: 'คุณ',
+    xoOpponentFallback: 'คู่แข่งออนไลน์',
+    xoYourTurnBanner: 'ตาของคุณแล้ว! แตะช่องว่างเพื่อวางหมาก',
+    xoOpponentTurnBanner: (name: string) => `รอ ${name} เดินหมาก...`,
+    xoTurnTimerLabel: (sec: number) => `เหลือเวลา ${sec} วินาที`,
+    xoTurnTimeoutWarning: 'ใกล้หมดเวลา! หากครบ 0 วินาทีจะแพ้บายทันที',
+    xoPoolBadge: (mult: number, stake: number, payout: number) =>
+      `โหมด ${mult}x • ลง ${stake} • ชนะรับ ${payout} 🪙`,
+    xoForfeitBtn: 'ยอมแพ้',
+    xoForfeitConfirmTitle: 'ยืนยันการยอมแพ้ในรอบนี้?',
+    xoForfeitConfirmBtn: 'ยืนยันยอมแพ้',
+    xoResultWinTitle: 'ยินดีด้วย! คุณเป็นฝ่ายชนะ 🎉',
+    xoResultWinTimeoutTitle: 'คุณชนะบาย! คู่แข่งหมดเวลาเดิน ⏱️',
+    xoResultWinForfeitTitle: 'คุณชนะ! คู่แข่งขอยอมแพ้ 🏳️',
+    xoResultLoseTitle: 'เสียดายด้วย รอบนี้คู่แข่งชนะ',
+    xoResultLoseTimeoutTitle: 'หมดเวลาเดิน (20 วินาที) คุณแพ้บาย ⏱️',
+    xoResultLoseForfeitTitle: 'คุณขอยอมแพ้ในรอบนี้',
+    xoResultDrawTitle: 'เสมอกัน! คืนเครดิตเต็มจำนวน 🤝',
+    xoCreditRewardTag: (payout: number) => `ได้รับรางวัล +${payout} เครดิต`,
+    xoCreditRefundTag: (stake: number) => `คืนเครดิต +${stake} เครดิตเต็มจำนวน`,
+    xoCreditLostTag: (stake: number) => `เสียเดิมพัน -${stake} เครดิต`,
+    xoPlayAgainBtn: 'เล่นรอบใหม่',
+    xoCellAria: (row: number, col: number, val: string) =>
+      `ช่องแถว ${row} คอลัมน์ ${col} ${val || 'ว่าง'}`,
+    xoToastMatched: (stake: number) =>
+      `จับคู่สำเร็จ! หัก ${stake} เครดิตและเริ่มเกม XO แล้ว`,
+    xoToastSearchCancelled: 'ยกเลิกการค้นหาคู่แข่งแล้ว',
+    xoErrorInsufficient: 'เครดิตของคุณไม่เพียงพอสำหรับระดับตัวคูณนี้',
+    xoErrorNotYourTurn: 'ยังไม่ถึงตาของคุณ กรุณารอคู่แข่งเดินก่อน',
+    xoErrorCellOccupied: 'ช่องนี้มีหมากวางอยู่แล้ว',
+    xoErrorSchemaNotReady:
+      'ยังไม่ได้รันคำสั่ง SQL สร้างตาราง xo_games และคอลัมน์ credits ใน Supabase',
   },
   en: {
     pageTitle: 'Study Planner — Minimalist Study & Daily Habits',
@@ -770,6 +842,12 @@ export const translations = {
       'Show Reduce Motion button in main Display Settings',
     advancedShowReduceMotionBtnDesc:
       'When enabled, the "Reduce Motion" button appears in the top-right Display Settings menu (default: hidden).',
+    advancedVideoSoundTitle: 'Background Video Sound',
+    advancedVideoSoundDesc:
+      'Play gentle ambient nature soundscapes matching all 10 background videos (auto-stops when off or in still-photo mode).',
+    advancedVideoSoundVolumeLabel: 'Ambient Volume',
+    advancedVideoSoundPhotoHint:
+      'Switch background mode to "Ambient Video" to hear each scene’s matching nature soundscape.',
     advancedStateOn: 'On',
     advancedStateOff: 'Off',
     // First-Time Onboarding Tour
@@ -915,6 +993,73 @@ export const translations = {
     chatMediaVideoBadge: 'HD/4K Video',
     chatMediaAudioBadge: 'Voice Note',
     chatMediaDocBadge: 'Document',
+    // Mini Game (Real-time XO & Credits)
+    miniGameNavLabel: 'Mini Game',
+    studyPlannerNavLabel: 'Study Planner',
+    menuCreditsLabel: 'Credits',
+    creditsUnit: 'Credits',
+    xoPageTitle: 'Mini Game — Real-time XO',
+    xoPageSubtitle:
+      'Match online in real time, pick your multiplier, and win 2x credits',
+    xoBackToPlanner: 'Back to Study Planner',
+    xoYourCreditsLabel: 'Your Credits',
+    xoChooseMultiplierTitle: 'Choose Multiplier Before Matchmaking',
+    xoChooseMultiplierDesc:
+      'Matches only players on the same multiplier. Credits are deducted only once matched.',
+    xoEntryCostLabel: (stake: number) => `Entry: ${stake} Credits`,
+    xoWinRewardLabel: (payout: number) => `Win: ${payout} Credits`,
+    xoInsufficientBadge: 'Not enough',
+    xoInsufficientWarning: (needed: number, current: number) =>
+      `Insufficient credits for this tier (requires ${needed} credits, you have ${current}).`,
+    xoFindMatchBtn: 'Find Match',
+    xoStartingSearch: 'Connecting...',
+    xoRulesTitle: 'Rules & Credits',
+    xoRulesList: [
+      'Matches only online players selecting the exact same multiplier tier in real time.',
+      'Entry credits are deducted from both players once matched and the game starts.',
+      'Winner earns the full 2x credit payout; on a Draw, both players receive a full refund.',
+      'Each turn has a 20-second timer — running out of time triggers an automatic forfeit.',
+    ],
+    xoSearchingTitle: 'Searching for an Opponent...',
+    xoSearchingSub: (multLabel: string, stake: number) =>
+      `Matching a player in ${multLabel} tier (${stake} credits deducted only once matched)`,
+    xoCancelSearchBtn: 'Cancel Search',
+    xoCancellingSearch: 'Cancelling...',
+    xoPreviewBotHint:
+      'Local Preview Mode: a simulated online opponent will join automatically within 2 seconds.',
+    xoYouTag: 'You',
+    xoOpponentFallback: 'Online Opponent',
+    xoYourTurnBanner: 'Your turn! Tap any empty square',
+    xoOpponentTurnBanner: (name: string) => `Waiting for ${name}’s move...`,
+    xoTurnTimerLabel: (sec: number) => `${sec}s left`,
+    xoTurnTimeoutWarning:
+      'Almost out of time! Hitting 0s results in an automatic forfeit.',
+    xoPoolBadge: (mult: number, stake: number, payout: number) =>
+      `${mult}x Tier • Entry ${stake} • Win ${payout} 🪙`,
+    xoForfeitBtn: 'Forfeit',
+    xoForfeitConfirmTitle: 'Forfeit this match?',
+    xoForfeitConfirmBtn: 'Confirm Forfeit',
+    xoResultWinTitle: 'Victory! You Won 🎉',
+    xoResultWinTimeoutTitle: 'Victory by Timeout! ⏱️',
+    xoResultWinForfeitTitle: 'Victory! Opponent Forfeited 🏳️',
+    xoResultLoseTitle: 'Defeat — Opponent Won',
+    xoResultLoseTimeoutTitle: 'Time Expired (20s) — Auto Forfeit ⏱️',
+    xoResultLoseForfeitTitle: 'You Forfeited This Match',
+    xoResultDrawTitle: 'It’s a Draw! Full Credit Refund 🤝',
+    xoCreditRewardTag: (payout: number) => `Earned +${payout} Credits`,
+    xoCreditRefundTag: (stake: number) => `Full Refund +${stake} Credits`,
+    xoCreditLostTag: (stake: number) => `Entry Stake -${stake} Credits`,
+    xoPlayAgainBtn: 'Play Again',
+    xoCellAria: (row: number, col: number, val: string) =>
+      `Row ${row} Column ${col} ${val || 'empty'}`,
+    xoToastMatched: (stake: number) =>
+      `Match found! Deducted ${stake} credits — game on!`,
+    xoToastSearchCancelled: 'Matchmaking cancelled',
+    xoErrorInsufficient: 'Not enough credits for this multiplier tier',
+    xoErrorNotYourTurn: 'Not your turn yet — please wait for your opponent',
+    xoErrorCellOccupied: 'That square is already occupied',
+    xoErrorSchemaNotReady:
+      'Please run the XO Mini Game SQL schema in Supabase SQL Editor first',
   },
 } as const
 

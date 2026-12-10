@@ -17,6 +17,7 @@ import {
   DEFAULT_BG_BRIGHTNESS,
   DEFAULT_CARD_OPACITY,
   DEFAULT_VIDEO_QUALITY,
+  DEFAULT_VIDEO_SOUND_VOLUME,
   MAX_BG_BRIGHTNESS,
   MIN_BG_BRIGHTNESS,
   PreferencesContext,
@@ -28,6 +29,8 @@ const LANG_STORAGE_KEY = 'study_planner_lang_v1'
 const BG_MODE_STORAGE_KEY = 'study_planner_bg_mode_v1'
 const LAST_ACTIVE_BG_MODE_KEY = 'study_planner_last_active_bg_mode_v1'
 const SHOW_REDUCE_MOTION_BTN_KEY = 'study_planner_show_reduce_motion_btn_v1'
+const VIDEO_SOUND_ENABLED_KEY = 'study_planner_video_sound_enabled_v1'
+const VIDEO_SOUND_VOLUME_KEY = 'study_planner_video_sound_volume_v1'
 const VIDEO_ID_STORAGE_KEY = 'study_planner_ambient_video_id_v1'
 const VIDEO_QUALITY_STORAGE_KEY = 'study_planner_ambient_video_quality_v1'
 const BG_BRIGHTNESS_STORAGE_KEY = 'study_planner_bg_brightness_v2'
@@ -85,8 +88,30 @@ function getInitialShowReduceMotionInMainSettings(): boolean {
   } catch {
     // ignore storage access issues
   }
-  // Default: OFF (hidden from main Display Settings bar)
   return false
+}
+
+function getInitialVideoSoundEnabled(): boolean {
+  try {
+    return window.localStorage.getItem(VIDEO_SOUND_ENABLED_KEY) === 'true'
+  } catch {
+    // ignore storage access issues
+  }
+  // Default OFF so opening the app never startles the user with sudden sound
+  return false
+}
+
+function getInitialVideoSoundVolume(): number {
+  try {
+    const raw = window.localStorage.getItem(VIDEO_SOUND_VOLUME_KEY)
+    if (raw !== null) {
+      const parsed = Number(raw)
+      if (!Number.isNaN(parsed)) return clamp(parsed, 0, 100)
+    }
+  } catch {
+    // ignore storage access issues
+  }
+  return DEFAULT_VIDEO_SOUND_VOLUME
 }
 
 function getInitialVideoId(): string {
@@ -154,6 +179,12 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     showReduceMotionInMainSettings,
     setShowReduceMotionInMainSettingsState,
   ] = useState<boolean>(getInitialShowReduceMotionInMainSettings)
+  const [videoSoundEnabled, setVideoSoundEnabledState] = useState<boolean>(
+    getInitialVideoSoundEnabled,
+  )
+  const [videoSoundVolume, setVideoSoundVolumeState] = useState<number>(
+    getInitialVideoSoundVolume,
+  )
   const [selectedVideoId, setSelectedVideoIdState] =
     useState<string>(getInitialVideoId)
   const [videoQuality, setVideoQualityState] = useState<VideoQuality>(
@@ -219,6 +250,28 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       // ignore storage errors
     }
   }, [showReduceMotionInMainSettings])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        VIDEO_SOUND_ENABLED_KEY,
+        String(videoSoundEnabled),
+      )
+    } catch {
+      // ignore storage errors
+    }
+  }, [videoSoundEnabled])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        VIDEO_SOUND_VOLUME_KEY,
+        String(videoSoundVolume),
+      )
+    } catch {
+      // ignore storage errors
+    }
+  }, [videoSoundVolume])
 
   useEffect(() => {
     try {
@@ -304,6 +357,14 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     setShowReduceMotionInMainSettingsState(show)
   }, [])
 
+  const setVideoSoundEnabled = useCallback((enabled: boolean) => {
+    setVideoSoundEnabledState(enabled)
+  }, [])
+
+  const setVideoSoundVolume = useCallback((value: number) => {
+    setVideoSoundVolumeState(clamp(value, 0, 100))
+  }, [])
+
   const setSelectedVideoId = useCallback((id: string) => {
     if (AMBIENT_NATURE_VIDEOS.some((v) => v.id === id)) {
       setSelectedVideoIdState(id)
@@ -349,6 +410,10 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       setReduceMotion,
       showReduceMotionInMainSettings,
       setShowReduceMotionInMainSettings,
+      videoSoundEnabled,
+      setVideoSoundEnabled,
+      videoSoundVolume,
+      setVideoSoundVolume,
       selectedVideoId,
       setSelectedVideoId,
       selectRandomVideo,
@@ -372,6 +437,10 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       setReduceMotion,
       showReduceMotionInMainSettings,
       setShowReduceMotionInMainSettings,
+      videoSoundEnabled,
+      setVideoSoundEnabled,
+      videoSoundVolume,
+      setVideoSoundVolume,
       selectedVideoId,
       setSelectedVideoId,
       selectRandomVideo,

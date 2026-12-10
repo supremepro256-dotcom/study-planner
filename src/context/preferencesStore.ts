@@ -7,6 +7,7 @@ export const MIN_BG_BRIGHTNESS = 50
 export const MAX_BG_BRIGHTNESS = 150
 export const DEFAULT_CARD_OPACITY = 70
 export const DEFAULT_VIDEO_QUALITY: VideoQuality = '1080p'
+export const DEFAULT_VIDEO_SOUND_VOLUME = 45
 
 export interface PreferencesContextValue {
   theme: ThemeMode
@@ -24,6 +25,10 @@ export interface PreferencesContextValue {
   setReduceMotion: (enabled: boolean) => void
   showReduceMotionInMainSettings: boolean
   setShowReduceMotionInMainSettings: (show: boolean) => void
+  videoSoundEnabled: boolean
+  setVideoSoundEnabled: (enabled: boolean) => void
+  videoSoundVolume: number
+  setVideoSoundVolume: (value: number) => void
   selectedVideoId: string
   setSelectedVideoId: (id: string) => void
   selectRandomVideo: () => void

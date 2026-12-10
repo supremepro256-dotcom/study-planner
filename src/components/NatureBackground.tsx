@@ -9,6 +9,12 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { usePreferences } from '../context/preferencesStore'
+import {
+  setAmbientVideoVolume,
+  startAmbientVideoSound,
+  stopAmbientVideoSound,
+  unlockAmbientVideoAudio,
+} from '../lib/ambientAudioEngine'
 import { getAmbientVideoById, getAmbientVideoUrl } from '../lib/ambientVideos'
 import {
   NATURE_BACKGROUNDS,
@@ -34,6 +40,8 @@ export function NatureBackground({
     backgroundMode,
     selectedVideoId,
     videoQuality,
+    videoSoundEnabled,
+    videoSoundVolume,
     backgroundBrightness,
   } = usePreferences()
 
@@ -54,6 +62,11 @@ export function NatureBackground({
   )
   const [failedPosterUrl, setFailedPosterUrl] = useState<string>('')
   const videoRef = useRef<HTMLVideoElement>(null)
+  const videoSoundVolumeRef = useRef(videoSoundVolume)
+
+  useEffect(() => {
+    videoSoundVolumeRef.current = videoSoundVolume
+  }, [videoSoundVolume])
 
   const isPrimaryFailed = Boolean(failedVideoUrls[primaryVideoUrl])
   const shouldFallbackTo1080p =
@@ -149,6 +162,52 @@ export function NatureBackground({
     preloader.decoding = 'async'
     preloader.src = nextBackground.url
   }, [nextBackground, background.url, backgroundMode])
+
+  // Sync procedural theme-matched ambient nature soundscape with active video scene
+  useEffect(() => {
+    if (backgroundMode !== 'video' || !videoSoundEnabled) {
+      stopAmbientVideoSound(false)
+      return
+    }
+
+    if (!document.hidden) {
+      startAmbientVideoSound(activeVideo.id, videoSoundVolumeRef.current)
+    }
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        stopAmbientVideoSound(true)
+      } else {
+        startAmbientVideoSound(activeVideo.id, videoSoundVolumeRef.current)
+      }
+    }
+
+    const handleUnlock = () => unlockAmbientVideoAudio()
+
+    document.addEventListener('visibilitychange', handleVisibility)
+    window.addEventListener('pointerdown', handleUnlock, { once: true })
+    window.addEventListener('keydown', handleUnlock, { once: true })
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility)
+      window.removeEventListener('pointerdown', handleUnlock)
+      window.removeEventListener('keydown', handleUnlock)
+    }
+  }, [backgroundMode, videoSoundEnabled, activeVideo.id])
+
+  // Smooth live volume updates without recreating the soundscape
+  useEffect(() => {
+    if (backgroundMode === 'video' && videoSoundEnabled) {
+      setAmbientVideoVolume(videoSoundVolume)
+    }
+  }, [backgroundMode, videoSoundEnabled, videoSoundVolume])
+
+  // Stop ambient sound cleanly on unmount
+  useEffect(() => {
+    return () => {
+      stopAmbientVideoSound(true)
+    }
+  }, [])
 
   // Ensure smooth muted autoplay & pause when tab is hidden to save battery
   useEffect(() => {

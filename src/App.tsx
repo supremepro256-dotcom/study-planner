@@ -12,6 +12,7 @@ import { EditProfileModal } from './components/EditProfileModal'
 import { EditTaskModal } from './components/EditTaskModal'
 import { FriendsChatDrawer } from './components/FriendsChatDrawer'
 import { Header } from './components/Header'
+import { MiniGameView } from './components/MiniGameView'
 import {
   NATURE_BACKGROUNDS,
   NatureBackground,
@@ -23,6 +24,7 @@ import { TaskList } from './components/TaskList'
 import { ToastContainer } from './components/Toast'
 import { usePreferences } from './context/preferencesStore'
 import { usePwaInstall } from './hooks/usePwaInstall'
+import { unlockAmbientVideoAudio } from './lib/ambientAudioEngine'
 import {
   createUserDailyHabit,
   createUserTask,
@@ -76,7 +78,9 @@ import {
   unsendChatMessage,
 } from './lib/socialService'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
+import { subscribeToProfileCredits } from './lib/xoGameService'
 import type {
+  AppSection,
   ChatMessage,
   DailyHabit,
   FriendProfile,
@@ -150,6 +154,7 @@ export function App() {
   const [editingTask, setEditingTask] = useState<StudyTask | null>(null)
   const [profileModalOpen, setProfileModalOpen] = useState(false)
   const [advancedSettingsOpen, setAdvancedSettingsOpen] = useState(false)
+  const [activeSection, setActiveSection] = useState<AppSection>('planner')
   const [onboardingOpen, setOnboardingOpen] = useState(false)
   const [toasts, setToasts] = useState<ToastMessage[]>([])
 
@@ -205,11 +210,12 @@ export function App() {
     tRef.current = t
   }, [t])
 
-  // Unlock Web Audio contexts (chat + Pomodoro) on first user gesture for iOS Safari / Android Chrome
+  // Unlock Web Audio contexts (chat + Pomodoro + ambient video sound) on first user gesture
   useEffect(() => {
     const unlock = () => {
       unlockNotificationAudio()
       unlockPomodoroAudio()
+      unlockAmbientVideoAudio()
     }
     window.addEventListener('pointerdown', unlock, { once: true })
     window.addEventListener('keydown', unlock, { once: true })
@@ -397,6 +403,7 @@ export function App() {
           setChatToasts([])
           setFriendsDrawerOpen(false)
           setOnboardingOpen(false)
+          setActiveSection('planner')
           setSelectedSubject('ทั้งหมด')
         } else if (event === 'SIGNED_IN' && session?.user) {
           void syncSupabaseProfile(session.user)
@@ -659,6 +666,26 @@ export function App() {
     }
   }, [activeUserId, refreshFriendRelations, pushChatToast, addToast])
 
+  // Real-time Credits sync (updates profile.credits immediately when XO matches start or settle)
+  useEffect(() => {
+    if (!activeUserId) return
+    return subscribeToProfileCredits(activeUserId, (nextCredits) => {
+      setProfile((prev) =>
+        prev && prev.credits !== nextCredits
+          ? { ...prev, credits: nextCredits }
+          : prev,
+      )
+    })
+  }, [activeUserId])
+
+  const handleCreditsUpdated = useCallback((nextCredits: number) => {
+    setProfile((prev) =>
+      prev && prev.credits !== nextCredits
+        ? { ...prev, credits: nextCredits }
+        : prev,
+    )
+  }, [])
+
   const handleToggleSurfaceMode = () => {
     setSurfaceMode((prev) => {
       const next: SurfaceMode = prev === 'glass' ? 'solid' : 'glass'
@@ -776,6 +803,7 @@ export function App() {
     streakNotice?: string | null,
   ) => {
     setProfile(authedProfile)
+    setActiveSection('planner')
     setSelectedSubject('ทั้งหมด')
     if (!hasSeenOnboardingTour()) {
       setOnboardingOpen(true)
@@ -806,6 +834,7 @@ export function App() {
       setChatToasts([])
       setFriendsDrawerOpen(false)
       setOnboardingOpen(false)
+      setActiveSection('planner')
       setSelectedSubject('ทั้งหมด')
       addToast(t.toastSignedOut, 'info')
     } catch (err) {
@@ -1207,10 +1236,12 @@ export function App() {
         <div className="flex min-h-dvh flex-col">
           <Header
             profile={profile}
+            activeSection={activeSection}
             surfaceMode={surfaceMode}
             canInstallPwa={canInstall}
             socialBadgeCount={socialBadgeCount}
             webPushStatus={webPushStatus}
+            onSelectSection={setActiveSection}
             onEnableWebPush={handleEnableWebPush}
             onOpenFriendsDrawer={handleOpenFriendsDrawer}
             onOpenOnboardingTour={() => setOnboardingOpen(true)}
@@ -1222,96 +1253,108 @@ export function App() {
           />
 
           <main className="mx-auto w-full max-w-5xl flex-1 space-y-5 px-4 py-6 sm:px-6 sm:py-8 safe-bottom">
-            {/* Notion-style Minimalist Page Title Strip (always readable over any bright or dark sky) */}
-            <div className="animate-fade-up glass-panel flex flex-col justify-between gap-2 rounded-2xl px-5 py-4 sm:flex-row sm:items-center">
-              <div>
-                <p className="text-xs font-medium text-[#4b5258] dark:text-neutral-300 xl:hidden">
-                  {formatFullDate(lang)}
-                </p>
-                <h1 className="text-xl font-semibold tracking-tight text-[#1e2326] dark:text-neutral-100 sm:text-2xl">
-                  {getGreeting(lang)}, {profile.display_name}
-                </h1>
-                <p className="mt-0.5 text-xs text-[#4b5258] dark:text-neutral-300 sm:text-sm">
-                  {t.subtitleFocus}
-                </p>
-              </div>
-
-              {!isSupabaseConfigured && (
-                <span className="self-start rounded-full border border-[#1e2326]/12 bg-white/60 px-3 py-1 text-[11px] font-medium text-[#3b4248] backdrop-blur-md dark:border-white/15 dark:bg-white/[0.08] dark:text-neutral-200 sm:self-auto">
-                  {t.previewModeBadge}
-                </span>
-              )}
-            </div>
-
-            {/* Digital Clock & Background Study Timer Widget */}
-            <div className="animate-fade-up">
-              <ClockTimerCard
+            {activeSection === 'minigame' ? (
+              <MiniGameView
+                profile={profile}
                 surfaceMode={surfaceMode}
-                onPomodoroComplete={handlePomodoroComplete}
+                onBackToPlanner={() => setActiveSection('planner')}
+                onCreditsUpdated={handleCreditsUpdated}
+                onNotify={addToast}
               />
-            </div>
+            ) : (
+              <>
+                {/* Notion-style Minimalist Page Title Strip (always readable over any bright or dark sky) */}
+                <div className="animate-fade-up glass-panel flex flex-col justify-between gap-2 rounded-2xl px-5 py-4 sm:flex-row sm:items-center">
+                  <div>
+                    <p className="text-xs font-medium text-[#4b5258] dark:text-neutral-300">
+                      {formatFullDate(lang)}
+                    </p>
+                    <h1 className="text-xl font-semibold tracking-tight text-[#1e2326] dark:text-neutral-100 sm:text-2xl">
+                      {getGreeting(lang)}, {profile.display_name}
+                    </h1>
+                    <p className="mt-0.5 text-xs text-[#4b5258] dark:text-neutral-300 sm:text-sm">
+                      {t.subtitleFocus}
+                    </p>
+                  </div>
 
-            {/* Mobile PWA Install Banner */}
-            {canInstall && (
-              <div className="glass-panel flex items-center justify-between gap-3 rounded-2xl px-4 py-3 sm:hidden">
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-[#2f3437] dark:text-[#eceeed]">
-                    {t.installBannerTitle}
-                  </p>
-                  <p className="text-[11px] text-[#6b6f76] dark:text-[#a4aaa7]">
-                    {t.installBannerSub}
-                  </p>
+                  {!isSupabaseConfigured && (
+                    <span className="self-start rounded-full border border-[#1e2326]/12 bg-white/60 px-3 py-1 text-[11px] font-medium text-[#3b4248] backdrop-blur-md dark:border-white/15 dark:bg-white/[0.08] dark:text-neutral-200 sm:self-auto">
+                      {t.previewModeBadge}
+                    </span>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  onClick={handleInstallPwa}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[#2e483b] px-3 py-1.5 text-xs font-medium text-white dark:bg-[#3f765b] cursor-pointer"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>{t.installShort}</span>
-                </button>
-              </div>
+
+                {/* Digital Clock & Background Study Timer Widget */}
+                <div className="animate-fade-up">
+                  <ClockTimerCard
+                    surfaceMode={surfaceMode}
+                    onPomodoroComplete={handlePomodoroComplete}
+                  />
+                </div>
+
+                {/* Mobile PWA Install Banner */}
+                {canInstall && (
+                  <div className="glass-panel flex items-center justify-between gap-3 rounded-2xl px-4 py-3 sm:hidden">
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[#2f3437] dark:text-[#eceeed]">
+                        {t.installBannerTitle}
+                      </p>
+                      <p className="text-[11px] text-[#6b6f76] dark:text-[#a4aaa7]">
+                        {t.installBannerSub}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleInstallPwa}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[#2e483b] px-3 py-1.5 text-xs font-medium text-white dark:bg-[#3f765b] cursor-pointer"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>{t.installShort}</span>
+                    </button>
+                  </div>
+                )}
+
+                {/* Dashboard: Donut Chart + Progress Bar + Overlaid Comparison Chart */}
+                <div className="animate-fade-up">
+                  <ProgressOverview
+                    tasks={tasks}
+                    habits={habits}
+                    surfaceMode={surfaceMode}
+                    selectedSubject={selectedSubject}
+                    onSelectSubject={setSelectedSubject}
+                  />
+                </div>
+
+                {/* Daily Habits Section */}
+                <div className="animate-fade-up">
+                  <DailyHabitsCard
+                    habits={habits}
+                    isLoading={isLoadingHabits}
+                    surfaceMode={surfaceMode}
+                    onAddHabit={handleAddHabit}
+                    onToggleHabitDate={handleToggleHabitDate}
+                    onDeleteHabit={handleDeleteHabit}
+                    onSeedStarterHabits={handleSeedStarterHabits}
+                  />
+                </div>
+
+                {/* Study Planner Tasks Workspace */}
+                <div className="animate-fade-up">
+                  <TaskList
+                    tasks={tasks}
+                    isLoading={isLoadingTasks}
+                    surfaceMode={surfaceMode}
+                    selectedSubject={selectedSubject}
+                    onSelectSubject={setSelectedSubject}
+                    onAddTask={handleAddTask}
+                    onToggleTask={handleToggleTask}
+                    onEditTask={setEditingTask}
+                    onDeleteTask={handleDeleteTask}
+                    onSeedStarterTasks={handleSeedStarterTasks}
+                  />
+                </div>
+              </>
             )}
-
-            {/* Dashboard: Donut Chart + Progress Bar + Overlaid Comparison Chart */}
-            <div className="animate-fade-up">
-              <ProgressOverview
-                tasks={tasks}
-                habits={habits}
-                surfaceMode={surfaceMode}
-                selectedSubject={selectedSubject}
-                onSelectSubject={setSelectedSubject}
-              />
-            </div>
-
-            {/* Daily Habits Section */}
-            <div className="animate-fade-up">
-              <DailyHabitsCard
-                habits={habits}
-                isLoading={isLoadingHabits}
-                surfaceMode={surfaceMode}
-                onAddHabit={handleAddHabit}
-                onToggleHabitDate={handleToggleHabitDate}
-                onDeleteHabit={handleDeleteHabit}
-                onSeedStarterHabits={handleSeedStarterHabits}
-              />
-            </div>
-
-            {/* Study Planner Tasks Workspace */}
-            <div className="animate-fade-up">
-              <TaskList
-                tasks={tasks}
-                isLoading={isLoadingTasks}
-                surfaceMode={surfaceMode}
-                selectedSubject={selectedSubject}
-                onSelectSubject={setSelectedSubject}
-                onAddTask={handleAddTask}
-                onToggleTask={handleToggleTask}
-                onEditTask={setEditingTask}
-                onDeleteTask={handleDeleteTask}
-                onSeedStarterTasks={handleSeedStarterTasks}
-              />
-            </div>
 
             {/* Daily Nature Scene Footer */}
             <NatureSceneFooter

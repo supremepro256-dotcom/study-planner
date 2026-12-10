@@ -31,6 +31,8 @@ const LOCAL_SESSION_KEY = 'study_planner_preview_session_v1'
 const LOCAL_TASKS_KEY = 'study_planner_preview_tasks_v1'
 const LOCAL_HABITS_KEY = 'study_planner_preview_habits_v1'
 
+export const DEFAULT_USER_CREDITS = 20
+
 interface LocalStoredUser {
   id: string
   email: string
@@ -41,6 +43,7 @@ interface LocalStoredUser {
   streak_count: number
   longest_streak: number
   study_progress?: number
+  credits?: number
   last_login_date: string | null
   created_at: string
 }
@@ -174,6 +177,7 @@ function toUserProfile(u: LocalStoredUser): UserProfile {
     streak_count: u.streak_count,
     longest_streak: u.longest_streak,
     study_progress: u.study_progress ?? 0,
+    credits: typeof u.credits === 'number' ? u.credits : DEFAULT_USER_CREDITS,
     last_login_date: u.last_login_date,
     created_at: u.created_at,
   }
@@ -224,6 +228,7 @@ export async function syncSupabaseProfile(user: User): Promise<{
       friend_code: fallbackFriendCode,
       streak_count: 1,
       longest_streak: 1,
+      credits: DEFAULT_USER_CREDITS,
       last_login_date: today,
     }
     if (metaAvatar) {
@@ -237,7 +242,7 @@ export async function syncSupabaseProfile(user: User): Promise<{
 
     if (
       insertError &&
-      /avatar_url|friend_code/i.test(insertError.message)
+      /avatar_url|friend_code|credits/i.test(insertError.message)
     ) {
       const retry = await supabase
         .from('profiles')
@@ -273,6 +278,10 @@ export async function syncSupabaseProfile(user: User): Promise<{
         streak_count: inserted.streak_count ?? 1,
         longest_streak: inserted.longest_streak ?? 1,
         study_progress: inserted.study_progress ?? 0,
+        credits:
+          typeof inserted.credits === 'number'
+            ? inserted.credits
+            : DEFAULT_USER_CREDITS,
         last_login_date: inserted.last_login_date,
         created_at: inserted.created_at,
         updated_at: inserted.updated_at,
@@ -356,6 +365,10 @@ export async function syncSupabaseProfile(user: User): Promise<{
       streak_count: finalRow.streak_count ?? 1,
       longest_streak: finalRow.longest_streak ?? finalRow.streak_count ?? 1,
       study_progress: finalRow.study_progress ?? 0,
+      credits:
+        typeof finalRow.credits === 'number'
+          ? finalRow.credits
+          : DEFAULT_USER_CREDITS,
       last_login_date: finalRow.last_login_date,
       created_at: finalRow.created_at,
       updated_at: finalRow.updated_at,
@@ -455,6 +468,7 @@ export async function signUpWithEmail(
     streak_count: 1,
     longest_streak: 1,
     study_progress: 0,
+    credits: DEFAULT_USER_CREDITS,
     last_login_date: today,
     created_at: new Date().toISOString(),
   }
@@ -507,6 +521,10 @@ export async function signInWithEmail(
     friend_code: users[idx].friend_code || generateLocalFriendCode(users[idx].id),
     streak_count: calc.streak_count,
     longest_streak: calc.longest_streak,
+    credits:
+      typeof users[idx].credits === 'number'
+        ? users[idx].credits
+        : DEFAULT_USER_CREDITS,
     last_login_date: calc.last_login_date,
   }
   writeJson(LOCAL_USERS_KEY, users)
@@ -551,14 +569,23 @@ export async function enterPreviewDemoAccount(): Promise<AuthResult> {
       streak_count: 3,
       longest_streak: 5,
       study_progress: 50,
+      credits: DEFAULT_USER_CREDITS,
       last_login_date: today,
       created_at: new Date().toISOString(),
     }
     users.push(demoUser)
     writeJson(LOCAL_USERS_KEY, users)
-  } else if (!demoUser.friend_code) {
-    demoUser.friend_code = 'STU-1024'
-    writeJson(LOCAL_USERS_KEY, users)
+  } else {
+    let changed = false
+    if (!demoUser.friend_code) {
+      demoUser.friend_code = 'STU-1024'
+      changed = true
+    }
+    if (typeof demoUser.credits !== 'number') {
+      demoUser.credits = DEFAULT_USER_CREDITS
+      changed = true
+    }
+    if (changed) writeJson(LOCAL_USERS_KEY, users)
   }
 
   const allTasks = readJson<StudyTask[]>(LOCAL_TASKS_KEY, [])
@@ -573,6 +600,44 @@ export async function enterPreviewDemoAccount(): Promise<AuthResult> {
 
   window.localStorage.setItem(LOCAL_SESSION_KEY, demoUser.id)
   return { profile: toUserProfile(demoUser) }
+}
+
+export async function fetchUserCredits(userId: string): Promise<number> {
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('credits')
+      .eq('id', userId)
+      .maybeSingle()
+
+    if (!error && data && typeof data.credits === 'number') {
+      return data.credits
+    }
+    return DEFAULT_USER_CREDITS
+  }
+
+  const users = readJson<LocalStoredUser[]>(LOCAL_USERS_KEY, [])
+  const found = users.find((u) => u.id === userId)
+  return found && typeof found.credits === 'number'
+    ? found.credits
+    : DEFAULT_USER_CREDITS
+}
+
+export function updateLocalPreviewUserCredits(
+  userId: string,
+  delta: number,
+): number {
+  const users = readJson<LocalStoredUser[]>(LOCAL_USERS_KEY, [])
+  const idx = users.findIndex((u) => u.id === userId)
+  if (idx === -1) return Math.max(0, DEFAULT_USER_CREDITS + delta)
+  const current =
+    typeof users[idx].credits === 'number'
+      ? users[idx].credits!
+      : DEFAULT_USER_CREDITS
+  const next = Math.max(0, current + delta)
+  users[idx] = { ...users[idx], credits: next }
+  writeJson(LOCAL_USERS_KEY, users)
+  return next
 }
 
 export async function signOutAccount(): Promise<void> {
