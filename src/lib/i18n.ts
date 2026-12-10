@@ -75,6 +75,7 @@ export const translations = {
     menuStreakLabel: 'สถิติต่อเนื่อง',
     menuLongestPrefix: 'สูงสุด',
     menuEditProfile: 'แก้ไขโปรไฟล์และรูปภาพ',
+    menuAdvancedSettings: 'การตั้งค่าเพิ่มเติม',
     menuSwitchSolid: 'พื้นผิวสีขาวสะอาด (Notion)',
     menuSwitchGlass: 'พื้นผิวโปร่งแสง (Glass)',
     menuDbStatus: 'สถานะฐานข้อมูล:',
@@ -285,13 +286,15 @@ export const translations = {
     displaySettingsTitle: 'ตั้งค่าหน้าจอและพื้นหลัง',
     displaySettingsBtn: 'ตั้งค่าหน้าจอ',
     displayBgModeLabel: 'โหมดพื้นหลัง',
-    bgModePhotoTitle: 'ภาพนิ่งเปลี่ยนทุกวัน',
-    bgModePhotoDesc: 'เปลี่ยนภาพธรรมชาติ HD อัตโนมัติตามวันที่ปัจจุบัน',
+    bgModePhotoTitle: 'ภาพนิ่ง 4K อัตโนมัติ',
+    bgModePhotoDesc: 'คลังภาพธรรมชาติ 4K กว่า 100+ รูป สุ่มเปลี่ยนนุ่มนวลทุก 5 นาที',
     bgModeVideoTitle: 'วิดีโอธรรมชาติ',
-    bgModeVideoDesc: 'วิดีโอธรรมชาติ Full HD / 4K ไม่มีเสียง เล่นวนลูป',
+    bgModeVideoDesc: 'วิดีโอธรรมชาติ 10 บรรยากาศ Full HD / 4K ไม่มีเสียง เล่นวนลูป',
     bgModeStaticTitle: 'ปิดการเคลื่อนไหว',
     bgModeStaticDesc: 'ประหยัดแบตเตอรี่และลดการใช้พลังงาน',
-    videoScenesLabel: 'เลือกฉากวิดีโอธรรมชาติ',
+    displayReduceMotionActiveNotice:
+      'กำลังเปิดโหมดปิดการเคลื่อนไหวอยู่ (ปรับแต่งได้ใน การตั้งค่าเพิ่มเติม ใต้เมนูโปรไฟล์)',
+    videoScenesLabel: 'เลือกฉากวิดีโอธรรมชาติ (10 บรรยากาศ)',
     videoQualityLabel: 'ความละเอียดวิดีโอ',
     videoQuality1080Title: 'Full HD (1080p)',
     videoQuality1080Desc: 'คมชัด ลื่นไหล ประหยัดเน็ตและแบตเตอรี่',
@@ -310,6 +313,18 @@ export const translations = {
     randomVideoShort: 'สุ่มวิดีโอ',
     switchToPhotoShort: 'ภาพนิ่ง',
     switchToVideoShort: 'วิดีโอ',
+    // Advanced Settings (under Profile Menu)
+    advancedSettingsTitle: 'การตั้งค่าเพิ่มเติม',
+    advancedSettingsSubtitle: 'ปรับแต่งการแสดงผลและตัวเลือกเสริมของพื้นที่ทำงาน',
+    advancedReduceMotionTitle: 'โหมดปิดการเคลื่อนไหว',
+    advancedReduceMotionDesc:
+      'หยุดการเคลื่อนไหวของพื้นหลังและแอนิเมชันเพื่อประหยัดแบตเตอรี่ สามารถเปิด/ปิดได้จากที่นี่โดยตรง',
+    advancedShowReduceMotionBtnTitle:
+      'แสดงปุ่มโหมดปิดการเคลื่อนไหวในแถบตั้งค่าหลัก',
+    advancedShowReduceMotionBtnDesc:
+      'เมื่อเปิดใช้งาน ปุ่ม "ปิดการเคลื่อนไหว" จะแสดงในหน้าต่างตั้งค่าหน้าจอมุมบนขวา (ค่าเริ่มต้น: ซ่อนไว้)',
+    advancedStateOn: 'เปิดอยู่',
+    advancedStateOff: 'ปิดอยู่',
     // First-Time Onboarding Tour
     helpTourBtnTitle: 'คู่มือการใช้งาน',
     tourStepCounter: (current: number, total: number) =>
@@ -341,7 +356,7 @@ export const translations = {
       {
         title: '3. ปรับพื้นหลังธรรมชาติและความโปร่งแสง',
         description:
-          'กดไอคอนตั้งค่าหน้าจอมุมบนขวา เพื่อสลับระหว่างภาพธรรมชาติเปลี่ยนทุกวัน วิดีโอธรรมชาติเคลื่อนไหว 5 บรรยากาศ หรือโหมดประหยัดแบตเตอรี่',
+          'กดไอคอนตั้งค่าหน้าจอมุมบนขวา เพื่อสลับระหว่างคลังภาพธรรมชาติ 4K กว่า 100+ รูป หรือวิดีโอธรรมชาติเคลื่อนไหว 10 บรรยากาศ (1080p / 4K)',
         tips: [
           'เลื่อนปรับความสว่างพื้นหลังและความโปร่งแสงของการ์ดได้ตามชอบ',
           'รองรับทั้งโหมดมืด (Dark Mode) และสลับภาษา TH / EN ทันที',
@@ -374,6 +389,10 @@ export const translations = {
       'บันทึกเวลาเริ่มต้นลงในเครื่องและคำนวณส่วนต่างเวลาจริง เวลาจึงเดินตรงเป๊ะแม้ปิดแอป พับจอ หรือสลับแท็บ',
     clockBgSyncActivePill: 'ซิงก์เบื้องหลังทำงานอยู่',
     clockBgSyncOffNote: 'โหมดพักเวลาเมื่อออกจากหน้าจอ',
+    pomodoroSoundTitle: 'เสียงแจ้งเตือนเมื่อหมดเวลา',
+    pomodoroSoundDesc: 'เลือกเสียงแจ้งเตือนเมื่อจับเวลา Pomodoro ครบกำหนด (รองรับทั้งคอมและมือถือ)',
+    pomodoroSoundTestBtn: 'ทดสอบฟังเสียง',
+    pomodoroSoundPlaying: 'กำลังเล่น...',
     clockStart: 'เริ่ม',
     clockPause: 'พักชั่วคราว',
     clockResume: 'ทำต่อ',
@@ -501,6 +520,7 @@ export const translations = {
     menuStreakLabel: 'Login Streak',
     menuLongestPrefix: 'Best',
     menuEditProfile: 'Edit Profile & Photo',
+    menuAdvancedSettings: 'Advanced Settings',
     menuSwitchSolid: 'Solid Notion Surface',
     menuSwitchGlass: 'Frosted Glass Surface',
     menuDbStatus: 'Database:',
@@ -713,13 +733,15 @@ export const translations = {
     displaySettingsTitle: 'Display & Background Settings',
     displaySettingsBtn: 'Display Settings',
     displayBgModeLabel: 'Background Mode',
-    bgModePhotoTitle: 'Daily Nature Photo',
-    bgModePhotoDesc: 'Fresh HD nature photography rotated daily',
+    bgModePhotoTitle: '4K Auto Photos',
+    bgModePhotoDesc: '100+ 4K nature photos smoothly crossfading every 5 min',
     bgModeVideoTitle: 'Ambient Nature Video',
-    bgModeVideoDesc: 'Silent looping Full HD / 4K nature motion scenes',
+    bgModeVideoDesc: '10 silent looping Full HD / 4K nature motion scenes',
     bgModeStaticTitle: 'Reduce Motion',
     bgModeStaticDesc: 'Battery saver • static calm backdrop',
-    videoScenesLabel: 'Ambient Video Scenes',
+    displayReduceMotionActiveNotice:
+      'Reduce Motion is active (customize under Profile → Advanced Settings)',
+    videoScenesLabel: 'Ambient Video Scenes (10 Scenes)',
     videoQualityLabel: 'Video Resolution',
     videoQuality1080Title: 'Full HD (1080p)',
     videoQuality1080Desc: 'Crisp & smooth • saves bandwidth and battery',
@@ -738,6 +760,18 @@ export const translations = {
     randomVideoShort: 'Random Video',
     switchToPhotoShort: 'Still Photo',
     switchToVideoShort: 'Video',
+    // Advanced Settings (under Profile Menu)
+    advancedSettingsTitle: 'Advanced Settings',
+    advancedSettingsSubtitle: 'Customize display shortcuts and workspace behavior',
+    advancedReduceMotionTitle: 'Reduce Motion Mode',
+    advancedReduceMotionDesc:
+      'Pauses background motion and animations to save battery. You can toggle it directly here anytime.',
+    advancedShowReduceMotionBtnTitle:
+      'Show Reduce Motion button in main Display Settings',
+    advancedShowReduceMotionBtnDesc:
+      'When enabled, the "Reduce Motion" button appears in the top-right Display Settings menu (default: hidden).',
+    advancedStateOn: 'On',
+    advancedStateOff: 'Off',
     // First-Time Onboarding Tour
     helpTourBtnTitle: 'Quick Start Guide',
     tourStepCounter: (current: number, total: number) =>
@@ -769,7 +803,7 @@ export const translations = {
       {
         title: '3. Customize Nature Backgrounds & Opacity',
         description:
-          'Click the top-right Display Settings icon to pick Daily Nature Photos, 5 HD Ambient Nature Videos, or Battery Saver mode with live sliders.',
+          'Click the top-right Display Settings icon to enjoy 100+ auto-rotating 4K Nature Photos or 10 Full HD / 4K Ambient Nature Videos with live sliders.',
         tips: [
           'Fine-tune Background Brightness and Card Opacity anytime.',
           'Switch between Dark / Light Mode and TH / EN languages instantaneously.',
@@ -802,6 +836,10 @@ export const translations = {
       'Saves the exact start timestamp (Date.now) locally and computes real elapsed time so it never drifts when closed or minimized.',
     clockBgSyncActivePill: 'Background Sync Active',
     clockBgSyncOffNote: 'Pauses when leaving tab/app',
+    pomodoroSoundTitle: 'Timer Completion Sound',
+    pomodoroSoundDesc: 'Choose the Web Audio alert tone when your Pomodoro finishes (works on desktop & mobile)',
+    pomodoroSoundTestBtn: 'Test Sound',
+    pomodoroSoundPlaying: 'Playing...',
     clockStart: 'Start',
     clockPause: 'Pause',
     clockResume: 'Resume',

@@ -20,6 +20,10 @@ export interface PreferencesContextValue {
   // Display Settings & Ambient Nature Videos
   backgroundMode: BackgroundMode
   setBackgroundMode: (next: BackgroundMode) => void
+  isReduceMotion: boolean
+  setReduceMotion: (enabled: boolean) => void
+  showReduceMotionInMainSettings: boolean
+  setShowReduceMotionInMainSettings: (show: boolean) => void
   selectedVideoId: string
   setSelectedVideoId: (id: string) => void
   selectRandomVideo: () => void

@@ -17,11 +17,17 @@ import {
 import type { SurfaceMode } from '../types'
 import { SecurityPrivacyBadge } from './SecurityPrivacyBadge'
 
+const CROSSFADE_DURATION_MS = 1000
+
 interface NatureBackgroundProps {
   background: NatureBgData
+  nextBackground?: NatureBgData
 }
 
-export function NatureBackground({ background }: NatureBackgroundProps) {
+export function NatureBackground({
+  background,
+  nextBackground,
+}: NatureBackgroundProps) {
   const {
     isDark,
     lang,
@@ -33,8 +39,15 @@ export function NatureBackground({ background }: NatureBackgroundProps) {
 
   const activeVideo = getAmbientVideoById(selectedVideoId)
   const primaryVideoUrl = getAmbientVideoUrl(activeVideo, videoQuality)
-  const [loadedUrl, setLoadedUrl] = useState<string>('')
-  const [failedUrl, setFailedUrl] = useState<string>('')
+
+  // Dual-layer crossfade state for 4K still nature wallpapers
+  const [baseBg, setBaseBg] = useState<NatureBgData>(background)
+  const [baseLoadedUrl, setBaseLoadedUrl] = useState<string>('')
+  const [incomingBg, setIncomingBg] = useState<NatureBgData | null>(null)
+  const [isIncomingVisible, setIsIncomingVisible] = useState(false)
+  const transitionSeqRef = useRef(0)
+
+  // Ambient video state
   const [readyVideoUrl, setReadyVideoUrl] = useState<string>('')
   const [failedVideoUrls, setFailedVideoUrls] = useState<Record<string, true>>(
     {},
@@ -52,8 +65,6 @@ export function NatureBackground({ background }: NatureBackgroundProps) {
     : primaryVideoUrl
   const effectiveQuality = shouldFallbackTo1080p ? '1080p' : videoQuality
 
-  const isPhotoLoaded =
-    loadedUrl === background.url && failedUrl !== background.url
   const isVideoFailed = Boolean(failedVideoUrls[resolvedVideoUrl])
   const isVideoReady = readyVideoUrl === resolvedVideoUrl && !isVideoFailed
   const resolvedPoster =
@@ -61,13 +72,83 @@ export function NatureBackground({ background }: NatureBackgroundProps) {
       ? activeVideo.fallbackPhotoUrl
       : activeVideo.posterUrl
 
+  // Load initial wallpaper OR smoothly crossfade when `background` changes
   useEffect(() => {
     if (backgroundMode === 'video') return
+
+    const seq = ++transitionSeqRef.current
+    let raf1: number | null = null
+    let raf2: number | null = null
+    let commitTimer: number | null = null
+
     const img = new window.Image()
+    img.decoding = 'async'
     img.src = background.url
-    img.onload = () => setLoadedUrl(background.url)
-    img.onerror = () => setFailedUrl(background.url)
-  }, [background.url, backgroundMode])
+
+    const handleReady = () => {
+      if (transitionSeqRef.current !== seq) return
+
+      // Same URL as base layer (initial mount)
+      if (background.url === baseBg.url) {
+        setBaseLoadedUrl(background.url)
+        return
+      }
+
+      // Reduce Motion / Battery Saver mode: swap immediately without crossfade
+      if (backgroundMode === 'static') {
+        setBaseBg(background)
+        setBaseLoadedUrl(background.url)
+        setIncomingBg(null)
+        setIsIncomingVisible(false)
+        return
+      }
+
+      // Smooth dual-layer Crossfade Transition (0 -> 1 over 1000ms)
+      setIncomingBg(background)
+      setIsIncomingVisible(false)
+
+      raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => {
+          if (transitionSeqRef.current !== seq) return
+          setIsIncomingVisible(true)
+        })
+      })
+
+      commitTimer = window.setTimeout(() => {
+        if (transitionSeqRef.current !== seq) return
+        setBaseBg(background)
+        setBaseLoadedUrl(background.url)
+        setIncomingBg(null)
+        setIsIncomingVisible(false)
+      }, CROSSFADE_DURATION_MS + 60)
+    }
+
+    img.onload = () => {
+      if (typeof img.decode === 'function') {
+        img
+          .decode()
+          .then(handleReady)
+          .catch(handleReady)
+      } else {
+        handleReady()
+      }
+    }
+
+    return () => {
+      if (raf1 !== null) window.cancelAnimationFrame(raf1)
+      if (raf2 !== null) window.cancelAnimationFrame(raf2)
+      if (commitTimer !== null) window.clearTimeout(commitTimer)
+    }
+  }, [background, backgroundMode, baseBg.url])
+
+  // Proactively preload the upcoming 4K wallpaper in the background for zero-lag crossfades
+  useEffect(() => {
+    if (backgroundMode !== 'photo') return
+    if (!nextBackground || nextBackground.url === background.url) return
+    const preloader = new window.Image()
+    preloader.decoding = 'async'
+    preloader.src = nextBackground.url
+  }, [nextBackground, background.url, backgroundMode])
 
   // Ensure smooth muted autoplay & pause when tab is hidden to save battery
   useEffect(() => {
@@ -110,10 +191,14 @@ export function NatureBackground({ background }: NatureBackgroundProps) {
     filter: `brightness(${effectiveBrightness}) saturate(${effectiveSaturate})`,
   }
 
+  const isBasePhotoLoaded = baseLoadedUrl === baseBg.url
+
   return (
     <div
       id="nature-background-root"
       data-bg-mode={backgroundMode}
+      data-wallpaper-id={backgroundMode === 'video' ? '' : background.id}
+      data-wallpaper-count={NATURE_BACKGROUNDS.length}
       data-video-id={backgroundMode === 'video' ? activeVideo.id : ''}
       data-video-quality={backgroundMode === 'video' ? effectiveQuality : ''}
       aria-hidden="true"
@@ -122,7 +207,7 @@ export function NatureBackground({ background }: NatureBackgroundProps) {
         background:
           backgroundMode === 'video'
             ? activeVideo.fallbackGradient
-            : background.fallbackGradient,
+            : baseBg.fallbackGradient,
       }}
     >
       {backgroundMode === 'video' ? (
@@ -169,24 +254,41 @@ export function NatureBackground({ background }: NatureBackgroundProps) {
           )}
         </>
       ) : (
-        <img
-          src={background.url}
-          alt={lang === 'en' ? background.titleEn : background.titleTh}
-          loading="eager"
-          decoding="async"
-          onLoad={() => setLoadedUrl(background.url)}
-          onError={() => setFailedUrl(background.url)}
-          style={mediaFilterStyle}
-          className={
-            backgroundMode === 'static'
-              ? `w-full h-full object-cover object-center ${
-                  isPhotoLoaded ? 'opacity-100' : 'opacity-0'
-                }`
-              : `w-full h-full object-cover object-center transition-all duration-700 ease-out ${
-                  isPhotoLoaded ? 'opacity-100 scale-100' : 'opacity-0 scale-[1.01]'
-                }`
-          }
-        />
+        <>
+          {/* Base 4K Nature Wallpaper Layer */}
+          <img
+            src={baseBg.url}
+            alt={lang === 'en' ? baseBg.titleEn : baseBg.titleTh}
+            loading="eager"
+            decoding="async"
+            onLoad={() => setBaseLoadedUrl(baseBg.url)}
+            style={mediaFilterStyle}
+            className={
+              backgroundMode === 'static'
+                ? `absolute inset-0 w-full h-full object-cover object-center ${
+                    isBasePhotoLoaded ? 'opacity-100' : 'opacity-0'
+                  }`
+                : `absolute inset-0 w-full h-full object-cover object-center transition-opacity duration-700 ease-out ${
+                    isBasePhotoLoaded ? 'opacity-100' : 'opacity-0'
+                  }`
+            }
+          />
+
+          {/* Smooth Crossfade Incoming 4K Nature Wallpaper Layer */}
+          {incomingBg && backgroundMode !== 'static' && (
+            <img
+              key={incomingBg.id}
+              src={incomingBg.url}
+              alt={lang === 'en' ? incomingBg.titleEn : incomingBg.titleTh}
+              loading="eager"
+              decoding="async"
+              style={mediaFilterStyle}
+              className={`absolute inset-0 w-full h-full object-cover object-center transition-opacity duration-1000 ease-in-out ${
+                isIncomingVisible ? 'opacity-100' : 'opacity-0'
+              }`}
+            />
+          )}
+        </>
       )}
 
       {/* Ultra-light atmospheric overlay so nature photos and videos stay bright, vivid, and crystal clear */}

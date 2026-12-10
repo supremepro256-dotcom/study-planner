@@ -128,6 +128,112 @@ export const AMBIENT_NATURE_VIDEOS: AmbientNatureVideo[] = [
     fallbackGradient:
       'linear-gradient(145deg, #1d3628 0%, #3a5f44 55%, #7ea074 100%)',
   },
+  // === 5 New Ambient Nature Video Scenes (Full HD 1080p & 4K UHD 2160p) ===
+  {
+    id: 'snowy-peaks',
+    emoji: '❄️',
+    shortTh: 'ภูเขาหิมะ',
+    shortEn: 'Snow Peaks',
+    titleTh: 'ภูเขาหิมะและทะเลสาบน้ำแข็ง',
+    titleEn: 'Snowy Mountain Peaks',
+    moodTh: 'เย็นสบายตา สงบนิ่งกลางฤดูหนาว',
+    moodEn: 'Crisp snow-covered alpine peaks and glacial stillness',
+    sourceCredit: 'Pexels',
+    videoUrl1080p:
+      'https://videos.pexels.com/video-files/16272616/16272616-hd_1920_1080_30fps.mp4',
+    videoUrl4k:
+      'https://videos.pexels.com/video-files/16272616/16272616-uhd_3840_2160_30fps.mp4',
+    posterUrl:
+      'https://images.pexels.com/photos/10825993/pexels-photo-10825993.jpeg?auto=compress&cs=tinysrgb&w=1920',
+    fallbackPhotoUrl:
+      'https://images.unsplash.com/photo-1506905925346-21bda4d32df4?auto=format&fit=crop&w=2560&q=85',
+    fallbackGradient:
+      'linear-gradient(145deg, #213746 0%, #4b6e82 55%, #a1becb 100%)',
+  },
+  {
+    id: 'clouds-sky',
+    emoji: '☁️',
+    shortTh: 'ท้องฟ้าและเมฆ',
+    shortEn: 'Clouds & Sky',
+    titleTh: 'ท้องฟ้าและหมู่เมฆเคลื่อนไหว',
+    titleEn: 'Drifting Clouds & Sky',
+    moodTh: 'ปลอดโปร่งเบาสบายดั่งปุยเมฆลอยผ่าน',
+    moodEn: 'Soft golden clouds drifting slowly across a wide sky',
+    sourceCredit: 'Pexels',
+    videoUrl1080p:
+      'https://videos.pexels.com/video-files/14189135/14189135-hd_1920_1080_25fps.mp4',
+    videoUrl4k:
+      'https://videos.pexels.com/video-files/14189135/14189135-uhd_3840_2160_25fps.mp4',
+    posterUrl:
+      'https://images.pexels.com/photos/29034977/pexels-photo-29034977.jpeg?auto=compress&cs=tinysrgb&w=1920',
+    fallbackPhotoUrl:
+      'https://images.pexels.com/photos/36459402/pexels-photo-36459402.jpeg?auto=compress&cs=tinysrgb&w=1920',
+    fallbackGradient:
+      'linear-gradient(145deg, #273746 0%, #5a6f7f 55%, #c8ad94 100%)',
+  },
+  {
+    id: 'flower-meadow',
+    emoji: '🌸',
+    shortTh: 'ทุ่งดอกไม้',
+    shortEn: 'Flower Meadow',
+    titleTh: 'ทุ่งดอกไม้และสายลม',
+    titleEn: 'Blooming Flower Meadow',
+    moodTh: 'สดใสอ่อนโยนท่ามกลางดอกไม้ไหวตามลม',
+    moodEn: 'Sunlit meadow wildflowers swaying gently in the breeze',
+    sourceCredit: 'Pexels',
+    videoUrl1080p:
+      'https://videos.pexels.com/video-files/13577883/13577883-hd_1920_1080_30fps.mp4',
+    videoUrl4k:
+      'https://videos.pexels.com/video-files/13577883/13577883-uhd_3840_2160_30fps.mp4',
+    posterUrl:
+      'https://images.pexels.com/videos/13577883/pexels-photo-13577883.jpeg?auto=compress&cs=tinysrgb&w=1920',
+    fallbackPhotoUrl:
+      'https://images.unsplash.com/photo-1465146344425-f00d5f5c8f07?auto=format&fit=crop&w=2560&q=85',
+    fallbackGradient:
+      'linear-gradient(145deg, #2d3d2f 0%, #5b6d55 55%, #b19c7e 100%)',
+  },
+  {
+    id: 'starry-night',
+    emoji: '✨',
+    shortTh: 'ฟ้าดาวราตรี',
+    shortEn: 'Starry Night',
+    titleTh: 'ท้องฟ้ายามค่ำคืนและทางช้างเผือก',
+    titleEn: 'Starry Night & Milky Way',
+    moodTh: 'เงียบสงัดใต้ท้องฟ้าดาว เหมาะกับการอ่านดึก',
+    moodEn: 'Peaceful starry night sky with the glowing Milky Way',
+    sourceCredit: 'Pexels',
+    videoUrl1080p:
+      'https://videos.pexels.com/video-files/9557758/9557758-hd_1920_1080_24fps.mp4',
+    videoUrl4k:
+      'https://videos.pexels.com/video-files/9557758/9557758-uhd_3840_2160_24fps.mp4',
+    posterUrl:
+      'https://images.unsplash.com/photo-1519681393784-d120267933ba?auto=format&fit=crop&w=2560&q=85',
+    fallbackPhotoUrl:
+      'https://images.pexels.com/photos/28920480/pexels-photo-28920480.jpeg?auto=compress&cs=tinysrgb&w=1920',
+    fallbackGradient:
+      'linear-gradient(145deg, #131d2e 0%, #2a3e5e 55%, #657b9e 100%)',
+  },
+  {
+    id: 'lakeside-sunset',
+    emoji: '🌇',
+    shortTh: 'ริมทะเลสาบ',
+    shortEn: 'Lake Sunset',
+    titleTh: 'พระอาทิตย์ตกริมทะเลสาบ',
+    titleEn: 'Lakeside Sunset',
+    moodTh: 'อบอุ่นผ่อนคลายกับแสงสีทองสะท้อนผิวน้ำ',
+    moodEn: 'Golden hour sunset shimmering across a tranquil lake',
+    sourceCredit: 'Pexels',
+    videoUrl1080p:
+      'https://videos.pexels.com/video-files/19506580/19506580-hd_1920_1080_30fps.mp4',
+    videoUrl4k:
+      'https://videos.pexels.com/video-files/19506580/19506580-uhd_3840_2160_30fps.mp4',
+    posterUrl:
+      'https://images.pexels.com/photos/1703836/pexels-photo-1703836.jpeg?auto=compress&cs=tinysrgb&w=1920',
+    fallbackPhotoUrl:
+      'https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=2560&q=85',
+    fallbackGradient:
+      'linear-gradient(145deg, #363434 0%, #755f4d 55%, #cda279 100%)',
+  },
 ]
 
 export const DEFAULT_AMBIENT_VIDEO_ID = AMBIENT_NATURE_VIDEOS[0].id

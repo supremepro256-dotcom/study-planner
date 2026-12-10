@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react'
 import {
@@ -25,6 +26,8 @@ import {
 const THEME_STORAGE_KEY = 'study_planner_theme_v1'
 const LANG_STORAGE_KEY = 'study_planner_lang_v1'
 const BG_MODE_STORAGE_KEY = 'study_planner_bg_mode_v1'
+const LAST_ACTIVE_BG_MODE_KEY = 'study_planner_last_active_bg_mode_v1'
+const SHOW_REDUCE_MOTION_BTN_KEY = 'study_planner_show_reduce_motion_btn_v1'
 const VIDEO_ID_STORAGE_KEY = 'study_planner_ambient_video_id_v1'
 const VIDEO_QUALITY_STORAGE_KEY = 'study_planner_ambient_video_quality_v1'
 const BG_BRIGHTNESS_STORAGE_KEY = 'study_planner_bg_brightness_v2'
@@ -64,6 +67,26 @@ function getInitialBackgroundMode(): BackgroundMode {
     // ignore storage access issues
   }
   return 'photo'
+}
+
+function getInitialLastActiveBgMode(): 'photo' | 'video' {
+  try {
+    const saved = window.localStorage.getItem(LAST_ACTIVE_BG_MODE_KEY)
+    if (saved === 'photo' || saved === 'video') return saved
+  } catch {
+    // ignore storage access issues
+  }
+  return 'photo'
+}
+
+function getInitialShowReduceMotionInMainSettings(): boolean {
+  try {
+    return window.localStorage.getItem(SHOW_REDUCE_MOTION_BTN_KEY) === 'true'
+  } catch {
+    // ignore storage access issues
+  }
+  // Default: OFF (hidden from main Display Settings bar)
+  return false
 }
 
 function getInitialVideoId(): string {
@@ -124,6 +147,13 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   const [backgroundMode, setBackgroundModeState] = useState<BackgroundMode>(
     getInitialBackgroundMode,
   )
+  const lastActiveBgModeRef = useRef<'photo' | 'video'>(
+    getInitialLastActiveBgMode(),
+  )
+  const [
+    showReduceMotionInMainSettings,
+    setShowReduceMotionInMainSettingsState,
+  ] = useState<boolean>(getInitialShowReduceMotionInMainSettings)
   const [selectedVideoId, setSelectedVideoIdState] =
     useState<string>(getInitialVideoId)
   const [videoQuality, setVideoQualityState] = useState<VideoQuality>(
@@ -164,12 +194,31 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       'reduce-motion',
       backgroundMode === 'static',
     )
+    if (backgroundMode === 'photo' || backgroundMode === 'video') {
+      lastActiveBgModeRef.current = backgroundMode
+      try {
+        window.localStorage.setItem(LAST_ACTIVE_BG_MODE_KEY, backgroundMode)
+      } catch {
+        // ignore storage errors
+      }
+    }
     try {
       window.localStorage.setItem(BG_MODE_STORAGE_KEY, backgroundMode)
     } catch {
       // ignore storage errors
     }
   }, [backgroundMode])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        SHOW_REDUCE_MOTION_BTN_KEY,
+        String(showReduceMotionInMainSettings),
+      )
+    } catch {
+      // ignore storage errors
+    }
+  }, [showReduceMotionInMainSettings])
 
   useEffect(() => {
     try {
@@ -243,6 +292,18 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     setBackgroundModeState(next)
   }, [])
 
+  const setReduceMotion = useCallback((enabled: boolean) => {
+    if (enabled) {
+      setBackgroundModeState('static')
+    } else {
+      setBackgroundModeState(lastActiveBgModeRef.current || 'photo')
+    }
+  }, [])
+
+  const setShowReduceMotionInMainSettings = useCallback((show: boolean) => {
+    setShowReduceMotionInMainSettingsState(show)
+  }, [])
+
   const setSelectedVideoId = useCallback((id: string) => {
     if (AMBIENT_NATURE_VIDEOS.some((v) => v.id === id)) {
       setSelectedVideoIdState(id)
@@ -284,6 +345,10 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       t: translations[lang],
       backgroundMode,
       setBackgroundMode,
+      isReduceMotion: backgroundMode === 'static',
+      setReduceMotion,
+      showReduceMotionInMainSettings,
+      setShowReduceMotionInMainSettings,
       selectedVideoId,
       setSelectedVideoId,
       selectRandomVideo,
@@ -304,6 +369,9 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       setLang,
       backgroundMode,
       setBackgroundMode,
+      setReduceMotion,
+      showReduceMotionInMainSettings,
+      setShowReduceMotionInMainSettings,
       selectedVideoId,
       setSelectedVideoId,
       selectRandomVideo,

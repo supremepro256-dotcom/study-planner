@@ -1,5 +1,6 @@
 import { Download, Loader2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AdvancedSettingsModal } from './components/AdvancedSettingsModal'
 import { AuthScreen } from './components/AuthScreen'
 import {
   ChatNotificationToast,
@@ -42,13 +43,18 @@ import {
 } from './lib/dataService'
 import { formatFullDate, getGreeting } from './lib/date'
 import { getSubjectDisplayName } from './lib/i18n'
-import { getDailyBackgroundIndex } from './lib/natureBackgrounds'
+import {
+  WALLPAPER_AUTO_ROTATE_MS,
+  getDailyBackgroundIndex,
+  getRandomBackgroundIndex,
+} from './lib/natureBackgrounds'
 import {
   getBrowserNotificationPermission,
   playChatNotificationSound,
   showBrowserChatNotification,
   unlockNotificationAudio,
 } from './lib/notifications'
+import { unlockPomodoroAudio } from './lib/pomodoroSounds'
 import {
   type WebPushStatus,
   getWebPushStatus,
@@ -127,9 +133,13 @@ function markOnboardingTourSeen(): void {
 }
 
 export function App() {
-  const { lang, t } = usePreferences()
+  const { lang, t, backgroundMode } = usePreferences()
   const dailyBgIndex = getDailyBackgroundIndex()
   const [activeBgIndex, setActiveBgIndex] = useState<number>(dailyBgIndex)
+  const [nextBgIndex, setNextBgIndex] = useState<number>(() =>
+    getRandomBackgroundIndex(dailyBgIndex),
+  )
+  const nextBgIndexRef = useRef<number>(nextBgIndex)
   const [profile, setProfile] = useState<UserProfile | null>(null)
   const [tasks, setTasks] = useState<StudyTask[]>([])
   const [habits, setHabits] = useState<DailyHabit[]>([])
@@ -139,6 +149,7 @@ export function App() {
   const [selectedSubject, setSelectedSubject] = useState('ทั้งหมด')
   const [editingTask, setEditingTask] = useState<StudyTask | null>(null)
   const [profileModalOpen, setProfileModalOpen] = useState(false)
+  const [advancedSettingsOpen, setAdvancedSettingsOpen] = useState(false)
   const [onboardingOpen, setOnboardingOpen] = useState(false)
   const [toasts, setToasts] = useState<ToastMessage[]>([])
 
@@ -171,6 +182,10 @@ export function App() {
   const tRef = useRef(t)
 
   useEffect(() => {
+    nextBgIndexRef.current = nextBgIndex
+  }, [nextBgIndex])
+
+  useEffect(() => {
     friendsDrawerOpenRef.current = friendsDrawerOpen
   }, [friendsDrawerOpen])
 
@@ -190,9 +205,12 @@ export function App() {
     tRef.current = t
   }, [t])
 
-  // Unlock Web Audio context on first user gesture
+  // Unlock Web Audio contexts (chat + Pomodoro) on first user gesture for iOS Safari / Android Chrome
   useEffect(() => {
-    const unlock = () => unlockNotificationAudio()
+    const unlock = () => {
+      unlockNotificationAudio()
+      unlockPomodoroAudio()
+    }
     window.addEventListener('pointerdown', unlock, { once: true })
     window.addEventListener('keydown', unlock, { once: true })
     return () => {
@@ -200,6 +218,24 @@ export function App() {
       window.removeEventListener('keydown', unlock)
     }
   }, [])
+
+  // Advance to preloaded random 4K wallpaper (never repeating back-to-back) and queue next preload
+  const handleNextRandomWallpaper = useCallback(() => {
+    const promoted = nextBgIndexRef.current
+    const upcoming = getRandomBackgroundIndex(promoted)
+    nextBgIndexRef.current = upcoming
+    setActiveBgIndex(promoted)
+    setNextBgIndex(upcoming)
+  }, [])
+
+  // Auto-rotate 4K still nature wallpapers every 5 minutes (300,000 ms) when in photo mode
+  useEffect(() => {
+    if (backgroundMode !== 'photo') return
+    const timerId = window.setInterval(() => {
+      handleNextRandomWallpaper()
+    }, WALLPAPER_AUTO_ROTATE_MS)
+    return () => window.clearInterval(timerId)
+  }, [backgroundMode, handleNextRandomWallpaper])
 
   const [surfaceMode, setSurfaceMode] = useState<SurfaceMode>(() => {
     try {
@@ -212,6 +248,8 @@ export function App() {
 
   const currentBackground =
     NATURE_BACKGROUNDS[activeBgIndex] ?? NATURE_BACKGROUNDS[0]
+  const nextBackground =
+    NATURE_BACKGROUNDS[nextBgIndex] ?? NATURE_BACKGROUNDS[0]
 
   const { canInstall, promptInstall } = usePwaInstall()
 
@@ -1151,7 +1189,10 @@ export function App() {
 
   return (
     <div className="relative min-h-dvh">
-      <NatureBackground background={currentBackground} />
+      <NatureBackground
+        background={currentBackground}
+        nextBackground={nextBackground}
+      />
 
       {isAuthChecking ? (
         <div className="flex min-h-dvh items-center justify-center px-4">
@@ -1176,6 +1217,7 @@ export function App() {
             onInstallPwa={handleInstallPwa}
             onToggleSurfaceMode={handleToggleSurfaceMode}
             onOpenProfileModal={() => setProfileModalOpen(true)}
+            onOpenAdvancedSettings={() => setAdvancedSettingsOpen(true)}
             onSignOut={handleSignOut}
           />
 
@@ -1276,12 +1318,13 @@ export function App() {
               background={currentBackground}
               isDaily={activeBgIndex === dailyBgIndex}
               surfaceMode={surfaceMode}
-              onNextScene={() =>
-                setActiveBgIndex(
-                  (prev) => (prev + 1) % NATURE_BACKGROUNDS.length,
-                )
-              }
-              onResetDaily={() => setActiveBgIndex(dailyBgIndex)}
+              onNextScene={handleNextRandomWallpaper}
+              onResetDaily={() => {
+                setActiveBgIndex(dailyBgIndex)
+                const upcoming = getRandomBackgroundIndex(dailyBgIndex)
+                nextBgIndexRef.current = upcoming
+                setNextBgIndex(upcoming)
+              }}
               onToggleSurfaceMode={handleToggleSurfaceMode}
             />
           </main>
@@ -1345,6 +1388,12 @@ export function App() {
           onSaveDisplayName={handleSaveDisplayName}
           onUploadAvatar={handleUploadAvatar}
           onClose={() => setProfileModalOpen(false)}
+        />
+      )}
+
+      {profile && advancedSettingsOpen && (
+        <AdvancedSettingsModal
+          onClose={() => setAdvancedSettingsOpen(false)}
         />
       )}
 

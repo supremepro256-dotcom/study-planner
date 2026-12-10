@@ -35,6 +35,7 @@ export function DisplaySettingsPopover({
     t,
     backgroundMode,
     setBackgroundMode,
+    showReduceMotionInMainSettings,
     selectedVideoId,
     setSelectedVideoId,
     selectRandomVideo,
@@ -71,7 +72,7 @@ export function DisplaySettingsPopover({
     }
   }, [open])
 
-  const modes: Array<{
+  const allModes: Array<{
     id: BackgroundMode
     title: string
     desc: string
@@ -97,6 +98,10 @@ export function DisplaySettingsPopover({
     },
   ]
 
+  const visibleModes = showReduceMotionInMainSettings
+    ? allModes
+    : allModes.filter((mode) => mode.id !== 'static')
+
   const qualityOptions: Array<{
     id: VideoQuality
     title: string
@@ -121,7 +126,7 @@ export function DisplaySettingsPopover({
   ]
 
   const activeModeMeta =
-    modes.find((mode) => mode.id === backgroundMode) ?? modes[0]
+    allModes.find((mode) => mode.id === backgroundMode) ?? allModes[0]
 
   const isSlidersModified =
     backgroundBrightness !== DEFAULT_BG_BRIGHTNESS ||
@@ -182,7 +187,7 @@ export function DisplaySettingsPopover({
             </button>
           </div>
 
-          {/* 1. Background Mode Selector (Compact 3-Column Grid) */}
+          {/* 1. Background Mode Selector (2-Column by default; 3-Column when Reduce Motion shortcut is enabled) */}
           <div>
             <div className="mb-1.5 flex items-center justify-between gap-2">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6b6f76] dark:text-neutral-400">
@@ -200,11 +205,13 @@ export function DisplaySettingsPopover({
             </div>
 
             <div
-              className="grid grid-cols-3 gap-1.5"
+              className={`grid gap-1.5 ${
+                visibleModes.length === 3 ? 'grid-cols-3' : 'grid-cols-2'
+              }`}
               role="radiogroup"
               aria-label={t.displayBgModeLabel}
             >
-              {modes.map(({ id, title, Icon }) => {
+              {visibleModes.map(({ id, title, Icon }) => {
                 const isSelected = backgroundMode === id
                 return (
                   <button
@@ -237,12 +244,19 @@ export function DisplaySettingsPopover({
               })}
             </div>
 
-            <p className="mt-1.5 text-[11px] text-[#6b6f76] dark:text-neutral-400">
-              {activeModeMeta.desc}
-            </p>
+            {backgroundMode === 'static' && !showReduceMotionInMainSettings ? (
+              <p className="mt-2 flex items-center gap-1.5 rounded-lg border border-amber-500/25 bg-amber-50/85 px-2.5 py-1.5 text-[11px] text-amber-900 dark:border-amber-400/25 dark:bg-amber-500/12 dark:text-amber-200">
+                <BatteryCharging className="h-3.5 w-3.5 shrink-0" />
+                <span>{t.displayReduceMotionActiveNotice}</span>
+              </p>
+            ) : (
+              <p className="mt-1.5 text-[11px] text-[#6b6f76] dark:text-neutral-400">
+                {activeModeMeta.desc}
+              </p>
+            )}
           </div>
 
-          {/* 2. Ambient Video Scene Picker & Resolution Switcher */}
+          {/* 2. Ambient Video Scene Picker (10 Scenes) & Resolution Switcher */}
           {backgroundMode === 'video' && (
             <div className="mt-3 space-y-3 border-t border-[#2f3437]/8 pt-3 dark:border-white/10">
               <div>
@@ -261,7 +275,7 @@ export function DisplaySettingsPopover({
                   </button>
                 </div>
 
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="grid max-h-56 grid-cols-2 gap-1.5 overflow-y-auto pr-0.5">
                   {AMBIENT_NATURE_VIDEOS.map((scene, index) => {
                     const active = selectedVideoId === scene.id
                     const title = lang === 'en' ? scene.titleEn : scene.titleTh

@@ -7,13 +7,22 @@ import {
   RotateCcw,
   Settings2,
   Timer,
+  Volume2,
   Watch,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { usePreferences } from '../context/preferencesStore'
 import { formatFullDate, getLocalDateString } from '../lib/date'
-import { playChatNotificationSound, unlockNotificationAudio } from '../lib/notifications'
-import type { SurfaceMode } from '../types'
+import { unlockNotificationAudio } from '../lib/notifications'
+import {
+  DEFAULT_POMODORO_SOUND,
+  POMODORO_SOUND_OPTIONS,
+  isValidPomodoroSoundId,
+  playPomodoroAlertSound,
+  stopActivePomodoroSound,
+  unlockPomodoroAudio,
+} from '../lib/pomodoroSounds'
+import type { PomodoroSoundId, SurfaceMode } from '../types'
 
 type ClockTab = 'clock' | 'pomodoro' | 'stopwatch'
 type PomodoroPresetId = 'focus25' | 'deep50' | 'break5' | 'break15'
@@ -22,6 +31,7 @@ interface ClockPrefs {
   showSeconds: boolean
   backgroundSync: boolean
   activeTab: ClockTab
+  pomodoroSound: PomodoroSoundId
 }
 
 interface PomodoroState {
@@ -46,6 +56,7 @@ interface PersistedTimerBundle {
 }
 
 const CLOCK_PREFS_KEY = 'study_planner_clock_prefs_v1'
+const POMODORO_SOUND_KEY = 'study_planner_pomodoro_sound_v1'
 const TIMER_STATE_KEY = 'study_planner_timer_state_v1'
 
 const POMODORO_PRESETS: Array<{
@@ -91,6 +102,16 @@ function formatStopwatch(ms: number): string {
 }
 
 function loadInitialClockPrefs(): ClockPrefs {
+  let savedSound: PomodoroSoundId = DEFAULT_POMODORO_SOUND
+  try {
+    const dedicated = window.localStorage.getItem(POMODORO_SOUND_KEY)
+    if (isValidPomodoroSoundId(dedicated)) {
+      savedSound = dedicated
+    }
+  } catch {
+    // ignore storage errors
+  }
+
   try {
     const raw = window.localStorage.getItem(CLOCK_PREFS_KEY)
     if (raw) {
@@ -99,10 +120,14 @@ function loadInitialClockPrefs(): ClockPrefs {
         parsed.activeTab === 'pomodoro' || parsed.activeTab === 'stopwatch'
           ? parsed.activeTab
           : 'clock'
+      const pomodoroSound = isValidPomodoroSoundId(parsed.pomodoroSound)
+        ? parsed.pomodoroSound
+        : savedSound
       return {
         showSeconds: parsed.showSeconds === true,
         backgroundSync: parsed.backgroundSync !== false,
         activeTab,
+        pomodoroSound,
       }
     }
   } catch {
@@ -112,6 +137,7 @@ function loadInitialClockPrefs(): ClockPrefs {
     showSeconds: false,
     backgroundSync: true,
     activeTab: 'clock',
+    pomodoroSound: savedSound,
   }
 }
 
@@ -230,11 +256,28 @@ export function ClockTimerCard({
   )
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [nowMs, setNowMs] = useState<number>(() => Date.now())
+  const [isTestingSound, setIsTestingSound] = useState(false)
+  const pomodoroSoundRef = useRef<PomodoroSoundId>(prefs.pomodoroSound)
+  const testSoundTimerRef = useRef<number | null>(null)
 
-  // Persist clock display preferences
+  useEffect(() => {
+    pomodoroSoundRef.current = prefs.pomodoroSound
+  }, [prefs.pomodoroSound])
+
+  useEffect(() => {
+    return () => {
+      if (testSoundTimerRef.current !== null) {
+        window.clearTimeout(testSoundTimerRef.current)
+      }
+      stopActivePomodoroSound()
+    }
+  }, [])
+
+  // Persist clock display preferences & selected Pomodoro alert sound
   useEffect(() => {
     try {
       window.localStorage.setItem(CLOCK_PREFS_KEY, JSON.stringify(prefs))
+      window.localStorage.setItem(POMODORO_SOUND_KEY, prefs.pomodoroSound)
     } catch {
       // ignore storage errors
     }
@@ -273,7 +316,7 @@ export function ClockTimerCard({
             prev.pomodoro.completedDate === today
               ? prev.pomodoro.completedSessions
               : 0
-          playChatNotificationSound()
+          playPomodoroAlertSound(pomodoroSoundRef.current)
           onPomodoroComplete?.()
           return {
             ...prev,
@@ -391,8 +434,27 @@ export function ClockTimerCard({
     }))
   }
 
+  const handleSelectPomodoroSound = (nextSound: PomodoroSoundId) => {
+    setPrefs((prev) => ({ ...prev, pomodoroSound: nextSound }))
+  }
+
+  const handleTestPomodoroSound = (soundOverride?: PomodoroSoundId) => {
+    const targetSound = soundOverride ?? prefs.pomodoroSound
+    unlockPomodoroAudio()
+    playPomodoroAlertSound(targetSound)
+    setIsTestingSound(true)
+    if (testSoundTimerRef.current !== null) {
+      window.clearTimeout(testSoundTimerRef.current)
+    }
+    testSoundTimerRef.current = window.setTimeout(() => {
+      setIsTestingSound(false)
+      testSoundTimerRef.current = null
+    }, 1800)
+  }
+
   const handleTogglePomodoro = () => {
     unlockNotificationAudio()
+    unlockPomodoroAudio()
     const now = Date.now()
     setNowMs(now)
     setTimers((prev) => {
@@ -758,6 +820,54 @@ export function ClockTimerCard({
                 style={{ width: `${pomodoroProgressPct}%` }}
               />
             </div>
+
+            {/* Pomodoro Completion Sound Picker + Test Sound Button */}
+            <div className="flex flex-col gap-2 rounded-xl border border-[#1e2326]/8 bg-white/55 px-3 py-2.5 dark:border-white/10 dark:bg-white/[0.04] sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-2 text-xs font-medium text-[#2f3437] dark:text-neutral-200">
+                <Volume2 className="h-3.5 w-3.5 shrink-0 text-[#2e483b] dark:text-[#6bc499]" />
+                <label htmlFor="pomodoro-sound-select" className="shrink-0">
+                  {t.pomodoroSoundTitle}
+                </label>
+              </div>
+              <div className="flex flex-1 items-center gap-2 sm:max-w-xs sm:justify-end">
+                <select
+                  id="pomodoro-sound-select"
+                  value={prefs.pomodoroSound}
+                  onChange={(e) => {
+                    const next = e.target.value
+                    if (isValidPomodoroSoundId(next)) {
+                      handleSelectPomodoroSound(next)
+                    }
+                  }}
+                  className="min-w-0 flex-1 rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-medium text-neutral-900 outline-none transition focus:border-[#2e483b] focus:bg-white focus:ring-2 focus:ring-[#2e483b]/15 dark:border-neutral-700 dark:bg-neutral-800 dark:text-white dark:focus:border-[#5cb58a] dark:focus:bg-neutral-800 cursor-pointer"
+                >
+                  {POMODORO_SOUND_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.emoji} {lang === 'en' ? opt.labelEn : opt.labelTh}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  id="pomodoro-sound-test-btn"
+                  type="button"
+                  onClick={() => handleTestPomodoroSound()}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition cursor-pointer ${
+                    isTestingSound
+                      ? 'border-[#2e483b] bg-[#2e483b] text-white dark:border-[#4d9a76] dark:bg-[#3f765b]'
+                      : 'border-[#2e483b]/20 bg-[#eef3f0] text-[#2e483b] hover:bg-[#e1ebe5] dark:border-[#5cb58a]/30 dark:bg-[#4d9a76]/15 dark:text-[#86d1ab] dark:hover:bg-[#4d9a76]/25'
+                  }`}
+                >
+                  <Volume2
+                    className={`h-3.5 w-3.5 ${isTestingSound ? 'animate-pulse' : ''}`}
+                  />
+                  <span>
+                    {isTestingSound
+                      ? t.pomodoroSoundPlaying
+                      : t.pomodoroSoundTestBtn}
+                  </span>
+                </button>
+              </div>
+            </div>
           </div>
         )}
 
@@ -819,7 +929,7 @@ export function ClockTimerCard({
         )}
       </div>
 
-      {/* Expandable More Settings Panel (2 Toggle Switches) */}
+      {/* Expandable More Settings Panel (Show Seconds, Background Sync & Pomodoro Alert Sound) */}
       {settingsOpen && (
         <div
           id="clock-more-settings-panel"
@@ -902,6 +1012,80 @@ export function ClockTimerCard({
                 }`}
               />
             </button>
+          </div>
+
+          {/* Setting 3: Pomodoro Completion Sound (5 Web Audio API tones + Test Sound) */}
+          <div className="rounded-xl border border-[#1e2326]/8 bg-white/55 px-3.5 py-2.5 dark:border-white/10 dark:bg-white/[0.04]">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-[#1e2326] dark:text-neutral-100">
+                  <Volume2 className="h-3.5 w-3.5 text-[#2e483b] dark:text-[#6bc499]" />
+                  <span>{t.pomodoroSoundTitle}</span>
+                </p>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-[#52565c] dark:text-neutral-400">
+                  {t.pomodoroSoundDesc}
+                </p>
+              </div>
+              <button
+                id="clock-settings-test-sound-btn"
+                type="button"
+                onClick={() => handleTestPomodoroSound()}
+                className={`inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+                  isTestingSound
+                    ? 'border-[#2e483b] bg-[#2e483b] text-white dark:border-[#4d9a76] dark:bg-[#3f765b]'
+                    : 'border-[#2e483b]/20 bg-[#eef3f0] text-[#2e483b] hover:bg-[#e1ebe5] dark:border-[#5cb58a]/30 dark:bg-[#4d9a76]/15 dark:text-[#86d1ab] dark:hover:bg-[#4d9a76]/25'
+                }`}
+              >
+                <Volume2
+                  className={`h-3.5 w-3.5 ${isTestingSound ? 'animate-pulse' : ''}`}
+                />
+                <span>
+                  {isTestingSound
+                    ? t.pomodoroSoundPlaying
+                    : t.pomodoroSoundTestBtn}
+                </span>
+              </button>
+            </div>
+
+            <div
+              role="radiogroup"
+              aria-label={t.pomodoroSoundTitle}
+              className="mt-2.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3"
+            >
+              {POMODORO_SOUND_OPTIONS.map((opt) => {
+                const selected = prefs.pomodoroSound === opt.id
+                return (
+                  <button
+                    key={opt.id}
+                    id={`pomodoro-sound-option-${opt.id}`}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => {
+                      handleSelectPomodoroSound(opt.id)
+                      handleTestPomodoroSound(opt.id)
+                    }}
+                    className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition cursor-pointer ${
+                      selected
+                        ? 'border-[#2e483b]/60 bg-[#eef3f0]/95 text-[#1e2326] shadow-2xs dark:border-[#5cb58a]/60 dark:bg-[#4d9a76]/22 dark:text-white'
+                        : 'border-[#1e2326]/10 bg-white/75 text-[#3b4248] hover:bg-white dark:border-white/10 dark:bg-white/[0.04] dark:text-neutral-200 dark:hover:bg-white/[0.1]'
+                    }`}
+                  >
+                    <span aria-hidden="true" className="text-sm leading-none">
+                      {opt.emoji}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-xs font-semibold">
+                        {lang === 'en' ? opt.labelEn : opt.labelTh}
+                      </span>
+                      <span className="block truncate text-[10px] text-[#52565c] dark:text-neutral-400">
+                        {lang === 'en' ? opt.descEn : opt.descTh}
+                      </span>
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
           </div>
         </div>
       )}

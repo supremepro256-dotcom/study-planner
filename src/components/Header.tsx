@@ -10,6 +10,7 @@ import {
   MessageCircle,
   Moon,
   Pencil,
+  Settings2,
   Sun,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -33,6 +34,7 @@ interface HeaderProps {
   onInstallPwa: () => void
   onToggleSurfaceMode: () => void
   onOpenProfileModal: () => void
+  onOpenAdvancedSettings: () => void
   onSignOut: () => void
 }
 
@@ -48,6 +50,7 @@ export function Header({
   onInstallPwa,
   onToggleSurfaceMode,
   onOpenProfileModal,
+  onOpenAdvancedSettings,
   onSignOut,
 }: HeaderProps) {
   const { isDark, toggleTheme, lang, toggleLang, t } = usePreferences()
@@ -268,6 +271,20 @@ export function Header({
                   >
                     <Pencil className="h-4 w-4 text-[#6b6f76] dark:text-[#a4aaa7]" />
                     <span>{t.menuEditProfile}</span>
+                  </button>
+
+                  <button
+                    id="menu-advanced-settings-btn"
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      onOpenAdvancedSettings()
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-[#2f3437] transition hover:bg-[#2f3437]/[0.05] dark:text-[#eceeed] dark:hover:bg-white/[0.07] cursor-pointer"
+                  >
+                    <Settings2 className="h-4 w-4 text-[#6b6f76] dark:text-[#a4aaa7]" />
+                    <span>{t.menuAdvancedSettings}</span>
                   </button>
 
                   <button
