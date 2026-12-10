@@ -114,11 +114,11 @@ export function DailyHabitsCard({
             <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#C77D32]/15 text-[#B46B22] dark:bg-[#E09A4F]/20 dark:text-[#E7A965]">
               <Sparkles className="h-3.5 w-3.5" />
             </span>
-            <h2 className="text-base font-semibold text-[#2f3437] dark:text-[#eceeed]">
+            <h2 className="text-base font-semibold text-[#1e2326] dark:text-neutral-100">
               {t.habitsTitle}
             </h2>
           </div>
-          <p className="mt-0.5 text-xs text-[#6b6f76] dark:text-[#a4aaa7]">
+          <p className="mt-0.5 text-xs text-[#4b5258] dark:text-neutral-300">
             {t.habitsSubtitle}
           </p>
         </div>
@@ -129,14 +129,14 @@ export function DailyHabitsCard({
             <button
               type="button"
               onClick={() => setSelectedDate(todayStr)}
-              className="rounded-lg border border-[#2f3437]/12 bg-white/70 px-2.5 py-1 text-xs font-medium text-[#52565c] transition hover:bg-white dark:border-white/12 dark:bg-white/5 dark:text-[#c9cecc] dark:hover:bg-white/10 cursor-pointer"
+              className="rounded-lg border border-[#1e2326]/15 bg-white/60 px-2.5 py-1 text-xs font-medium text-[#3b4248] transition hover:bg-white/85 dark:border-white/15 dark:bg-white/[0.08] dark:text-neutral-200 dark:hover:bg-white/[0.14] cursor-pointer"
             >
               {t.habitsBackToToday}
             </button>
           )}
           <div
             id="habits-summary-pill"
-            className="inline-flex items-center gap-2 rounded-full border border-[#C77D32]/25 bg-[#FBF4EC] px-3 py-1 text-xs font-semibold text-[#945619] dark:border-[#E09A4F]/25 dark:bg-[#E09A4F]/15 dark:text-[#EDB677] tabular-nums"
+            className="inline-flex items-center gap-2 rounded-full border border-[#C77D32]/30 bg-[#FBF4EC]/85 px-3 py-1 text-xs font-semibold text-[#854A12] dark:border-[#E09A4F]/30 dark:bg-[#E09A4F]/18 dark:text-[#f2c184] tabular-nums"
           >
             <span>{t.habitsDoneCount(completedCount, habits.length)}</span>
             <span className="opacity-40">•</span>
@@ -164,14 +164,14 @@ export function DailyHabitsCard({
               className={`flex flex-col items-center rounded-xl border py-2 text-center transition cursor-pointer ${
                 isSelected
                   ? 'border-[#C77D32] bg-[#C77D32] text-white shadow-xs dark:border-[#D98E3E] dark:bg-[#C77D32]'
-                  : 'border-[#2f3437]/8 bg-white/60 text-[#52565c] hover:bg-white dark:border-white/8 dark:bg-white/[0.04] dark:text-[#a4aaa7] dark:hover:bg-white/[0.08]'
+                  : 'border-[#1e2326]/10 bg-white/50 text-[#2f3437] hover:bg-white/80 dark:border-white/10 dark:bg-white/[0.06] dark:text-neutral-200 dark:hover:bg-white/[0.12]'
               }`}
             >
               <span
                 className={`text-[10px] font-medium ${
                   isSelected
-                    ? 'text-white/85'
-                    : 'text-[#8b8e93] dark:text-[#868c89]'
+                    ? 'text-white/90'
+                    : 'text-[#555c63] dark:text-neutral-400'
                 }`}
               >
                 {day.isToday ? t.todayShort : day.weekdayShort}
@@ -184,14 +184,14 @@ export function DailyHabitsCard({
                   allDoneOnDay
                     ? isSelected
                       ? 'bg-white'
-                      : 'bg-[#2E6F53] dark:bg-[#57A77F]'
+                      : 'bg-[#26684C] dark:bg-[#57A77F]'
                     : someDoneOnDay
                       ? isSelected
-                        ? 'bg-white/65'
+                        ? 'bg-white/70'
                         : 'bg-[#D68D3E]'
                       : isSelected
                         ? 'bg-white/25'
-                        : 'bg-[#2f3437]/10 dark:bg-white/10'
+                        : 'bg-[#1e2326]/15 dark:bg-white/15'
                 }`}
               />
             </button>
@@ -207,10 +207,10 @@ export function DailyHabitsCard({
           aria-valuenow={habitPercent}
           aria-valuemin={0}
           aria-valuemax={100}
-          className="h-2 w-full overflow-hidden rounded-full bg-[#2f3437]/[0.07] dark:bg-white/[0.08]"
+          className="h-2 w-full overflow-hidden rounded-full bg-[#1e2326]/[0.11] dark:bg-white/[0.12]"
         >
           <div
-            className="h-full rounded-full bg-[#D08738] transition-all duration-500 ease-out dark:bg-[#E09A4F]"
+            className="h-full rounded-full bg-[#D08738] transition-all duration-500 ease-out dark:bg-[#E8A554]"
             style={{ width: `${habitPercent}%` }}
           />
         </div>
@@ -219,7 +219,7 @@ export function DailyHabitsCard({
       {/* Add Daily Habit Inline Form */}
       <form
         onSubmit={handleSubmit}
-        className="mt-4 rounded-xl border border-[#2f3437]/10 bg-white/75 p-2.5 transition focus-within:border-[#C77D32]/50 focus-within:bg-white/95 dark:border-white/10 dark:bg-white/[0.04] dark:focus-within:border-[#E09A4F]/50 dark:focus-within:bg-white/[0.07]"
+        className="mt-4 rounded-xl border border-[#1e2326]/12 bg-white/55 p-2.5 transition focus-within:border-[#C77D32]/55 focus-within:bg-white/85 dark:border-white/12 dark:bg-white/[0.06] dark:focus-within:border-[#E09A4F]/55 dark:focus-within:bg-white/[0.1]"
       >
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <div className="flex min-w-0 flex-1 items-center gap-2">

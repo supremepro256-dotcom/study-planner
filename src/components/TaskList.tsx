@@ -155,24 +155,24 @@ export function TaskList({
       {/* Workspace Header */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-[#2f3437] dark:text-[#eceeed]">
+          <h2 className="text-base font-semibold text-[#1e2326] dark:text-neutral-100">
             {t.tasksHeading}
           </h2>
-          <p className="mt-0.5 text-xs text-[#6b6f76] dark:text-[#a4aaa7]">
+          <p className="mt-0.5 text-xs text-[#4b5258] dark:text-neutral-300">
             {t.tasksSubtitle}
           </p>
         </div>
 
         {/* View Toggle (Grouped by Subject vs Flat List) */}
-        <div className="inline-flex rounded-lg bg-[#2f3437]/[0.05] p-0.5 text-xs dark:bg-white/[0.06]">
+        <div className="inline-flex rounded-lg bg-[#1e2326]/[0.07] p-0.5 text-xs dark:bg-white/[0.08]">
           <button
             id="view-mode-grouped"
             type="button"
             onClick={() => setViewMode('grouped')}
             className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition cursor-pointer ${
               viewMode === 'grouped'
-                ? 'bg-white text-[#2f3437] shadow-2xs dark:bg-[#2a312e] dark:text-[#eceeed]'
-                : 'text-[#6b6f76] hover:text-[#2f3437] dark:text-[#a4aaa7] dark:hover:text-white'
+                ? 'bg-white/90 text-[#1e2326] shadow-2xs dark:bg-neutral-800 dark:text-neutral-100'
+                : 'text-[#4b5258] hover:text-[#1e2326] dark:text-neutral-300 dark:hover:text-white'
             }`}
           >
             <FolderKanban className="h-3.5 w-3.5" />
@@ -184,8 +184,8 @@ export function TaskList({
             onClick={() => setViewMode('list')}
             className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition cursor-pointer ${
               viewMode === 'list'
-                ? 'bg-white text-[#2f3437] shadow-2xs dark:bg-[#2a312e] dark:text-[#eceeed]'
-                : 'text-[#6b6f76] hover:text-[#2f3437] dark:text-[#a4aaa7] dark:hover:text-white'
+                ? 'bg-white/90 text-[#1e2326] shadow-2xs dark:bg-neutral-800 dark:text-neutral-100'
+                : 'text-[#4b5258] hover:text-[#1e2326] dark:text-neutral-300 dark:hover:text-white'
             }`}
           >
             <List className="h-3.5 w-3.5" />
@@ -207,14 +207,14 @@ export function TaskList({
           <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
             {/* Search Input */}
             <div className="relative flex-1 sm:max-w-xs">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#9b9a97]" />
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#5c636a] dark:text-neutral-400" />
               <input
                 id="task-search-input"
                 type="text"
                 placeholder={t.searchPlaceholder}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full rounded-lg border border-[#2f3437]/10 bg-white/75 py-1.5 pl-8 pr-8 text-xs text-[#2f3437] placeholder-[#9b9a97] outline-none transition focus:border-[#2e483b] focus:bg-white dark:border-white/10 dark:bg-white/[0.05] dark:text-[#eceeed] dark:placeholder-[#787e7b] dark:focus:border-[#4d9a76]"
+                className="w-full rounded-lg border border-[#1e2326]/12 bg-white/55 py-1.5 pl-8 pr-8 text-xs text-[#1e2326] placeholder-[#687076] outline-none transition focus:border-[#2e483b] focus:bg-white/85 dark:border-white/12 dark:bg-white/[0.06] dark:text-neutral-100 dark:placeholder-neutral-400 dark:focus:border-[#4d9a76]"
               />
               {searchQuery && (
                 <button

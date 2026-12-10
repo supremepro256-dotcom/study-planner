@@ -40,15 +40,19 @@ export function NatureBackground({ background }: NatureBackgroundProps) {
         onError={() => setFailedUrl(background.url)}
         className={`h-full w-full object-cover object-center transition-all duration-700 ease-out ${
           isLoaded ? 'opacity-100 scale-100' : 'opacity-0 scale-[1.01]'
-        } ${isDark ? 'brightness-[0.68] saturate-[0.9]' : 'brightness-100'}`}
+        } ${
+          isDark
+            ? 'brightness-[0.9] saturate-[1.04]'
+            : 'brightness-[1.05] saturate-[1.06]'
+        }`}
       />
-      {/* Adaptive readability veil for Light & Dark modes */}
+      {/* Light, airy overlay so nature photography stays vivid and bright */}
       <div
         className="absolute inset-0 transition-colors duration-300"
         style={{
           background: isDark
-            ? 'linear-gradient(180deg, rgba(10, 14, 13, 0.52) 0%, rgba(10, 14, 13, 0.42) 45%, rgba(10, 14, 13, 0.65) 100%)'
-            : 'linear-gradient(180deg, rgba(16, 24, 20, 0.24) 0%, rgba(16, 24, 20, 0.14) 45%, rgba(16, 24, 20, 0.34) 100%)',
+            ? 'linear-gradient(180deg, rgba(14, 16, 16, 0.24) 0%, rgba(14, 16, 16, 0.14) 50%, rgba(14, 16, 16, 0.28) 100%)'
+            : 'linear-gradient(180deg, rgba(15, 23, 20, 0.1) 0%, rgba(255, 255, 255, 0.03) 48%, rgba(15, 23, 20, 0.09) 100%)',
         }}
       />
     </div>
@@ -76,20 +80,20 @@ export function NatureSceneFooter({
   const title = lang === 'en' ? background.titleEn : background.titleTh
 
   return (
-    <footer className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs text-white/85">
-      <div className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/35 px-3 py-1.5 backdrop-blur-md">
-        <ImageIcon className="h-3.5 w-3.5 shrink-0 text-white/75" />
-        <span className="truncate">
+    <footer className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs text-white">
+      <div className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-black/25 px-3 py-1.5 backdrop-blur-md">
+        <ImageIcon className="h-3.5 w-3.5 shrink-0 text-white/85" />
+        <span className="truncate drop-shadow-xs">
           {isDaily ? t.dailyNaturePrefix : t.naturePrefix}
           {title}
         </span>
       </div>
 
-      <div className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-black/35 p-1 backdrop-blur-md">
+      <div className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-black/25 p-1 backdrop-blur-md">
         <button
           type="button"
           onClick={onNextScene}
-          className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-white/90 transition hover:bg-white/15 cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-white/95 transition hover:bg-white/20 cursor-pointer"
         >
           <Sparkles className="h-3 w-3" />
           <span>{t.changeScene}</span>
@@ -98,7 +102,7 @@ export function NatureSceneFooter({
           <button
             type="button"
             onClick={onResetDaily}
-            className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-white/90 transition hover:bg-white/15 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-white/95 transition hover:bg-white/20 cursor-pointer"
           >
             <RotateCcw className="h-3 w-3" />
             <span>{t.todayScene}</span>
@@ -107,7 +111,7 @@ export function NatureSceneFooter({
         <button
           type="button"
           onClick={onToggleSurfaceMode}
-          className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-white/90 transition hover:bg-white/15 cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-white/95 transition hover:bg-white/20 cursor-pointer"
         >
           <Eye className="h-3 w-3" />
           <span>{surfaceMode === 'glass' ? t.solidSurface : t.glassSurface}</span>

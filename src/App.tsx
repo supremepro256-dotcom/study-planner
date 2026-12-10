@@ -952,22 +952,22 @@ export function App() {
           />
 
           <main className="mx-auto w-full max-w-5xl flex-1 space-y-5 px-4 py-6 sm:px-6 sm:py-8 safe-bottom">
-            {/* Notion-style Minimalist Page Title Strip */}
-            <div className="animate-fade-up flex flex-col justify-between gap-2 px-1 sm:flex-row sm:items-end">
+            {/* Notion-style Minimalist Page Title Strip (always readable over any bright or dark sky) */}
+            <div className="animate-fade-up glass-panel flex flex-col justify-between gap-2 rounded-2xl px-5 py-4 sm:flex-row sm:items-center">
               <div>
-                <p className="text-xs font-medium text-white/85 drop-shadow-xs xl:hidden">
+                <p className="text-xs font-medium text-[#4b5258] dark:text-neutral-300 xl:hidden">
                   {formatFullDate(lang)}
                 </p>
-                <h1 className="text-2xl font-semibold tracking-tight text-white drop-shadow-sm sm:text-3xl">
+                <h1 className="text-xl font-semibold tracking-tight text-[#1e2326] dark:text-neutral-100 sm:text-2xl">
                   {getGreeting(lang)}, {profile.display_name}
                 </h1>
-                <p className="mt-1 text-sm text-white/90 drop-shadow-xs">
+                <p className="mt-0.5 text-xs text-[#4b5258] dark:text-neutral-300 sm:text-sm">
                   {t.subtitleFocus}
                 </p>
               </div>
 
               {!isSupabaseConfigured && (
-                <span className="self-start rounded-full border border-white/25 bg-black/35 px-3 py-1 text-[11px] font-medium text-white/90 backdrop-blur-md sm:self-auto">
+                <span className="self-start rounded-full border border-[#1e2326]/12 bg-white/60 px-3 py-1 text-[11px] font-medium text-[#3b4248] backdrop-blur-md dark:border-white/15 dark:bg-white/[0.08] dark:text-neutral-200 sm:self-auto">
                   {t.previewModeBadge}
                 </span>
               )}

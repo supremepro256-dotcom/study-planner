@@ -72,12 +72,12 @@ export function QuickAddTask({
   return (
     <form
       onSubmit={handleSubmit}
-      className="rounded-xl border border-[#2f3437]/10 bg-white/75 p-3 transition focus-within:border-[#2e483b]/40 focus-within:bg-white/95 focus-within:shadow-xs dark:border-white/10 dark:bg-white/[0.04] dark:focus-within:border-[#4d9a76]/50 dark:focus-within:bg-white/[0.07]"
+      className="rounded-xl border border-[#1e2326]/12 bg-white/55 p-3 transition focus-within:border-[#2e483b]/45 focus-within:bg-white/85 focus-within:shadow-xs dark:border-white/12 dark:bg-white/[0.06] dark:focus-within:border-[#4d9a76]/55 dark:focus-within:bg-white/[0.1]"
     >
       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
         {/* Title Input */}
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#2e483b]/10 text-[#2e483b] dark:bg-[#4d9a76]/20 dark:text-[#7ccba4]">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#2e483b]/12 text-[#2e483b] dark:bg-[#4d9a76]/22 dark:text-[#86d8b0]">
             <Plus className="h-4 w-4" />
           </div>
           <input
@@ -86,7 +86,7 @@ export function QuickAddTask({
             placeholder={t.quickAddPlaceholder}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            className="w-full min-w-0 bg-transparent text-sm text-[#2f3437] placeholder-[#9b9a97] outline-none dark:text-[#eceeed] dark:placeholder-[#787e7b]"
+            className="w-full min-w-0 bg-transparent text-sm text-[#1e2326] placeholder-[#687076] outline-none dark:text-neutral-100 dark:placeholder-neutral-400"
           />
         </div>
 

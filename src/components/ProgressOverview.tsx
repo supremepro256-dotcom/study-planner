@@ -71,8 +71,10 @@ export function ProgressOverview({
 
   // Existing Donut Chart data (Study Planner)
   const donutData: ChartSlice[] = useMemo(() => {
-    const emptyColor = isDark ? '#303634' : '#E6E4DF'
-    const doneColor = isDark ? '#4D9A76' : '#2E6F53'
+    const emptyColor = isDark
+      ? 'rgba(255, 255, 255, 0.14)'
+      : 'rgba(30, 35, 38, 0.12)'
+    const doneColor = isDark ? '#54A880' : '#26684C'
     if (totalTasks === 0) {
       return [{ name: t.noTasksChartLabel, value: 1, color: emptyColor }]
     }
@@ -153,19 +155,21 @@ export function ProgressOverview({
 
   const panelClass = surfaceMode === 'solid' ? 'glass-panel-solid' : 'glass-panel'
 
-  // Recharts theme-aware colors
-  const studyColor = isDark ? '#4D9A76' : '#2E6F53'
-  const habitsColor = isDark ? '#E5A04E' : '#C97E2C'
-  const gridStroke = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(47, 52, 55, 0.08)'
-  const axisColor = isDark ? '#989f9c' : '#7a7e85'
+  // Recharts theme-aware colors tuned for 65%–70% glass legibility
+  const studyColor = isDark ? '#54A880' : '#26684C'
+  const habitsColor = isDark ? '#E8A554' : '#C77824'
+  const gridStroke = isDark
+    ? 'rgba(255, 255, 255, 0.12)'
+    : 'rgba(30, 35, 38, 0.12)'
+  const axisColor = isDark ? '#d0d5d3' : '#3f464c'
   const tooltipStyle = {
-    backgroundColor: isDark ? 'rgba(24, 29, 27, 0.96)' : 'rgba(255, 255, 255, 0.96)',
+    backgroundColor: isDark ? 'rgba(23, 23, 23, 0.92)' : 'rgba(255, 255, 255, 0.94)',
     border: isDark
-      ? '1px solid rgba(255, 255, 255, 0.12)'
-      : '1px solid rgba(47, 52, 55, 0.1)',
+      ? '1px solid rgba(255, 255, 255, 0.15)'
+      : '1px solid rgba(30, 35, 38, 0.12)',
     borderRadius: '12px',
     fontSize: '12px',
-    color: isDark ? '#eceeed' : '#2f3437',
+    color: isDark ? '#f2f4f3' : '#1e2326',
     boxShadow: '0 8px 24px -6px rgba(0, 0, 0, 0.2)',
     padding: '8px 12px',
   }
@@ -207,7 +211,7 @@ export function ProgressOverview({
                   String(name),
                 ]}
                 contentStyle={tooltipStyle}
-                itemStyle={{ color: isDark ? '#eceeed' : '#2f3437' }}
+                itemStyle={{ color: isDark ? '#f2f4f3' : '#1e2326' }}
               />
             )}
           </PieChart>
@@ -216,11 +220,11 @@ export function ProgressOverview({
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
             <span
               id="progress-donut-percent"
-              className="text-3xl font-semibold tracking-tight text-[#2f3437] dark:text-[#eceeed] tabular-nums"
+              className="text-3xl font-semibold tracking-tight text-[#1e2326] dark:text-neutral-100 tabular-nums"
             >
               {studyPercent}%
             </span>
-            <span className="mt-0.5 text-[11px] font-medium text-[#6b6f76] dark:text-[#a4aaa7]">
+            <span className="mt-0.5 text-[11px] font-medium text-[#4b5258] dark:text-neutral-300">
               {t.successLabel}
             </span>
           </div>
@@ -230,16 +234,16 @@ export function ProgressOverview({
         <div className="w-full min-w-0 flex-1">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
-              <h2 className="text-base font-semibold text-[#2f3437] dark:text-[#eceeed]">
+              <h2 className="text-base font-semibold text-[#1e2326] dark:text-neutral-100">
                 {t.progressHeading}
               </h2>
-              <p className="mt-0.5 text-xs text-[#6b6f76] dark:text-[#a4aaa7]">
+              <p className="mt-0.5 text-xs text-[#4b5258] dark:text-neutral-300">
                 {encouragementText}
               </p>
             </div>
             <span
               id="progress-bar-label"
-              className="text-sm font-semibold text-[#2e483b] dark:text-[#68b58f] tabular-nums"
+              className="text-sm font-semibold text-[#215740] dark:text-[#75c79e] tabular-nums"
             >
               {completedTasks} / {totalTasks} {t.itemsUnit}
             </span>
@@ -253,17 +257,17 @@ export function ProgressOverview({
               aria-valuenow={studyPercent}
               aria-valuemin={0}
               aria-valuemax={100}
-              className="h-2.5 w-full overflow-hidden rounded-full bg-[#2f3437]/[0.08] dark:bg-white/[0.08]"
+              className="h-2.5 w-full overflow-hidden rounded-full bg-[#1e2326]/[0.11] dark:bg-white/[0.12]"
             >
               <div
-                className="h-full rounded-full bg-[#2E6F53] transition-all duration-500 ease-out dark:bg-[#4D9A76]"
+                className="h-full rounded-full bg-[#26684C] transition-all duration-500 ease-out dark:bg-[#54A880]"
                 style={{ width: `${studyPercent}%` }}
               />
             </div>
           </div>
 
           {/* Clean Inline Summary Metrics */}
-          <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[#52565c] dark:text-[#a4aaa7]">
+          <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[#3b4248] dark:text-neutral-300">
             <div className="flex items-center gap-1.5">
               <CheckCircle2 className="h-3.5 w-3.5 text-[#2E6F53] dark:text-[#57A77F]" />
               <span>
@@ -342,16 +346,16 @@ export function ProgressOverview({
       </div>
 
       {/* Part 2: Overlaid ComposedChart Comparing Study % vs Daily Habits % + Combined % */}
-      <div className="border-t border-[#2f3437]/8 pt-5 dark:border-white/10">
+      <div className="border-t border-[#1e2326]/10 pt-5 dark:border-white/12">
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
           <div>
             <h3
               id="overlaid-chart-title"
-              className="text-sm font-semibold text-[#2f3437] dark:text-[#eceeed]"
+              className="text-sm font-semibold text-[#1e2326] dark:text-neutral-100"
             >
               {t.comparisonTitle}
             </h3>
-            <p className="mt-0.5 text-xs text-[#6b6f76] dark:text-[#a4aaa7]">
+            <p className="mt-0.5 text-xs text-[#4b5258] dark:text-neutral-300">
               {t.comparisonSubtitle}
             </p>
           </div>
@@ -360,22 +364,22 @@ export function ProgressOverview({
           <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
             <div
               id="combined-overall-percent"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#2f3437]/10 bg-[#f7f6f3] px-2.5 py-1 font-semibold text-[#2f3437] dark:border-white/12 dark:bg-white/[0.07] dark:text-[#eceeed]"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#1e2326]/12 bg-white/65 px-2.5 py-1 font-semibold text-[#1e2326] dark:border-white/15 dark:bg-white/[0.08] dark:text-neutral-100"
             >
-              <span className="text-[#6b6f76] dark:text-[#a4aaa7] font-medium">
+              <span className="text-[#4b5258] dark:text-neutral-300 font-medium">
                 {t.combinedOverallLabel}:
               </span>
               <span>{combinedOverallPercent}%</span>
             </div>
 
-            <div className="inline-flex items-center gap-1.5 rounded-lg bg-[#2E6F53]/10 px-2.5 py-1 font-medium text-[#245942] dark:bg-[#4D9A76]/18 dark:text-[#78C7A0]">
-              <span className="h-2 w-2 rounded-xs bg-[#2E6F53] dark:bg-[#4D9A76]" />
+            <div className="inline-flex items-center gap-1.5 rounded-lg bg-[#26684C]/14 px-2.5 py-1 font-medium text-[#1b4e38] dark:bg-[#54A880]/20 dark:text-[#86d8b0]">
+              <span className="h-2 w-2 rounded-xs bg-[#26684C] dark:bg-[#54A880]" />
               <span>{t.studySeriesLabel}</span>
               <strong className="font-semibold">{studyPercent}%</strong>
             </div>
 
-            <div className="inline-flex items-center gap-1.5 rounded-lg bg-[#C97E2C]/12 px-2.5 py-1 font-medium text-[#945619] dark:bg-[#E5A04E]/18 dark:text-[#EDB677]">
-              <span className="h-2 w-2 rounded-full bg-[#C97E2C] dark:bg-[#E5A04E]" />
+            <div className="inline-flex items-center gap-1.5 rounded-lg bg-[#C77824]/15 px-2.5 py-1 font-medium text-[#804810] dark:bg-[#E8A554]/20 dark:text-[#f0bf82]">
+              <span className="h-2 w-2 rounded-full bg-[#C77824] dark:bg-[#E8A554]" />
               <span>{t.habitsSeriesLabel}</span>
               <strong className="font-semibold">{habitsPercentToday}%</strong>
             </div>

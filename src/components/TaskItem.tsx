@@ -52,8 +52,8 @@ export function TaskItem({
           <p
             className={`text-sm leading-relaxed transition-colors ${
               task.is_completed
-                ? 'text-[#9b9a97] line-through decoration-[#9b9a97]/80 dark:text-[#787e7b]'
-                : 'font-medium text-[#2f3437] dark:text-[#eceeed]'
+                ? 'text-[#6c7379] line-through decoration-[#6c7379]/80 dark:text-neutral-400'
+                : 'font-medium text-[#1e2326] dark:text-neutral-100'
             }`}
           >
             {task.title}
@@ -76,12 +76,12 @@ export function TaskItem({
               <span
                 className={`inline-flex items-center gap-1 text-[11px] ${
                   task.is_completed
-                    ? 'text-[#a3a29e] dark:text-[#6f7673]'
+                    ? 'text-[#747b81] dark:text-neutral-400'
                     : dueInfo.tone === 'overdue'
-                      ? 'font-medium text-[#b5523b] dark:text-[#ea8a74]'
+                      ? 'font-medium text-[#b5472f] dark:text-[#f09681]'
                       : dueInfo.tone === 'today'
-                        ? 'font-medium text-[#2E6F53] dark:text-[#68b58f]'
-                        : 'text-[#6b6f76] dark:text-[#989f9c]'
+                        ? 'font-medium text-[#1f6246] dark:text-[#75c79e]'
+                        : 'text-[#4b5258] dark:text-neutral-300'
                 }`}
               >
                 <Calendar className="h-3 w-3" />
@@ -93,8 +93,8 @@ export function TaskItem({
               <span
                 className={`max-w-full truncate text-xs ${
                   task.is_completed
-                    ? 'text-[#a8a7a3] line-through dark:text-[#6f7673]'
-                    : 'text-[#6b6f76] dark:text-[#989f9c]'
+                    ? 'text-[#747b81] line-through dark:text-neutral-400'
+                    : 'text-[#4b5258] dark:text-neutral-300'
                 }`}
               >
                 {task.notes}

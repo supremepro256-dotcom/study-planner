@@ -223,12 +223,12 @@ export function FriendsChatDrawer({
       role="dialog"
       aria-modal="true"
       aria-label={t.friendsDrawerTitle}
-      className="fixed inset-0 z-50 flex justify-end bg-black/45 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex justify-end bg-black/25 backdrop-blur-xs"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <div className="animate-modal-in flex h-full w-full flex-col border-l border-[#2f3437]/10 bg-[#FAF9F7] shadow-2xl dark:border-white/10 dark:bg-[#171c1a] sm:max-w-[430px]">
+      <div className="animate-modal-in flex h-full w-full flex-col border-l border-white/50 bg-white/75 shadow-2xl backdrop-blur-md dark:border-white/15 dark:bg-neutral-900/72 sm:max-w-[430px]">
         {activeChatFriend ? (
           <LineChatView
             currentUserId={profile.id}
@@ -241,7 +241,7 @@ export function FriendsChatDrawer({
         ) : (
           <>
             {/* Drawer Header */}
-            <div className="flex items-center justify-between gap-2 border-b border-[#2f3437]/10 bg-white/90 px-4 py-3.5 dark:border-white/10 dark:bg-[#1b211f]/95 safe-top">
+            <div className="flex items-center justify-between gap-2 border-b border-[#1e2326]/10 bg-white/65 px-4 py-3.5 backdrop-blur-md dark:border-white/12 dark:bg-neutral-900/65 safe-top">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#2e483b]/12 text-[#2e483b] dark:bg-[#4d9a76]/20 dark:text-[#7ccba4]">
                   <Users className="h-4 w-4" />
