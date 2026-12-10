@@ -624,8 +624,7 @@ export const translations = {
     sciResultDrawTitle: (stake: number) =>
       `เสมอกันทั้งคะแนนและเวลา! คืน ${stake} เครดิตเต็มจำนวน 🤝`,
     sciTiebreakerNote: 'ตัดสินจากจำนวนข้อที่ถูกก่อน หากเท่ากันดูเวลารวมที่ใช้น้อยกว่า',
-    sciErrorQuestionsNotReady:
-      'ยังไม่มีข้อสอบครบ 10 ข้อในวิชานี้ กรุณารันคำสั่ง SQL เพิ่มคลังข้อสอบใน Supabase ก่อน',
+    sciErrorQuestionsNotReady: 'ข้อสอบในหมวดนี้ไม่ครบ 10 ข้อ',
     sciErrorSchemaNotReady:
       'ยังไม่ได้รันคำสั่ง SQL อัปเกรดตาราง science_questions และ science_games ใน Supabase',
     sciBackToLobby: 'กลับหน้าเลือกวิชา',
@@ -1265,8 +1264,7 @@ export const translations = {
     sciResultDrawTitle: (stake: number) =>
       `Exact Draw! Full ${stake}-Credit Refund 🤝`,
     sciTiebreakerNote: 'Scored by correct answers first; fastest total time breaks ties.',
-    sciErrorQuestionsNotReady:
-      'Need at least 10 seeded questions for this category. Please run the SQL seed script in Supabase.',
+    sciErrorQuestionsNotReady: 'Fewer than 10 questions available in this category',
     sciErrorSchemaNotReady:
       'Please run the Science Battle SQL upgrade in Supabase SQL Editor first',
     sciBackToLobby: 'Back to Lobby',

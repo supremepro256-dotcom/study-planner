@@ -383,6 +383,13 @@ function mapScienceRpcError(err: SupabaseErrorLike | string): Error {
 export const SCIENCE_BOT_FALLBACK_SECONDS = 15
 export const STUDY_BOT_SCIENCE_ID = 'study-bot-ai'
 
+/**
+ * Exact columns present in `public.science_questions` in Supabase.
+ * Never select non-existent columns (e.g. grade, is_active) that would trigger PostgREST errors.
+ */
+const SCIENCE_QUESTION_COLUMNS =
+  'id, subject, difficulty, question, options, correct_index, explanation'
+
 export const STUDY_BOT_SCIENCE_OPPONENT: XoPlayerBrief = {
   id: STUDY_BOT_SCIENCE_ID,
   display_name: '🤖 StudyBot',
@@ -392,6 +399,15 @@ export const STUDY_BOT_SCIENCE_OPPONENT: XoPlayerBrief = {
 
 export function isScienceBotGameId(gameId: string | null | undefined): boolean {
   return Boolean(gameId && gameId.startsWith('bot-sci-'))
+}
+
+function isClientOnlyScienceGameId(gameId: string | null | undefined): boolean {
+  return Boolean(
+    gameId &&
+      (gameId.startsWith('bot-sci-') ||
+        gameId.startsWith('local-sci-') ||
+        gameId.startsWith('bot-queue-sci-')),
+  )
 }
 
 let activeBotOrLocalScienceGame: ScienceGame | null = null
@@ -536,6 +552,113 @@ function scheduleBotScienceAnswer(game: ScienceGame): void {
 }
 
 /**
+ * Fetches ALL matching question IDs from `public.science_questions` using ONLY
+ * real schema columns (`id`, `subject`, `difficulty`) with strict lowercase filters.
+ * Never swallows Supabase errors — throws the exact `error.message` immediately.
+ */
+async function fetchAllMatchingQuestionIds(
+  normSubject: ScienceSubject,
+  normDifficulty: ScienceDifficulty,
+): Promise<string[]> {
+  if (!supabase) return []
+
+  const fetchPagedIds = async (
+    buildQuery: (from: number, to: number) => PromiseLike<{
+      data: Array<{ id: unknown }> | null
+      error: SupabaseErrorLike | null
+    }>,
+    label: string,
+  ): Promise<string[]> => {
+    const PAGE_SIZE = 1000
+    const collected: string[] = []
+    for (let page = 0; page < 10; page += 1) {
+      const from = page * PAGE_SIZE
+      const to = from + PAGE_SIZE - 1
+      const { data, error } = await buildQuery(from, to)
+      if (error) {
+        console.error(`[ScienceBattle] science_questions (${label}) error:`, error)
+        throw new Error(
+          `Supabase science_questions error (${label}): ${formatSupabaseError(error)}`,
+        )
+      }
+      const rows = data ?? []
+      for (const r of rows) {
+        const cleanId = String(r.id ?? '').trim()
+        if (cleanId) collected.push(cleanId)
+      }
+      if (rows.length < PAGE_SIZE) break
+    }
+    return collected
+  }
+
+  const client = supabase
+
+  // 1. Exact lowercase query: subject = 'physics'|'chemistry'|'biology' & difficulty = 'easy'|'medium'|'hard'|'special'
+  let allIds = await fetchPagedIds(
+    (from, to) =>
+      from === 0
+        ? client
+            .from('science_questions')
+            .select('id')
+            .eq('subject', normSubject)
+            .eq('difficulty', normDifficulty)
+        : client
+            .from('science_questions')
+            .select('id')
+            .eq('subject', normSubject)
+            .eq('difficulty', normDifficulty)
+            .range(from, to),
+    `${normSubject}/${normDifficulty}`,
+  )
+
+  // 2. Case-insensitive fallback if any rows in DB were inserted with uppercase letters
+  if (allIds.length < SCIENCE_TOTAL_QUESTIONS) {
+    const fallbackIds = await fetchPagedIds(
+      (from, to) =>
+        from === 0
+          ? client
+              .from('science_questions')
+              .select('id')
+              .ilike('subject', normSubject)
+              .ilike('difficulty', normDifficulty)
+          : client
+              .from('science_questions')
+              .select('id')
+              .ilike('subject', normSubject)
+              .ilike('difficulty', normDifficulty)
+              .range(from, to),
+      `${normSubject}/${normDifficulty} ilike`,
+    )
+    if (fallbackIds.length > allIds.length) {
+      allIds = fallbackIds
+    }
+  }
+
+  // 3. Cross-subject fallback for 'special' if fewer than 10 in the chosen subject
+  if (normDifficulty === 'special' && allIds.length < SCIENCE_TOTAL_QUESTIONS) {
+    const specialIds = await fetchPagedIds(
+      (from, to) =>
+        from === 0
+          ? client
+              .from('science_questions')
+              .select('id')
+              .eq('difficulty', 'special')
+          : client
+              .from('science_questions')
+              .select('id')
+              .eq('difficulty', 'special')
+              .range(from, to),
+      'special all subjects',
+    )
+    if (specialIds.length > allIds.length) {
+      allIds = specialIds
+    }
+  }
+
+  return Array.from(new Set(allIds))
+}
+
+/**
  * Builds a concise human-readable diagnostic snippet from `science_questions`
  * whenever fewer than 10 rows are returned, without ever swallowing Supabase errors.
  */
@@ -546,27 +669,8 @@ async function diagnoseScienceQuestionsPool(
   rpcMessage?: string,
 ): Promise<string> {
   if (!supabase) {
-    return `subject='${normSubject}', difficulty='${normDifficulty}', found=${matchedCount}/10`
+    return `พบ ${matchedCount} ข้อ (subject='${normSubject}', difficulty='${normDifficulty}')`
   }
-
-  const probe = await supabase
-    .from('science_questions')
-    .select('id, subject, difficulty', { count: 'exact' })
-    .eq('subject', normSubject)
-    .eq('difficulty', normDifficulty)
-    .limit(3)
-
-  if (probe.error) {
-    console.error('[ScienceBattle] diagnostic query error:', probe.error)
-    const parts = [
-      rpcMessage ? `RPC: ${rpcMessage}` : null,
-      `Query(${normSubject}/${normDifficulty}) error: ${formatSupabaseError(probe.error)}`,
-    ].filter(Boolean)
-    return parts.join(' | ')
-  }
-
-  const clientCount =
-    typeof probe.count === 'number' ? probe.count : (probe.data?.length ?? matchedCount)
 
   const sampleProbe = await supabase
     .from('science_questions')
@@ -575,9 +679,9 @@ async function diagnoseScienceQuestionsPool(
 
   if (sampleProbe.error) {
     const parts = [
+      `พบ ${matchedCount} ข้อ (subject='${normSubject}', difficulty='${normDifficulty}')`,
       rpcMessage ? `RPC: ${rpcMessage}` : null,
-      `subject='${normSubject}', difficulty='${normDifficulty}', found=${clientCount}/10`,
-      `Table probe error: ${formatSupabaseError(sampleProbe.error)}`,
+      `Supabase error: ${formatSupabaseError(sampleProbe.error)}`,
     ].filter(Boolean)
     return parts.join(' | ')
   }
@@ -596,18 +700,18 @@ async function diagnoseScienceQuestionsPool(
   )
 
   const details: string[] = [
-    `subject='${normSubject}', difficulty='${normDifficulty}', found=${clientCount}/10`,
+    `พบ ${matchedCount} ข้อ (subject='${normSubject}', difficulty='${normDifficulty}')`,
   ]
   if (rpcMessage) {
-    details.unshift(`RPC: ${rpcMessage}`)
+    details.push(`RPC: ${rpcMessage}`)
   }
   if (totalVisible === 0) {
     details.push(
-      'table visible rows=0 (ตรวจสอบ RLS SELECT policy บนตาราง science_questions)',
+      'ตารางมองเห็น 0 แถว (ตรวจสอบ RLS SELECT policy บนตาราง science_questions)',
     )
   } else {
     details.push(
-      `total visible=${totalVisible}${samplePairs.length > 0 ? `, sample=${samplePairs.join(', ')}` : ''}`,
+      `ทั้งหมดในตารางที่อ่านได้ ${totalVisible} ข้อ${samplePairs.length > 0 ? ` (ตัวอย่าง: ${samplePairs.join(', ')})` : ''}`,
     )
   }
   return details.join(' | ')
@@ -625,74 +729,7 @@ async function drawShuffledBotQuestions(
   const normDifficulty = normalizeScienceDifficulty(difficulty)
 
   if (isSupabaseConfigured && supabase) {
-    const exactRes = await supabase
-      .from('science_questions')
-      .select('id')
-      .eq('subject', normSubject)
-      .eq('difficulty', normDifficulty)
-      .range(0, 4999)
-
-    if (exactRes.error) {
-      console.error('[ScienceBattle] science_questions query error:', {
-        subject: normSubject,
-        difficulty: normDifficulty,
-        error: exactRes.error,
-      })
-      throw new Error(
-        `Supabase science_questions error (${normSubject}/${normDifficulty}): ${formatSupabaseError(exactRes.error)}`,
-      )
-    }
-
-    let allIds = (exactRes.data ?? [])
-      .map((r) => String(r.id).trim())
-      .filter(Boolean)
-
-    // Case-insensitive fallback if any DB rows were inserted with uppercase/spaces
-    if (allIds.length < SCIENCE_TOTAL_QUESTIONS) {
-      const ilikeRes = await supabase
-        .from('science_questions')
-        .select('id')
-        .ilike('subject', normSubject)
-        .ilike('difficulty', normDifficulty)
-        .range(0, 4999)
-
-      if (ilikeRes.error) {
-        console.error('[ScienceBattle] science_questions ilike fallback error:', ilikeRes.error)
-        throw new Error(
-          `Supabase science_questions error (${normSubject}/${normDifficulty}): ${formatSupabaseError(ilikeRes.error)}`,
-        )
-      }
-
-      const fallbackIds = (ilikeRes.data ?? [])
-        .map((r) => String(r.id).trim())
-        .filter(Boolean)
-      if (fallbackIds.length > allIds.length) {
-        allIds = fallbackIds
-      }
-    }
-
-    // Cross-subject fallback for 'special' if fewer than 10 in chosen subject
-    if (normDifficulty === 'special' && allIds.length < SCIENCE_TOTAL_QUESTIONS) {
-      const specialAll = await supabase
-        .from('science_questions')
-        .select('id')
-        .eq('difficulty', 'special')
-        .range(0, 4999)
-
-      if (specialAll.error) {
-        console.error('[ScienceBattle] science_questions special query error:', specialAll.error)
-        throw new Error(
-          `Supabase science_questions error (special): ${formatSupabaseError(specialAll.error)}`,
-        )
-      }
-
-      const specialIds = (specialAll.data ?? [])
-        .map((r) => String(r.id).trim())
-        .filter(Boolean)
-      if (specialIds.length > allIds.length) {
-        allIds = specialIds
-      }
-    }
+    const allIds = await fetchAllMatchingQuestionIds(normSubject, normDifficulty)
 
     if (allIds.length < SCIENCE_TOTAL_QUESTIONS) {
       const diag = await diagnoseScienceQuestionsPool(
@@ -709,7 +746,7 @@ async function drawShuffledBotQuestions(
     })
     if (fullQuestions.length === 0) {
       throw new Error(
-        `SCIENCE_QUESTIONS_NOT_READY|โหลดรายละเอียดข้อสอบไม่สำเร็จ (${normSubject}/${normDifficulty}, picked=${pickedIds.length}, loaded=0)`,
+        `SCIENCE_QUESTIONS_NOT_READY|โหลดรายละเอียดข้อสอบไม่สำเร็จ (${normSubject}/${normDifficulty}, สุ่มได้ ${pickedIds.length} ข้อ แต่ดึงรายละเอียดได้ 0 ข้อ)`,
       )
     }
     return fullQuestions
@@ -845,10 +882,7 @@ export async function fetchActiveScienceGame(
 export async function fetchScienceGameById(
   gameId: string,
 ): Promise<ScienceGame | null> {
-  if (
-    isScienceBotGameId(gameId) ||
-    gameId.startsWith('local-sci-')
-  ) {
+  if (isClientOnlyScienceGameId(gameId)) {
     if (activeBotOrLocalScienceGame && activeBotOrLocalScienceGame.id === gameId) {
       return activeBotOrLocalScienceGame
     }
@@ -882,7 +916,7 @@ export async function fetchScienceQuestionsByIds(
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase
       .from('science_questions')
-      .select('*')
+      .select(SCIENCE_QUESTION_COLUMNS)
       .in('id', cleanIds)
 
     if (error) {
@@ -937,6 +971,8 @@ export async function findOrCreateScienceMatch(
 ): Promise<ScienceGame> {
   const normSubject = normalizeScienceSubject(subject)
   const normDifficulty = normalizeScienceDifficulty(difficulty)
+  const diffCfg = getScienceDifficultyConfig(normDifficulty)
+  const myStake = diffCfg.stake * multiplier
 
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase.rpc('science_find_or_create_match', {
@@ -945,32 +981,118 @@ export async function findOrCreateScienceMatch(
       p_multiplier: multiplier,
     })
 
-    if (error || !data) {
-      console.error('[ScienceBattle] science_find_or_create_match error:', {
-        p_subject: normSubject,
-        p_difficulty: normDifficulty,
-        p_multiplier: multiplier,
-        error,
-      })
-
-      if (error && /SCIENCE_QUESTIONS_NOT_READY/i.test(error.message ?? '')) {
-        const diag = await diagnoseScienceQuestionsPool(
-          normSubject,
-          normDifficulty,
-          0,
-          formatSupabaseError(error),
-        )
-        throw new Error(`SCIENCE_QUESTIONS_NOT_READY|${diag}`)
-      }
-
-      throw mapScienceRpcError(error ?? 'ไม่สามารถเริ่มค้นหาคู่แข่งได้')
+    if (!error && data) {
+      return normalizeScienceGameRow(data as Record<string, unknown>)
     }
-    return normalizeScienceGameRow(data as Record<string, unknown>)
+
+    const rpcErrText = formatSupabaseError(error ?? 'ไม่สามารถเริ่มค้นหาคู่แข่งได้')
+    console.error('[ScienceBattle] science_find_or_create_match error:', {
+      p_subject: normSubject,
+      p_difficulty: normDifficulty,
+      p_multiplier: multiplier,
+      error,
+    })
+
+    if (/INSUFFICIENT_CREDITS/i.test(rpcErrText)) {
+      throw new Error('INSUFFICIENT_CREDITS')
+    }
+
+    // Verify directly against public.science_questions using exact columns & lowercase filters.
+    // If >= 10 real questions exist (e.g. 210 physics/easy rows) despite an outdated/mismatched RPC,
+    // recover cleanly instead of falsely blocking the user!
+    const directIds = await fetchAllMatchingQuestionIds(normSubject, normDifficulty)
+
+    if (directIds.length < SCIENCE_TOTAL_QUESTIONS) {
+      const diag = await diagnoseScienceQuestionsPool(
+        normSubject,
+        normDifficulty,
+        directIds.length,
+        rpcErrText,
+      )
+      throw new Error(`SCIENCE_QUESTIONS_NOT_READY|${diag}`)
+    }
+
+    // Questions ARE confirmed present (>= 10)! Check credits & enter matchmaking directly.
+    const credits = await fetchUserCredits(userId)
+    if (credits < myStake) {
+      throw new Error('INSUFFICIENT_CREDITS')
+    }
+
+    // Cancel any stale waiting rooms owned by this user
+    await supabase
+      .from('science_games')
+      .update({
+        status: 'cancelled',
+        end_reason: 'cancelled',
+        finished_at: new Date().toISOString(),
+      })
+      .eq('player_a_id', userId)
+      .eq('status', 'waiting')
+
+    // Try inserting a real waiting room in public.science_games
+    const { data: insertedRoom, error: insertErr } = await supabase
+      .from('science_games')
+      .insert({
+        subject: normSubject,
+        difficulty: normDifficulty,
+        player_a_id: userId,
+        stake: diffCfg.stake,
+        payout: diffCfg.payout,
+        player1_multiplier: multiplier,
+        question_timeout_seconds: diffCfg.timeoutSeconds,
+        status: 'waiting',
+      })
+      .select('*')
+      .single()
+
+    if (!insertErr && insertedRoom) {
+      return normalizeScienceGameRow(insertedRoom as Record<string, unknown>)
+    }
+
+    // If science_games has an older CHECK constraint (e.g. before 'special' or player1_multiplier),
+    // smoothly enter a client-side waiting queue that auto-matches 🤖 StudyBot in 15s using the REAL
+    // shuffled questions from Supabase `science_questions`.
+    console.warn(
+      '[ScienceBattle] Direct science_games insert fallback triggered:',
+      insertErr?.message,
+    )
+    clearLocalScienceTimers()
+    const nowIso = new Date().toISOString()
+    const queuedRoom: ScienceGame = {
+      id: `bot-queue-sci-${Date.now()}`,
+      subject: normSubject,
+      difficulty: normDifficulty,
+      player_a_id: userId,
+      player_b_id: null,
+      stake: diffCfg.stake,
+      payout: diffCfg.payout,
+      player1_multiplier: multiplier,
+      player2_multiplier: 1,
+      question_ids: [],
+      current_question_index: 0,
+      question_timeout_seconds: diffCfg.timeoutSeconds,
+      question_started_at: null,
+      round_completed_at: null,
+      player_a_score: 0,
+      player_b_score: 0,
+      player_a_total_ms: 0,
+      player_b_total_ms: 0,
+      player_a_answers: [],
+      player_b_answers: [],
+      status: 'waiting',
+      winner_id: null,
+      end_reason: null,
+      credits_deducted: false,
+      settled: false,
+      created_at: nowIso,
+      updated_at: nowIso,
+      finished_at: null,
+    }
+    activeBotOrLocalScienceGame = queuedRoom
+    return queuedRoom
   }
 
   // Local Preview Mode: enters 'waiting' queue; 15s countdown auto-spawns StudyBot cleanly
-  const diffCfg = getScienceDifficultyConfig(normDifficulty)
-  const myStake = diffCfg.stake * multiplier
   const credits = await fetchUserCredits(userId)
   if (credits < myStake) {
     throw new Error('INSUFFICIENT_CREDITS')
@@ -1014,18 +1136,33 @@ export async function findOrCreateScienceMatch(
 
 export async function cancelScienceMatchmaking(gameId: string): Promise<boolean> {
   if (
-    !isScienceBotGameId(gameId) &&
-    !gameId.startsWith('local-sci-') &&
+    !isClientOnlyScienceGameId(gameId) &&
     isSupabaseConfigured &&
     supabase
   ) {
     const { data, error } = await supabase.rpc('science_cancel_matchmaking', {
       p_game_id: gameId,
     })
-    if (error) {
-      throw mapScienceRpcError(error)
+    if (!error) {
+      return Boolean(data)
     }
-    return Boolean(data)
+
+    // Graceful direct update fallback if RPC is unavailable
+    const { data: updated, error: updateErr } = await supabase
+      .from('science_games')
+      .update({
+        status: 'cancelled',
+        end_reason: 'cancelled',
+        finished_at: new Date().toISOString(),
+      })
+      .eq('id', gameId)
+      .eq('status', 'waiting')
+      .select('id')
+
+    if (updateErr) {
+      throw mapScienceRpcError(updateErr)
+    }
+    return (updated?.length ?? 0) > 0
   }
 
   clearLocalScienceTimers()
@@ -1053,8 +1190,7 @@ export async function submitScienceAnswer(
   choiceIndex: number,
 ): Promise<ScienceGame> {
   if (
-    !isScienceBotGameId(gameId) &&
-    !gameId.startsWith('local-sci-') &&
+    !isClientOnlyScienceGameId(gameId) &&
     isSupabaseConfigured &&
     supabase
   ) {
@@ -1123,8 +1259,7 @@ export async function advanceScienceQuestion(
   userId: string,
 ): Promise<ScienceGame> {
   if (
-    !isScienceBotGameId(gameId) &&
-    !gameId.startsWith('local-sci-') &&
+    !isClientOnlyScienceGameId(gameId) &&
     isSupabaseConfigured &&
     supabase
   ) {
@@ -1238,8 +1373,7 @@ export async function advanceScienceQuestion(
 
 export async function forfeitScienceGame(gameId: string): Promise<ScienceGame> {
   if (
-    !isScienceBotGameId(gameId) &&
-    !gameId.startsWith('local-sci-') &&
+    !isClientOnlyScienceGameId(gameId) &&
     isSupabaseConfigured &&
     supabase
   ) {
@@ -1296,8 +1430,7 @@ export function connectScienceGameRoom(
   },
 ): ScienceRoomConnection {
   if (
-    !isScienceBotGameId(gameId) &&
-    !gameId.startsWith('local-sci-') &&
+    !isClientOnlyScienceGameId(gameId) &&
     isSupabaseConfigured &&
     supabase
   ) {
