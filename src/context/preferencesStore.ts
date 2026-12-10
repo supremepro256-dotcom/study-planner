@@ -1,6 +1,9 @@
 import { createContext, useContext } from 'react'
 import type { TranslationDict } from '../lib/i18n'
-import type { Language, ThemeMode } from '../types'
+import type { BackgroundMode, Language, ThemeMode } from '../types'
+
+export const DEFAULT_BG_BRIGHTNESS = 100
+export const DEFAULT_CARD_OPACITY = 70
 
 export interface PreferencesContextValue {
   theme: ThemeMode
@@ -11,6 +14,17 @@ export interface PreferencesContextValue {
   toggleLang: () => void
   setLang: (next: Language) => void
   t: TranslationDict
+  // Display Settings & Ambient Nature Videos
+  backgroundMode: BackgroundMode
+  setBackgroundMode: (next: BackgroundMode) => void
+  selectedVideoId: string
+  setSelectedVideoId: (id: string) => void
+  selectRandomVideo: () => void
+  backgroundBrightness: number
+  setBackgroundBrightness: (value: number) => void
+  cardOpacity: number
+  setCardOpacity: (value: number) => void
+  resetDisplaySettings: () => void
 }
 
 export const PreferencesContext =

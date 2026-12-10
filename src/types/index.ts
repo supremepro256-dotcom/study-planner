@@ -82,6 +82,8 @@ export type TaskViewMode = 'grouped' | 'list'
 
 export type SurfaceMode = 'glass' | 'solid'
 
+export type BackgroundMode = 'photo' | 'video' | 'static'
+
 export type ThemeMode = 'light' | 'dark'
 
 export type Language = 'th' | 'en'

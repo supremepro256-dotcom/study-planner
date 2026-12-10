@@ -18,6 +18,7 @@ import { formatFullDate } from '../lib/date'
 import type { WebPushStatus } from '../lib/pushService'
 import { isSupabaseConfigured } from '../lib/supabase'
 import type { SurfaceMode, UserProfile } from '../types'
+import { DisplaySettingsPopover } from './DisplaySettingsPopover'
 
 interface HeaderProps {
   profile: UserProfile
@@ -90,7 +91,7 @@ export function Header({
           </div>
         </div>
 
-        {/* Right: Friends & Chat, Streak Pill, Language, Dark Mode, PWA Install, Profile Menu */}
+        {/* Right: Friends & Chat, Streak Pill, Display Settings, Language, Dark Mode, PWA Install, Profile Menu */}
         <div className="flex shrink-0 items-center gap-1 sm:gap-2">
           {/* Friends & LINE-style Chat Button with Red Unread Badge */}
           <button
@@ -99,7 +100,7 @@ export function Header({
             onClick={onOpenFriendsDrawer}
             title={t.friendsNavLabel}
             aria-label={t.friendsNavLabel}
-            className="relative inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#2e483b]/18 bg-[#eef3f0]/95 px-2.5 text-xs font-medium text-[#2e483b] transition hover:bg-[#e1ebe5] dark:border-[#4d9a76]/30 dark:bg-[#4d9a76]/15 dark:text-[#86d1ab] dark:hover:bg-[#4d9a76]/25 sm:px-3 cursor-pointer"
+            className="relative inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#2e483b]/18 bg-[#eef3f0]/95 px-2 text-xs font-medium text-[#2e483b] transition hover:bg-[#e1ebe5] dark:border-[#4d9a76]/30 dark:bg-[#4d9a76]/15 dark:text-[#86d1ab] dark:hover:bg-[#4d9a76]/25 sm:px-3 cursor-pointer"
           >
             <MessageCircle className="h-3.5 w-3.5 shrink-0" />
             <span className="hidden sm:inline">{t.friendsNavLabel}</span>
@@ -126,6 +127,12 @@ export function Header({
               {profile.streak_count} {t.streakDaysSuffix}
             </span>
           </button>
+
+          {/* Display Settings Popover (Background Modes, Ambient Videos, Brightness & Opacity Sliders) */}
+          <DisplaySettingsPopover
+            variant="header"
+            buttonId="header-display-settings-btn"
+          />
 
           {/* Language Toggle (TH / EN) */}
           <button

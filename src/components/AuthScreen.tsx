@@ -26,6 +26,7 @@ import {
 import { formatFullDate } from '../lib/date'
 import { isSupabaseConfigured } from '../lib/supabase'
 import type { UserProfile } from '../types'
+import { DisplaySettingsPopover } from './DisplaySettingsPopover'
 
 interface AuthScreenProps {
   onAuthenticated: (profile: UserProfile, streakNotice?: string | null) => void
@@ -164,8 +165,13 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
 
   return (
     <main className="relative flex min-h-dvh flex-col items-center justify-center px-4 py-14 safe-top safe-bottom">
-      {/* Top-right Language & Dark Mode Controls */}
+      {/* Top-right Display Settings, Language & Dark Mode Controls */}
       <div className="fixed right-4 top-4 z-30 flex items-center gap-2 safe-top">
+        <DisplaySettingsPopover
+          variant="floating"
+          buttonId="auth-display-settings-btn"
+        />
+
         <button
           id="auth-lang-toggle"
           type="button"

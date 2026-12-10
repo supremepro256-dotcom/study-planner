@@ -5,15 +5,30 @@ import {
   useMemo,
   useState,
 } from 'react'
-import { translations } from '../lib/i18n'
-import type { Language, ThemeMode } from '../types'
 import {
+  AMBIENT_NATURE_VIDEOS,
+  DEFAULT_AMBIENT_VIDEO_ID,
+  getRandomAmbientVideoId,
+} from '../lib/ambientVideos'
+import { translations } from '../lib/i18n'
+import type { BackgroundMode, Language, ThemeMode } from '../types'
+import {
+  DEFAULT_BG_BRIGHTNESS,
+  DEFAULT_CARD_OPACITY,
   PreferencesContext,
   type PreferencesContextValue,
 } from './preferencesStore'
 
 const THEME_STORAGE_KEY = 'study_planner_theme_v1'
 const LANG_STORAGE_KEY = 'study_planner_lang_v1'
+const BG_MODE_STORAGE_KEY = 'study_planner_bg_mode_v1'
+const VIDEO_ID_STORAGE_KEY = 'study_planner_ambient_video_id_v1'
+const BG_BRIGHTNESS_STORAGE_KEY = 'study_planner_bg_brightness_v1'
+const CARD_OPACITY_STORAGE_KEY = 'study_planner_card_opacity_v1'
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, Math.round(value)))
+}
 
 function getInitialTheme(): ThemeMode {
   try {
@@ -35,9 +50,69 @@ function getInitialLanguage(): Language {
   return 'th'
 }
 
+function getInitialBackgroundMode(): BackgroundMode {
+  try {
+    const saved = window.localStorage.getItem(BG_MODE_STORAGE_KEY)
+    if (saved === 'photo' || saved === 'video' || saved === 'static') {
+      return saved
+    }
+  } catch {
+    // ignore storage access issues
+  }
+  return 'photo'
+}
+
+function getInitialVideoId(): string {
+  try {
+    const saved = window.localStorage.getItem(VIDEO_ID_STORAGE_KEY)
+    if (saved && AMBIENT_NATURE_VIDEOS.some((v) => v.id === saved)) {
+      return saved
+    }
+  } catch {
+    // ignore storage access issues
+  }
+  return DEFAULT_AMBIENT_VIDEO_ID
+}
+
+function getInitialBrightness(): number {
+  try {
+    const raw = window.localStorage.getItem(BG_BRIGHTNESS_STORAGE_KEY)
+    if (raw !== null) {
+      const parsed = Number(raw)
+      if (!Number.isNaN(parsed)) return clamp(parsed, 50, 130)
+    }
+  } catch {
+    // ignore storage access issues
+  }
+  return DEFAULT_BG_BRIGHTNESS
+}
+
+function getInitialCardOpacity(): number {
+  try {
+    const raw = window.localStorage.getItem(CARD_OPACITY_STORAGE_KEY)
+    if (raw !== null) {
+      const parsed = Number(raw)
+      if (!Number.isNaN(parsed)) return clamp(parsed, 35, 95)
+    }
+  } catch {
+    // ignore storage access issues
+  }
+  return DEFAULT_CARD_OPACITY
+}
+
 export function PreferencesProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<ThemeMode>(getInitialTheme)
   const [lang, setLangState] = useState<Language>(getInitialLanguage)
+  const [backgroundMode, setBackgroundModeState] = useState<BackgroundMode>(
+    getInitialBackgroundMode,
+  )
+  const [selectedVideoId, setSelectedVideoIdState] =
+    useState<string>(getInitialVideoId)
+  const [backgroundBrightness, setBackgroundBrightnessState] =
+    useState<number>(getInitialBrightness)
+  const [cardOpacity, setCardOpacityState] = useState<number>(
+    getInitialCardOpacity,
+  )
 
   useEffect(() => {
     const root = document.documentElement
@@ -63,6 +138,66 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     }
   }, [lang])
 
+  useEffect(() => {
+    document.documentElement.classList.toggle(
+      'reduce-motion',
+      backgroundMode === 'static',
+    )
+    try {
+      window.localStorage.setItem(BG_MODE_STORAGE_KEY, backgroundMode)
+    } catch {
+      // ignore storage errors
+    }
+  }, [backgroundMode])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(VIDEO_ID_STORAGE_KEY, selectedVideoId)
+    } catch {
+      // ignore storage errors
+    }
+  }, [selectedVideoId])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        BG_BRIGHTNESS_STORAGE_KEY,
+        String(backgroundBrightness),
+      )
+    } catch {
+      // ignore storage errors
+    }
+  }, [backgroundBrightness])
+
+  useEffect(() => {
+    const rootStyle = document.documentElement.style
+    const alpha = cardOpacity / 100
+    const darkAlpha = cardOpacity === DEFAULT_CARD_OPACITY ? 0.65 : alpha
+    const headerAlpha = Math.max(0.32, Math.min(0.95, alpha - 0.02))
+    const headerDarkAlpha = Math.max(0.32, Math.min(0.95, darkAlpha))
+    const solidAlpha = Math.max(0.5, Math.min(0.96, alpha + 0.18))
+    const solidDarkAlpha = Math.max(0.5, Math.min(0.96, darkAlpha + 0.21))
+
+    rootStyle.setProperty('--card-opacity', alpha.toFixed(2))
+    rootStyle.setProperty('--card-opacity-dark', darkAlpha.toFixed(2))
+    rootStyle.setProperty('--card-opacity-header', headerAlpha.toFixed(2))
+    rootStyle.setProperty(
+      '--card-opacity-header-dark',
+      headerDarkAlpha.toFixed(2),
+    )
+    rootStyle.setProperty('--card-opacity-solid', solidAlpha.toFixed(2))
+    rootStyle.setProperty(
+      '--card-opacity-solid-dark',
+      solidDarkAlpha.toFixed(2),
+    )
+
+    try {
+      window.localStorage.setItem(CARD_OPACITY_STORAGE_KEY, String(cardOpacity))
+    } catch {
+      // ignore storage errors
+    }
+  }, [cardOpacity])
+
   const setTheme = useCallback((next: ThemeMode) => setThemeState(next), [])
   const toggleTheme = useCallback(
     () => setThemeState((prev) => (prev === 'dark' ? 'light' : 'dark')),
@@ -75,6 +210,33 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     [],
   )
 
+  const setBackgroundMode = useCallback((next: BackgroundMode) => {
+    setBackgroundModeState(next)
+  }, [])
+
+  const setSelectedVideoId = useCallback((id: string) => {
+    if (AMBIENT_NATURE_VIDEOS.some((v) => v.id === id)) {
+      setSelectedVideoIdState(id)
+    }
+  }, [])
+
+  const selectRandomVideo = useCallback(() => {
+    setSelectedVideoIdState((prev) => getRandomAmbientVideoId(prev))
+  }, [])
+
+  const setBackgroundBrightness = useCallback((value: number) => {
+    setBackgroundBrightnessState(clamp(value, 50, 130))
+  }, [])
+
+  const setCardOpacity = useCallback((value: number) => {
+    setCardOpacityState(clamp(value, 35, 95))
+  }, [])
+
+  const resetDisplaySettings = useCallback(() => {
+    setBackgroundBrightnessState(DEFAULT_BG_BRIGHTNESS)
+    setCardOpacityState(DEFAULT_CARD_OPACITY)
+  }, [])
+
   const value = useMemo<PreferencesContextValue>(
     () => ({
       theme,
@@ -85,8 +247,35 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       toggleLang,
       setLang,
       t: translations[lang],
+      backgroundMode,
+      setBackgroundMode,
+      selectedVideoId,
+      setSelectedVideoId,
+      selectRandomVideo,
+      backgroundBrightness,
+      setBackgroundBrightness,
+      cardOpacity,
+      setCardOpacity,
+      resetDisplaySettings,
     }),
-    [theme, lang, toggleTheme, setTheme, toggleLang, setLang],
+    [
+      theme,
+      lang,
+      toggleTheme,
+      setTheme,
+      toggleLang,
+      setLang,
+      backgroundMode,
+      setBackgroundMode,
+      selectedVideoId,
+      setSelectedVideoId,
+      selectRandomVideo,
+      backgroundBrightness,
+      setBackgroundBrightness,
+      cardOpacity,
+      setCardOpacity,
+      resetDisplaySettings,
+    ],
   )
 
   return (
