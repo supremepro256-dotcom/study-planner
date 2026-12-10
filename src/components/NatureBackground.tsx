@@ -15,6 +15,7 @@ import {
   type NatureBackground as NatureBgData,
 } from '../lib/natureBackgrounds'
 import type { SurfaceMode } from '../types'
+import { SecurityPrivacyBadge } from './SecurityPrivacyBadge'
 
 interface NatureBackgroundProps {
   background: NatureBgData
@@ -213,95 +214,102 @@ export function NatureSceneFooter({
   const videoTitle = lang === 'en' ? activeVideo.titleEn : activeVideo.titleTh
 
   return (
-    <footer className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs text-white">
-      <div className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-black/25 px-3 py-1.5 backdrop-blur-md">
-        {backgroundMode === 'video' ? (
-          <>
-            <Film className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
-            <span className="truncate drop-shadow-xs">
-              {t.ambientVideoPrefix}
-              {activeVideo.emoji} {videoTitle}
-            </span>
-          </>
-        ) : backgroundMode === 'static' ? (
-          <>
-            <BatteryCharging className="h-3.5 w-3.5 shrink-0 text-amber-200" />
-            <span className="truncate drop-shadow-xs">
-              {t.staticModePrefix}
-              {photoTitle}
-            </span>
-          </>
-        ) : (
-          <>
-            <ImageIcon className="h-3.5 w-3.5 shrink-0 text-white/85" />
-            <span className="truncate drop-shadow-xs">
-              {isDaily ? t.dailyNaturePrefix : t.naturePrefix}
-              {photoTitle}
-            </span>
-          </>
-        )}
-      </div>
+    <footer className="space-y-2.5 pt-2 text-xs text-white">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-black/25 px-3 py-1.5 backdrop-blur-md">
+          {backgroundMode === 'video' ? (
+            <>
+              <Film className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+              <span className="truncate drop-shadow-xs">
+                {t.ambientVideoPrefix}
+                {activeVideo.emoji} {videoTitle}
+              </span>
+            </>
+          ) : backgroundMode === 'static' ? (
+            <>
+              <BatteryCharging className="h-3.5 w-3.5 shrink-0 text-amber-200" />
+              <span className="truncate drop-shadow-xs">
+                {t.staticModePrefix}
+                {photoTitle}
+              </span>
+            </>
+          ) : (
+            <>
+              <ImageIcon className="h-3.5 w-3.5 shrink-0 text-white/85" />
+              <span className="truncate drop-shadow-xs">
+                {isDaily ? t.dailyNaturePrefix : t.naturePrefix}
+                {photoTitle}
+              </span>
+            </>
+          )}
+        </div>
 
-      <div className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-black/25 p-1 backdrop-blur-md">
-        {backgroundMode === 'video' ? (
-          <>
-            <button
-              id="footer-random-video-btn"
-              type="button"
-              onClick={selectRandomVideo}
-              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-white/95 transition hover:bg-white/20 cursor-pointer"
-            >
-              <Shuffle className="h-3 w-3" />
-              <span>{t.randomVideoShort}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setBackgroundMode('photo')}
-              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-white/95 transition hover:bg-white/20 cursor-pointer"
-            >
-              <ImageIcon className="h-3 w-3" />
-              <span>{t.switchToPhotoShort}</span>
-            </button>
-          </>
-        ) : (
-          <>
-            <button
-              type="button"
-              onClick={onNextScene}
-              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-white/95 transition hover:bg-white/20 cursor-pointer"
-            >
-              <Sparkles className="h-3 w-3" />
-              <span>{t.changeScene}</span>
-            </button>
-            {!isDaily && (
+        <div className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-black/25 p-1 backdrop-blur-md">
+          {backgroundMode === 'video' ? (
+            <>
               <button
+                id="footer-random-video-btn"
                 type="button"
-                onClick={onResetDaily}
+                onClick={selectRandomVideo}
                 className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-white/95 transition hover:bg-white/20 cursor-pointer"
               >
-                <RotateCcw className="h-3 w-3" />
-                <span>{t.todayScene}</span>
+                <Shuffle className="h-3 w-3" />
+                <span>{t.randomVideoShort}</span>
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setBackgroundMode('video')}
-              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-white/95 transition hover:bg-white/20 cursor-pointer"
-            >
-              <Film className="h-3 w-3" />
-              <span>{t.switchToVideoShort}</span>
-            </button>
-          </>
-        )}
-        <button
-          type="button"
-          onClick={onToggleSurfaceMode}
-          className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-white/95 transition hover:bg-white/20 cursor-pointer"
-        >
-          <Eye className="h-3 w-3" />
-          <span>{surfaceMode === 'glass' ? t.solidSurface : t.glassSurface}</span>
-        </button>
+              <button
+                type="button"
+                onClick={() => setBackgroundMode('photo')}
+                className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-white/95 transition hover:bg-white/20 cursor-pointer"
+              >
+                <ImageIcon className="h-3 w-3" />
+                <span>{t.switchToPhotoShort}</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={onNextScene}
+                className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-white/95 transition hover:bg-white/20 cursor-pointer"
+              >
+                <Sparkles className="h-3 w-3" />
+                <span>{t.changeScene}</span>
+              </button>
+              {!isDaily && (
+                <button
+                  type="button"
+                  onClick={onResetDaily}
+                  className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-white/95 transition hover:bg-white/20 cursor-pointer"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>{t.todayScene}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setBackgroundMode('video')}
+                className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-white/95 transition hover:bg-white/20 cursor-pointer"
+              >
+                <Film className="h-3 w-3" />
+                <span>{t.switchToVideoShort}</span>
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={onToggleSurfaceMode}
+            className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-white/95 transition hover:bg-white/20 cursor-pointer"
+          >
+            <Eye className="h-3 w-3" />
+            <span>
+              {surfaceMode === 'glass' ? t.solidSurface : t.glassSurface}
+            </span>
+          </button>
+        </div>
       </div>
+
+      {/* Security & Privacy Badge in Footer */}
+      <SecurityPrivacyBadge variant="footer" />
     </footer>
   )
 }

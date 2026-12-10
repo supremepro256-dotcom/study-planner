@@ -4,6 +4,7 @@ import {
   ChevronDown,
   Download,
   Eye,
+  HelpCircle,
   Languages,
   LogOut,
   MessageCircle,
@@ -28,6 +29,7 @@ interface HeaderProps {
   webPushStatus: WebPushStatus
   onEnableWebPush: () => void
   onOpenFriendsDrawer: () => void
+  onOpenOnboardingTour: () => void
   onInstallPwa: () => void
   onToggleSurfaceMode: () => void
   onOpenProfileModal: () => void
@@ -42,6 +44,7 @@ export function Header({
   webPushStatus,
   onEnableWebPush,
   onOpenFriendsDrawer,
+  onOpenOnboardingTour,
   onInstallPwa,
   onToggleSurfaceMode,
   onOpenProfileModal,
@@ -82,7 +85,7 @@ export function Header({
             <BookOpen className="h-4 w-4 stroke-[2]" />
           </div>
           <div className="flex min-w-0 items-baseline gap-2.5">
-            <span className="truncate text-[13px] font-semibold tracking-tight text-[#2f3437] dark:text-[#eceeed] sm:text-base">
+            <span className="hidden truncate text-[13px] font-semibold tracking-tight text-[#2f3437] dark:text-[#eceeed] min-[440px]:inline sm:text-base">
               {t.appName}
             </span>
             <span className="hidden text-xs text-[#6b6f76] dark:text-[#989f9c] xl:inline">
@@ -91,7 +94,7 @@ export function Header({
           </div>
         </div>
 
-        {/* Right: Friends & Chat, Streak Pill, Display Settings, Language, Dark Mode, PWA Install, Profile Menu */}
+        {/* Right: Friends & Chat, Streak Pill, Display Settings, Help Tour (?), Language, Dark Mode, PWA Install, Profile Menu */}
         <div className="flex shrink-0 items-center gap-1 sm:gap-2">
           {/* Friends & LINE-style Chat Button with Red Unread Badge */}
           <button
@@ -133,6 +136,18 @@ export function Header({
             variant="header"
             buttonId="header-display-settings-btn"
           />
+
+          {/* Quick-Start Onboarding Tour (?) Reopen Button */}
+          <button
+            id="header-help-tour-btn"
+            type="button"
+            onClick={onOpenOnboardingTour}
+            title={t.helpTourBtnTitle}
+            aria-label={t.helpTourBtnTitle}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#2f3437]/12 bg-white/85 text-[#2f3437] transition hover:bg-white dark:border-white/12 dark:bg-white/[0.07] dark:text-[#eceeed] dark:hover:bg-white/[0.13] cursor-pointer"
+          >
+            <HelpCircle className="h-4 w-4 text-[#52565c] dark:text-[#b4bab7]" />
+          </button>
 
           {/* Language Toggle (TH / EN) */}
           <button

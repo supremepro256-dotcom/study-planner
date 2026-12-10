@@ -27,6 +27,7 @@ import { formatFullDate } from '../lib/date'
 import { isSupabaseConfigured } from '../lib/supabase'
 import type { UserProfile } from '../types'
 import { DisplaySettingsPopover } from './DisplaySettingsPopover'
+import { SecurityPrivacyBadge } from './SecurityPrivacyBadge'
 
 interface AuthScreenProps {
   onAuthenticated: (profile: UserProfile, streakNotice?: string | null) => void
@@ -413,6 +414,9 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
             <Flame className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
             <span>{t.streakFooterNote}</span>
           </div>
+
+          {/* Security & Privacy Guarantee Badge */}
+          <SecurityPrivacyBadge variant="auth" />
 
           {/* Local Preview Mode Notice (only shown if .env still contains placeholders) */}
           {!isSupabaseConfigured && (

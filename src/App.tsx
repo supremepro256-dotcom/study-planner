@@ -5,6 +5,7 @@ import {
   ChatNotificationToast,
   type ChatToastItem,
 } from './components/ChatNotificationToast'
+import { ClockTimerCard } from './components/ClockTimerCard'
 import { DailyHabitsCard } from './components/DailyHabitsCard'
 import { EditProfileModal } from './components/EditProfileModal'
 import { EditTaskModal } from './components/EditTaskModal'
@@ -15,6 +16,7 @@ import {
   NatureBackground,
   NatureSceneFooter,
 } from './components/NatureBackground'
+import { OnboardingTourModal } from './components/OnboardingTourModal'
 import { ProgressOverview } from './components/ProgressOverview'
 import { TaskList } from './components/TaskList'
 import { ToastContainer } from './components/Toast'
@@ -79,6 +81,23 @@ import type {
 
 const SURFACE_MODE_KEY = 'study_planner_surface_mode_v1'
 const SOUND_ENABLED_KEY = 'study_planner_chat_sound_v1'
+const ONBOARDING_DONE_KEY = 'study_planner_onboarding_done_v1'
+
+function hasSeenOnboardingTour(): boolean {
+  try {
+    return window.localStorage.getItem(ONBOARDING_DONE_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
+function markOnboardingTourSeen(): void {
+  try {
+    window.localStorage.setItem(ONBOARDING_DONE_KEY, 'true')
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function App() {
   const { lang, t } = usePreferences()
@@ -93,6 +112,7 @@ export function App() {
   const [selectedSubject, setSelectedSubject] = useState('ทั้งหมด')
   const [editingTask, setEditingTask] = useState<StudyTask | null>(null)
   const [profileModalOpen, setProfileModalOpen] = useState(false)
+  const [onboardingOpen, setOnboardingOpen] = useState(false)
   const [toasts, setToasts] = useState<ToastMessage[]>([])
 
   // Friends, LINE-style Chat & Web Push Notifications state
@@ -272,6 +292,9 @@ export function App() {
         if (initialProfile) {
           const formatted = formatStreakNotice(streakNotice)
           if (formatted) addToast(formatted, 'info')
+          if (!hasSeenOnboardingTour()) {
+            setOnboardingOpen(true)
+          }
           await loadWorkspaceDataForUser(initialProfile.id)
         }
       } catch (err) {
@@ -303,11 +326,15 @@ export function App() {
           setChatMessages([])
           setChatToasts([])
           setFriendsDrawerOpen(false)
+          setOnboardingOpen(false)
           setSelectedSubject('ทั้งหมด')
         } else if (event === 'SIGNED_IN' && session?.user) {
           void syncSupabaseProfile(session.user)
             .then(({ profile: synced }) => {
               if (!active) return
+              if (!hasSeenOnboardingTour()) {
+                setOnboardingOpen(true)
+              }
               setProfile((prev) => {
                 if (prev?.id === synced.id) return synced
                 void loadWorkspaceDataForUser(synced.id)
@@ -604,10 +631,22 @@ export function App() {
   ) => {
     setProfile(authedProfile)
     setSelectedSubject('ทั้งหมด')
+    if (!hasSeenOnboardingTour()) {
+      setOnboardingOpen(true)
+    }
     const formatted = formatStreakNotice(streakNotice)
     if (formatted) addToast(formatted, 'info')
     await loadWorkspaceDataForUser(authedProfile.id)
   }
+
+  const handleCloseOnboardingTour = useCallback(() => {
+    markOnboardingTourSeen()
+    setOnboardingOpen(false)
+  }, [])
+
+  const handlePomodoroComplete = useCallback(() => {
+    addToast(tRef.current.clockPomodoroDoneToast, 'success')
+  }, [addToast])
 
   const handleSignOut = async () => {
     try {
@@ -620,6 +659,7 @@ export function App() {
       setChatMessages([])
       setChatToasts([])
       setFriendsDrawerOpen(false)
+      setOnboardingOpen(false)
       setSelectedSubject('ทั้งหมด')
       addToast(t.toastSignedOut, 'info')
     } catch (err) {
@@ -945,6 +985,7 @@ export function App() {
             webPushStatus={webPushStatus}
             onEnableWebPush={handleEnableWebPush}
             onOpenFriendsDrawer={handleOpenFriendsDrawer}
+            onOpenOnboardingTour={() => setOnboardingOpen(true)}
             onInstallPwa={handleInstallPwa}
             onToggleSurfaceMode={handleToggleSurfaceMode}
             onOpenProfileModal={() => setProfileModalOpen(true)}
@@ -971,6 +1012,14 @@ export function App() {
                   {t.previewModeBadge}
                 </span>
               )}
+            </div>
+
+            {/* Digital Clock & Background Study Timer Widget */}
+            <div className="animate-fade-up">
+              <ClockTimerCard
+                surfaceMode={surfaceMode}
+                onPomodoroComplete={handlePomodoroComplete}
+              />
             </div>
 
             {/* Mobile PWA Install Banner */}
@@ -1107,6 +1156,12 @@ export function App() {
           onClose={() => setProfileModalOpen(false)}
         />
       )}
+
+      <OnboardingTourModal
+        isOpen={Boolean(profile) && onboardingOpen}
+        onClose={handleCloseOnboardingTour}
+        onComplete={handleCloseOnboardingTour}
+      />
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>

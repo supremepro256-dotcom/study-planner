@@ -282,6 +282,85 @@ export const translations = {
     randomVideoShort: 'สุ่มวิดีโอ',
     switchToPhotoShort: 'ภาพนิ่ง',
     switchToVideoShort: 'วิดีโอ',
+    // First-Time Onboarding Tour
+    helpTourBtnTitle: 'คู่มือการใช้งาน',
+    tourStepCounter: (current: number, total: number) =>
+      `ขั้นตอนที่ ${current} จาก ${total}`,
+    tourSkip: 'ข้าม',
+    tourBack: 'ย้อนกลับ',
+    tourNext: 'ถัดไป',
+    tourFinish: 'เริ่มใช้งานเลย!',
+    tourHeaderBadge: 'คู่มือเริ่มต้นใช้งาน',
+    tourSteps: [
+      {
+        title: '1. จดแผนการอ่านและติ๊กงานที่เสร็จแล้ว',
+        description:
+          'เพิ่มหัวข้อการอ่านหนังสือแยกตามหมวดหมู่วิชา แก้ไขรายละเอียด หรือติ๊กถูกเมื่ออ่านจบ กราฟวงกลมและแถบความคืบหน้าจะอัปเดตให้ทันทีแบบเรียลไทม์',
+        tips: [
+          'กดเลือกวิชาที่ต้องการกรองเพื่อโฟกัสทีละวิชาได้',
+          'ทุกงานที่ติ๊กเสร็จจะขีดฆ่าและคำนวณ % ให้อัตโนมัติ',
+        ],
+      },
+      {
+        title: '2. สร้างเป้าหมายความสำเร็จประจำวัน (Daily Habits)',
+        description:
+          'ตั้งกิจวัตรดีๆ ควบคู่กับการอ่านหนังสือ เช่น ดื่มน้ำ 8 ขวด ออกกำลังกาย หรือนอนก่อน 4 ทุ่ม พร้อมดูกราฟซ้อนเปรียบเทียบความสำเร็จย้อนหลัง 7 วัน',
+        tips: [
+          'เลือกดูและติ๊กเช็กย้อนหลังได้ครบ 7 วัน',
+          'รักษาไฟ 🔥 Login Streak ด้วยการกลับมาใช้งานต่อเนื่องทุกวัน',
+        ],
+      },
+      {
+        title: '3. ปรับพื้นหลังธรรมชาติและความโปร่งแสง',
+        description:
+          'กดไอคอนตั้งค่าหน้าจอมุมบนขวา เพื่อสลับระหว่างภาพธรรมชาติเปลี่ยนทุกวัน วิดีโอธรรมชาติเคลื่อนไหว 5 บรรยากาศ หรือโหมดประหยัดแบตเตอรี่',
+        tips: [
+          'เลื่อนปรับความสว่างพื้นหลังและความโปร่งแสงของการ์ดได้ตามชอบ',
+          'รองรับทั้งโหมดมืด (Dark Mode) และสลับภาษา TH / EN ทันที',
+        ],
+      },
+      {
+        title: '4. แอดเพื่อนและแชทให้กำลังใจสไตล์ LINE',
+        description:
+          'กดปุ่ม "เพื่อน & แชท" เพื่อคัดลอก Friend ID ส่งให้เพื่อน ค้นหาและเพิ่มเพื่อน ดู % ความสำเร็จการอ่านของเพื่อน และแชทกันแบบเรียลไทม์',
+        tips: [
+          'มีจุดแดงแจ้งเตือน ป๊อปอัป เสียงแจ้งเตือน และ Web Push บนมือถือ Android',
+          'กดปุ่ม "?" มุมบนขวาได้ทุกเมื่อหากต้องการเปิดดูคู่มือนี้ซ้ำอีกครั้ง',
+        ],
+      },
+    ],
+    // Security & Privacy Badge
+    securityBadgeTitle: 'ปลอดภัยและเป็นส่วนตัว',
+    securityBadgeMessage:
+      'ข้อมูลของคุณปลอดภัย เข้ารหัสและแยกจัดเก็บเป็นส่วนตัวบนระบบคลาวด์ตามมาตรฐานสากล ไม่มีการแชร์ข้อมูลให้บุคคลภายนอก',
+    // Clock & Study Timer Widget
+    clockWidgetAria: 'วิดเจ็ตนาฬิกาและตัวจับเวลาอ่านหนังสือ',
+    clockTabCurrent: 'นาฬิกา',
+    clockTabPomodoro: 'Pomodoro',
+    clockTabStopwatch: 'จับเวลา',
+    clockMoreSettings: 'การตั้งค่าเพิ่มเติม',
+    clockShowSecondsTitle: 'แสดงหน่วยวินาที',
+    clockShowSecondsDesc: 'เปิด/ปิด การแสดงผล :วินาที เช่น 10:45:30',
+    clockBgSyncTitle: 'ทำงานเบื้องหลังแม้ปิดแอป (Background Sync)',
+    clockBgSyncDesc:
+      'บันทึกเวลาเริ่มต้นลงในเครื่องและคำนวณส่วนต่างเวลาจริง เวลาจึงเดินตรงเป๊ะแม้ปิดแอป พับจอ หรือสลับแท็บ',
+    clockBgSyncActivePill: 'ซิงก์เบื้องหลังทำงานอยู่',
+    clockBgSyncOffNote: 'โหมดพักเวลาเมื่อออกจากหน้าจอ',
+    clockStart: 'เริ่ม',
+    clockPause: 'พักชั่วคราว',
+    clockResume: 'ทำต่อ',
+    clockReset: 'รีเซ็ต',
+    clockRunningNow: 'กำลังจับเวลา',
+    clockPausedNow: 'พักชั่วคราว',
+    clockReadyNow: 'พร้อมเริ่มอ่านหนังสือ',
+    clockPomodoroCompleted: (count: number) => `โฟกัสสำเร็จวันนี้ ${count} รอบ`,
+    clockPresetFocus25: 'โฟกัส 25 นาที',
+    clockPresetDeep50: 'อ่านลึก 50 นาที',
+    clockPresetBreak5: 'พักสั้น 5 นาที',
+    clockPresetBreak15: 'พักยาว 15 นาที',
+    clockPomodoroDoneToast: 'ครบเวลา Pomodoro แล้ว! พักสายตาสักครู่ก่อนเริ่มรอบถัดไป',
+    clockActiveTimerBanner: (label: string, time: string) =>
+      `${label}กำลังทำงาน: ${time}`,
   },
   en: {
     pageTitle: 'Study Planner — Minimalist Study & Daily Habits',
@@ -545,6 +624,85 @@ export const translations = {
     randomVideoShort: 'Random Video',
     switchToPhotoShort: 'Still Photo',
     switchToVideoShort: 'Video',
+    // First-Time Onboarding Tour
+    helpTourBtnTitle: 'Quick Start Guide',
+    tourStepCounter: (current: number, total: number) =>
+      `Step ${current} of ${total}`,
+    tourSkip: 'Skip',
+    tourBack: 'Back',
+    tourNext: 'Next',
+    tourFinish: 'Get Started!',
+    tourHeaderBadge: 'Quick Start Tour',
+    tourSteps: [
+      {
+        title: '1. Plan & Check Off Study Tasks',
+        description:
+          'Add study topics grouped by subject, include notes or target dates, and check them off as you finish. Your Donut Chart and Progress Bar update live.',
+        tips: [
+          'Filter by subject chips to focus on one class at a time.',
+          'Checked tasks strike through and update your completion % instantly.',
+        ],
+      },
+      {
+        title: '2. Track Daily Habits & Streaks',
+        description:
+          'Build healthy routines alongside studying—like drinking 8 glasses of water, exercising, or sleeping early—and compare them on the 7-day overlaid chart.',
+        tips: [
+          'Review and check off habits across any of the past 7 days.',
+          'Keep your 🔥 Login Streak alive by returning each day.',
+        ],
+      },
+      {
+        title: '3. Customize Nature Backgrounds & Opacity',
+        description:
+          'Click the top-right Display Settings icon to pick Daily Nature Photos, 5 HD Ambient Nature Videos, or Battery Saver mode with live sliders.',
+        tips: [
+          'Fine-tune Background Brightness and Card Opacity anytime.',
+          'Switch between Dark / Light Mode and TH / EN languages instantaneously.',
+        ],
+      },
+      {
+        title: '4. Add Friends & Real-Time LINE-Style Chat',
+        description:
+          'Open "Friends & Chat" to copy your Friend ID, connect with study buddies, view their study progress %, and send live messages.',
+        tips: [
+          'Stay notified with unread badges, soft chimes, toasts, and mobile Web Push.',
+          'Click the "?" button at the top-right anytime to replay this guide.',
+        ],
+      },
+    ],
+    // Security & Privacy Badge
+    securityBadgeTitle: 'Private & Secure',
+    securityBadgeMessage:
+      'Your data is protected — encrypted and privately isolated on industry-standard cloud infrastructure with zero third-party sharing.',
+    // Clock & Study Timer Widget
+    clockWidgetAria: 'Digital clock and study timer widget',
+    clockTabCurrent: 'Clock',
+    clockTabPomodoro: 'Pomodoro',
+    clockTabStopwatch: 'Stopwatch',
+    clockMoreSettings: 'More Settings',
+    clockShowSecondsTitle: 'Show Seconds',
+    clockShowSecondsDesc: 'Toggle :seconds display (e.g. 10:45:30)',
+    clockBgSyncTitle: 'Run in Background When Closed (Background Sync)',
+    clockBgSyncDesc:
+      'Saves the exact start timestamp (Date.now) locally and computes real elapsed time so it never drifts when closed or minimized.',
+    clockBgSyncActivePill: 'Background Sync Active',
+    clockBgSyncOffNote: 'Pauses when leaving tab/app',
+    clockStart: 'Start',
+    clockPause: 'Pause',
+    clockResume: 'Resume',
+    clockReset: 'Reset',
+    clockRunningNow: 'Running',
+    clockPausedNow: 'Paused',
+    clockReadyNow: 'Ready to focus',
+    clockPomodoroCompleted: (count: number) => `${count} focus sessions today`,
+    clockPresetFocus25: '25m Focus',
+    clockPresetDeep50: '50m Deep',
+    clockPresetBreak5: '5m Break',
+    clockPresetBreak15: '15m Long Break',
+    clockPomodoroDoneToast: 'Pomodoro session complete! Take a short breather.',
+    clockActiveTimerBanner: (label: string, time: string) =>
+      `${label} running: ${time}`,
   },
 } as const
 
