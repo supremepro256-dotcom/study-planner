@@ -695,16 +695,25 @@ export function App() {
   }, [activeUserId])
 
   const handleCreditsUpdated = useCallback(
-    (nextCredits: number, lastDailyCreditDate?: string | null) => {
+    (
+      nextCredits: number,
+      lastDailyCreditDate?: string | null,
+      unlockedAchievements?: string[],
+    ) => {
       setProfile((prev) => {
         if (!prev) return prev
         const updatedDaily =
           lastDailyCreditDate !== undefined
             ? lastDailyCreditDate
             : prev.last_daily_credit_date
+        const updatedAchievements =
+          unlockedAchievements !== undefined
+            ? unlockedAchievements
+            : prev.unlocked_achievements
         if (
           prev.credits === nextCredits &&
-          prev.last_daily_credit_date === updatedDaily
+          prev.last_daily_credit_date === updatedDaily &&
+          prev.unlocked_achievements === updatedAchievements
         ) {
           return prev
         }
@@ -712,6 +721,7 @@ export function App() {
           ...prev,
           credits: nextCredits,
           last_daily_credit_date: updatedDaily,
+          unlocked_achievements: updatedAchievements,
         }
       })
     },

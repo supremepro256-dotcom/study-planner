@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   Atom,
+  Bot,
   CheckCircle2,
   Clock,
   Coins,
@@ -21,11 +22,13 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { usePreferences } from '../context/preferencesStore'
 import {
-  LOCAL_SCIENCE_BOT_OPPONENT,
+  SCIENCE_BOT_FALLBACK_SECONDS,
   SCIENCE_DIFFICULTY_OPTIONS,
   SCIENCE_MULTIPLIER_OPTIONS,
   SCIENCE_SUBJECT_OPTIONS,
   SCIENCE_TOTAL_QUESTIONS,
+  STUDY_BOT_SCIENCE_ID,
+  STUDY_BOT_SCIENCE_OPPONENT,
   type SciencePeerAnswerPayload,
   type ScienceRoomConnection,
   advanceScienceQuestion,
@@ -39,9 +42,9 @@ import {
   getScienceDifficultyConfig,
   getSciencePlayerEconomy,
   isScienceGameStateNewerOrEqual,
+  startScienceBotMatch,
   submitScienceAnswer,
 } from '../lib/scienceGameService'
-import { isSupabaseConfigured } from '../lib/supabase'
 import { fetchXoPlayerProfile } from '../lib/xoGameService'
 import type {
   RealtimeConnectionState,
@@ -115,12 +118,14 @@ export function ScienceBattleArena({
     isCorrect: boolean
   } | null>(null)
   const [clockNowMs, setClockNowMs] = useState<number>(() => Date.now())
+  const [searchStartedAtMs, setSearchStartedAtMs] = useState<number | null>(null)
   const [serverClockOffsetMs, setServerClockOffsetMs] = useState<number>(0)
 
   // Refs to prevent stale closures inside Realtime handlers & timers
   const gameRef = useRef<ScienceGame | null>(null)
   const roomConnRef = useRef<ScienceRoomConnection | null>(null)
   const pendingMatchStartBroadcastRef = useRef<ScienceGame | null>(null)
+  const botSpawnTriggeredForIdRef = useRef<string | null>(null)
   const prevStatusRef = useRef<string | null>(null)
   const lastAdvanceAttemptRef = useRef<number>(0)
   const tRef = useRef(t)
@@ -226,6 +231,9 @@ export function ScienceBattleArena({
               })
             }
           }
+          if (activeGame.status === 'waiting') {
+            setSearchStartedAtMs(Date.now())
+          }
           gameRef.current = activeGame
           setGame(activeGame)
           setSelectedSubject(activeGame.subject)
@@ -316,6 +324,104 @@ export function ScienceBattleArena({
     }
   }, [gameId, questionIdsKey, questionReloadNonce])
 
+  // 15-Second Auto-Bot Fallback: if no human joins within 15s, safely cancel waiting queue & launch 🤖 StudyBot
+  useEffect(() => {
+    if (!gameId || gameStatus !== 'waiting' || !searchStartedAtMs) return
+    let disposed = false
+
+    const intervalId = window.setInterval(() => {
+      if (disposed) return
+      const now = Date.now()
+      setClockNowMs(now)
+
+      const elapsedSec = (now - searchStartedAtMs) / 1000
+      if (elapsedSec < SCIENCE_BOT_FALLBACK_SECONDS) return
+      if (botSpawnTriggeredForIdRef.current === gameId) return
+
+      const latest = gameRef.current
+      if (!latest || latest.id !== gameId || latest.status !== 'waiting') return
+      botSpawnTriggeredForIdRef.current = gameId
+
+      void (async () => {
+        try {
+          const cancelled = await cancelScienceMatchmaking(gameId).catch(
+            () => false,
+          )
+          if (disposed) return
+
+          // Race guard: if a real player matched at the last millisecond, enter that live match instead!
+          if (!cancelled) {
+            const fresh = await fetchScienceGameById(gameId).catch(() => null)
+            if (!disposed && fresh && fresh.status === 'playing') {
+              applyIncomingGameState(fresh)
+              return
+            }
+          }
+
+          const { game: botGame, preloadedQuestions } =
+            await startScienceBotMatch(
+              profile.id,
+              latest.subject,
+              latest.difficulty,
+              latest.player1_multiplier,
+            )
+          if (disposed) return
+
+          setLoadedQuestions({
+            gameId: botGame.id,
+            items: preloadedQuestions,
+            settled: true,
+          })
+          gameRef.current = botGame
+          setGame(botGame)
+          setOpponent(STUDY_BOT_SCIENCE_OPPONENT)
+          setOptimisticChoice(null)
+          setPeerBroadcastAnswer(null)
+          setSearchStartedAtMs(null)
+          setClockNowMs(Date.now())
+          prevStatusRef.current = 'playing'
+          const { myStake } = getSciencePlayerEconomy(botGame, profile.id)
+          onNotifyRef.current(tRef.current.botMatchedToast(myStake), 'success')
+          await onSyncCreditsRef.current()
+        } catch (err) {
+          if (disposed) return
+          gameRef.current = null
+          setGame(null)
+          setSearchStartedAtMs(null)
+          prevStatusRef.current = null
+          onNotifyRef.current(mapLocalizedError(err), 'error')
+          await onSyncCreditsRef.current()
+        }
+      })()
+    }, 250)
+
+    return () => {
+      disposed = true
+      window.clearInterval(intervalId)
+    }
+  }, [
+    gameId,
+    gameStatus,
+    searchStartedAtMs,
+    profile.id,
+    applyIncomingGameState,
+    mapLocalizedError,
+  ])
+
+  const botCountdownSec = useMemo(() => {
+    if (!gameId || gameStatus !== 'waiting' || !searchStartedAtMs) {
+      return SCIENCE_BOT_FALLBACK_SECONDS
+    }
+    const elapsedSec = (clockNowMs - searchStartedAtMs) / 1000
+    return Math.max(
+      0,
+      Math.min(
+        SCIENCE_BOT_FALLBACK_SECONDS,
+        Math.ceil(SCIENCE_BOT_FALLBACK_SECONDS - elapsedSec),
+      ),
+    )
+  }, [gameId, gameStatus, searchStartedAtMs, clockNowMs])
+
   // Load opponent profile
   const opponentId = useMemo(() => {
     if (!game) return null
@@ -327,8 +433,8 @@ export function ScienceBattleArena({
   useEffect(() => {
     if (!opponentId) return
     let active = true
-    if (opponentId === LOCAL_SCIENCE_BOT_OPPONENT.id) {
-      Promise.resolve(LOCAL_SCIENCE_BOT_OPPONENT).then((bot) => {
+    if (opponentId === STUDY_BOT_SCIENCE_ID) {
+      Promise.resolve(STUDY_BOT_SCIENCE_OPPONENT).then((bot) => {
         if (active) setOpponent(bot)
       })
       return () => {
@@ -545,7 +651,10 @@ export function ScienceBattleArena({
       setConfirmForfeit(false)
       setOptimisticChoice(null)
       setPeerBroadcastAnswer(null)
-      setClockNowMs(Date.now())
+      const now = Date.now()
+      setClockNowMs(now)
+      setSearchStartedAtMs(matchedOrWaiting.status === 'waiting' ? now : null)
+      botSpawnTriggeredForIdRef.current = null
       prevStatusRef.current = matchedOrWaiting.status
       if (matchedOrWaiting.status === 'playing') {
         const { myStake } = getSciencePlayerEconomy(
@@ -570,6 +679,8 @@ export function ScienceBattleArena({
       await cancelScienceMatchmaking(game.id)
       gameRef.current = null
       setGame(null)
+      setSearchStartedAtMs(null)
+      botSpawnTriggeredForIdRef.current = null
       prevStatusRef.current = null
       onNotify(t.sciToastSearchCancelled, 'info')
     } catch (err) {
@@ -1160,11 +1271,32 @@ export function ScienceBattleArena({
           </span>
         </div>
 
-        {!isSupabaseConfigured && (
-          <p className="mt-3 text-[11px] font-medium text-amber-700 dark:text-amber-300">
-            {t.sciPreviewBotHint}
+        {/* 15-Second Auto-Bot Fallback Countdown */}
+        <div
+          id="science-bot-countdown"
+          className="mt-4 w-full max-w-sm rounded-2xl border border-indigo-300/60 bg-indigo-50/80 px-4 py-3 text-left dark:border-indigo-400/30 dark:bg-indigo-500/12"
+        >
+          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-indigo-900 dark:text-indigo-200">
+            <span className="inline-flex items-center gap-1.5">
+              <Bot className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-300" />
+              <span>{t.botMatchCountdownLabel(botCountdownSec)}</span>
+            </span>
+            <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 text-[11px] font-bold tabular-nums">
+              {botCountdownSec}s
+            </span>
+          </div>
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-indigo-900/10 dark:bg-white/12">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-emerald-500 transition-all duration-300"
+              style={{
+                width: `${Math.max(0, Math.min(100, (botCountdownSec / SCIENCE_BOT_FALLBACK_SECONDS) * 100))}%`,
+              }}
+            />
+          </div>
+          <p className="mt-1.5 text-[11px] text-indigo-800/80 dark:text-indigo-200/75">
+            {t.botMatchCountdownSub}
           </p>
-        )}
+        </div>
 
         <button
           id="science-cancel-search-btn"
@@ -1359,18 +1491,35 @@ export function ScienceBattleArena({
 
         {/* Opponent */}
         <div className="flex flex-row-reverse items-center gap-2.5 rounded-2xl border border-amber-400/30 bg-amber-500/10 p-2.5 text-right dark:border-amber-400/25 dark:bg-amber-500/12 sm:p-3.5">
-          <UserAvatar
-            name={opponentBrief.display_name}
-            avatarUrl={opponentBrief.avatar_url}
-            sizeClass="h-10 w-10 sm:h-11 sm:w-11"
-            textClass="text-sm"
-            fallbackClass="bg-amber-500/18 text-amber-800 dark:bg-amber-400/25 dark:text-amber-200"
-          />
+          {opponentId === STUDY_BOT_SCIENCE_ID ? (
+            <span
+              aria-hidden="true"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-indigo-400/40 bg-gradient-to-br from-indigo-500/25 to-emerald-500/20 text-lg shadow-xs sm:h-11 sm:w-11"
+            >
+              🤖
+            </span>
+          ) : (
+            <UserAvatar
+              name={opponentBrief.display_name}
+              avatarUrl={opponentBrief.avatar_url}
+              sizeClass="h-10 w-10 sm:h-11 sm:w-11"
+              textClass="text-sm"
+              fallbackClass="bg-amber-500/18 text-amber-800 dark:bg-amber-400/25 dark:text-amber-200"
+            />
+          )}
           <div className="min-w-0 flex-1">
             <div className="flex flex-row-reverse flex-wrap items-center gap-1.5">
               <p className="truncate text-xs font-semibold text-[#1e2326] dark:text-neutral-100 sm:text-sm">
                 {opponentBrief.display_name}
               </p>
+              {opponentId === STUDY_BOT_SCIENCE_ID && (
+                <span
+                  id="science-bot-badge"
+                  className="shrink-0 rounded-full bg-indigo-500/18 px-1.5 py-0.5 text-[10px] font-bold text-indigo-800 dark:bg-indigo-400/25 dark:text-indigo-200"
+                >
+                  {t.botOpponentBadge}
+                </span>
+              )}
               <span
                 id="science-opp-multiplier-badge"
                 className="shrink-0 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-900 dark:bg-amber-400/25 dark:text-amber-200 tabular-nums"

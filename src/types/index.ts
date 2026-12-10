@@ -9,6 +9,7 @@ export interface UserProfile {
   study_progress: number
   credits: number
   last_daily_credit_date?: string | null
+  unlocked_achievements?: string[]
   last_login_date: string | null
   created_at?: string
   updated_at?: string

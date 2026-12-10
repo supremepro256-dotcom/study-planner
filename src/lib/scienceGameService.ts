@@ -11,7 +11,7 @@ import type {
   XoPlayerBrief,
 } from '../types'
 import { translateErrorMessage } from './authErrors'
-import { fetchUserCredits, updateLocalPreviewUserCredits } from './dataService'
+import { adjustBotMatchCredits, fetchUserCredits } from './dataService'
 import { isSupabaseConfigured, supabase } from './supabase'
 
 export const SCIENCE_TOTAL_QUESTIONS = 10
@@ -344,35 +344,38 @@ function mapScienceRpcError(message: string): Error {
 }
 
 // ---------------------------------------------------------------------------
-// Local Preview Mode Simulated Multiplayer Engine (when .env is unconfigured)
+// AI StudyBot Engine (works in BOTH Supabase 15s auto-fallback & Local Preview)
 // ---------------------------------------------------------------------------
-export const LOCAL_SCIENCE_BOT_OPPONENT: XoPlayerBrief = {
-  id: 'science-preview-bot',
-  display_name: 'น้องมิ้นท์ (สายวิทย์)',
+export const SCIENCE_BOT_FALLBACK_SECONDS = 15
+export const STUDY_BOT_SCIENCE_ID = 'study-bot-ai'
+
+export const STUDY_BOT_SCIENCE_OPPONENT: XoPlayerBrief = {
+  id: STUDY_BOT_SCIENCE_ID,
+  display_name: '🤖 StudyBot',
   avatar_url: null,
-  friend_code: 'STU-7721',
+  friend_code: 'BOT-AI',
 }
 
-let localScienceGame: ScienceGame | null = null
-let localScienceMatchTimer: number | null = null
-let localScienceBotAnswerTimer: number | null = null
+export function isScienceBotGameId(gameId: string | null | undefined): boolean {
+  return Boolean(gameId && gameId.startsWith('bot-sci-'))
+}
+
+let activeBotOrLocalScienceGame: ScienceGame | null = null
+let activeBotQuestionsById = new Map<string, ScienceQuestion>()
+let botScienceAnswerTimer: number | null = null
 const localScienceListeners = new Set<(game: ScienceGame) => void>()
 
 function emitLocalScienceGame(game: ScienceGame): void {
-  localScienceGame = game
+  activeBotOrLocalScienceGame = game
   for (const listener of localScienceListeners) {
     listener(game)
   }
 }
 
 function clearLocalScienceTimers(): void {
-  if (localScienceMatchTimer !== null) {
-    window.clearTimeout(localScienceMatchTimer)
-    localScienceMatchTimer = null
-  }
-  if (localScienceBotAnswerTimer !== null) {
-    window.clearTimeout(localScienceBotAnswerTimer)
-    localScienceBotAnswerTimer = null
+  if (botScienceAnswerTimer !== null) {
+    window.clearTimeout(botScienceAnswerTimer)
+    botScienceAnswerTimer = null
   }
 }
 
@@ -385,54 +388,79 @@ export function fisherYatesShuffle<T>(items: T[]): T[] {
   return copy
 }
 
-function scheduleLocalBotAnswer(game: ScienceGame): void {
-  if (localScienceBotAnswerTimer !== null) {
-    window.clearTimeout(localScienceBotAnswerTimer)
-    localScienceBotAnswerTimer = null
+/**
+ * Tier-calibrated StudyBot response latency & accuracy:
+ * - Easy: 5–8s think time, 50–60% accuracy
+ * - Medium & Special: 6–12s think time, 70–75% accuracy
+ * - Hard: 8–15s think time, 80–85% accuracy
+ */
+function getStudyBotScienceBehavior(
+  difficulty: ScienceDifficulty,
+  timeoutSeconds: number,
+): { delayMs: number; accuracy: number } {
+  let minMs = 5000
+  let maxMs = 8000
+  let minAcc = 0.5
+  let maxAcc = 0.6
+
+  if (difficulty === 'medium' || difficulty === 'special') {
+    minMs = 6000
+    maxMs = 12000
+    minAcc = 0.7
+    maxAcc = 0.75
+  } else if (difficulty === 'hard') {
+    minMs = 8000
+    maxMs = 15000
+    minAcc = 0.8
+    maxAcc = 0.85
+  }
+
+  // Clamp slightly under question timeout so StudyBot submits before timer hits 0
+  const safeMaxMs = Math.min(maxMs, Math.max(minMs, timeoutSeconds * 1000 - 700))
+  const delayMs = minMs + Math.floor(Math.random() * Math.max(250, safeMaxMs - minMs))
+  const accuracy = minAcc + Math.random() * (maxAcc - minAcc)
+  return { delayMs, accuracy }
+}
+
+function lookupBotQuestion(qId: string): ScienceQuestion | undefined {
+  return (
+    activeBotQuestionsById.get(qId.toLowerCase()) ??
+    SCIENCE_QUESTION_BANK.find((q) => q.id.toLowerCase() === qId.toLowerCase())
+  )
+}
+
+function scheduleBotScienceAnswer(game: ScienceGame): void {
+  if (botScienceAnswerTimer !== null) {
+    window.clearTimeout(botScienceAnswerTimer)
+    botScienceAnswerTimer = null
   }
   if (game.status !== 'playing') return
   const qIndex = game.current_question_index
   const botAlreadyAnswered = game.player_b_answers.some((a) => a.q_index === qIndex)
   if (botAlreadyAnswered) return
 
-  const minDelay =
-    game.difficulty === 'easy'
-      ? 1800
-      : game.difficulty === 'medium' || game.difficulty === 'special'
-        ? 2400
-        : 2800
-  const jitter =
-    game.difficulty === 'easy'
-      ? 2600
-      : game.difficulty === 'medium' || game.difficulty === 'special'
-        ? 4200
-        : 5000
-  const delayMs = minDelay + Math.floor(Math.random() * jitter)
+  const { delayMs, accuracy } = getStudyBotScienceBehavior(
+    game.difficulty,
+    game.question_timeout_seconds,
+  )
 
-  localScienceBotAnswerTimer = window.setTimeout(() => {
-    localScienceBotAnswerTimer = null
+  botScienceAnswerTimer = window.setTimeout(() => {
+    botScienceAnswerTimer = null
     if (
-      !localScienceGame ||
-      localScienceGame.id !== game.id ||
-      localScienceGame.status !== 'playing' ||
-      localScienceGame.current_question_index !== qIndex
+      !activeBotOrLocalScienceGame ||
+      activeBotOrLocalScienceGame.id !== game.id ||
+      activeBotOrLocalScienceGame.status !== 'playing' ||
+      activeBotOrLocalScienceGame.current_question_index !== qIndex
     ) {
       return
     }
-    if (localScienceGame.player_b_answers.some((a) => a.q_index === qIndex)) {
+    if (activeBotOrLocalScienceGame.player_b_answers.some((a) => a.q_index === qIndex)) {
       return
     }
 
-    const qId = localScienceGame.question_ids[qIndex]
-    const question = SCIENCE_QUESTION_BANK.find((q) => q.id === qId)
+    const qId = activeBotOrLocalScienceGame.question_ids[qIndex] ?? ''
+    const question = lookupBotQuestion(qId)
     const optionCount = question?.options.length ?? 4
-    const accuracy =
-      localScienceGame.difficulty === 'easy'
-        ? 0.72
-        : localScienceGame.difficulty === 'medium' ||
-            localScienceGame.difficulty === 'special'
-          ? 0.62
-          : 0.52
     const willBeCorrect = Math.random() < accuracy
     let chosen = question?.correct_index ?? 0
     if (!willBeCorrect) {
@@ -443,9 +471,9 @@ function scheduleLocalBotAnswer(game: ScienceGame): void {
     }
 
     const startedMs =
-      Date.parse(localScienceGame.question_started_at ?? '') || Date.now()
+      Date.parse(activeBotOrLocalScienceGame.question_started_at ?? '') || Date.now()
     const elapsedMs = Math.min(
-      localScienceGame.question_timeout_seconds * 1000,
+      activeBotOrLocalScienceGame.question_timeout_seconds * 1000,
       Math.max(400, Date.now() - startedMs),
     )
     const isCorrect = question ? chosen === question.correct_index : false
@@ -455,30 +483,160 @@ function scheduleLocalBotAnswer(game: ScienceGame): void {
       is_correct: isCorrect,
       elapsed_ms: elapsedMs,
     }
-    const humanAnswered = localScienceGame.player_a_answers.some(
+    const humanAnswered = activeBotOrLocalScienceGame.player_a_answers.some(
       (a) => a.q_index === qIndex,
     )
     const nowIso = new Date().toISOString()
 
     emitLocalScienceGame({
-      ...localScienceGame,
-      player_b_answers: [...localScienceGame.player_b_answers, entry],
-      player_b_score: localScienceGame.player_b_score + (isCorrect ? 1 : 0),
-      player_b_total_ms: localScienceGame.player_b_total_ms + elapsedMs,
+      ...activeBotOrLocalScienceGame,
+      player_b_answers: [...activeBotOrLocalScienceGame.player_b_answers, entry],
+      player_b_score: activeBotOrLocalScienceGame.player_b_score + (isCorrect ? 1 : 0),
+      player_b_total_ms: activeBotOrLocalScienceGame.player_b_total_ms + elapsedMs,
       round_completed_at: humanAnswered
-        ? localScienceGame.round_completed_at ?? nowIso
-        : localScienceGame.round_completed_at,
+        ? activeBotOrLocalScienceGame.round_completed_at ?? nowIso
+        : activeBotOrLocalScienceGame.round_completed_at,
       updated_at: nowIso,
     })
   }, delayMs)
 }
 
+/**
+ * Fetches ALL matching question IDs (NO LIMIT 10!) from Supabase `science_questions`
+ * or local bank, runs Fisher-Yates shuffle, and preloads 10 unique questions for StudyBot.
+ */
+async function drawShuffledBotQuestions(
+  subject: ScienceSubject,
+  difficulty: ScienceDifficulty,
+): Promise<ScienceQuestion[]> {
+  if (isSupabaseConfigured && supabase) {
+    let { data, error } = await supabase
+      .from('science_questions')
+      .select('id')
+      .eq('subject', subject)
+      .eq('difficulty', difficulty)
+
+    let allIds = !error && data ? data.map((r) => String(r.id).trim()).filter(Boolean) : []
+
+    // Cross-subject fallback for 'special' if fewer than 10 in chosen subject
+    if (difficulty === 'special' && allIds.length < SCIENCE_TOTAL_QUESTIONS) {
+      const specialAll = await supabase
+        .from('science_questions')
+        .select('id')
+        .eq('difficulty', 'special')
+      if (!specialAll.error && specialAll.data) {
+        allIds = specialAll.data.map((r) => String(r.id).trim()).filter(Boolean)
+      }
+    }
+
+    if (allIds.length < SCIENCE_TOTAL_QUESTIONS) {
+      throw new Error('SCIENCE_QUESTIONS_NOT_READY')
+    }
+
+    const pickedIds = fisherYatesShuffle(allIds).slice(0, SCIENCE_TOTAL_QUESTIONS)
+    const fullQuestions = await fetchScienceQuestionsByIds(pickedIds)
+    if (fullQuestions.length === 0) {
+      throw new Error('SCIENCE_QUESTIONS_NOT_READY')
+    }
+    return fullQuestions
+  }
+
+  // Local Preview Mode pool (full-pool Fisher-Yates)
+  const pool =
+    difficulty === 'special'
+      ? SCIENCE_QUESTION_BANK.filter(
+          (q) =>
+            q.subject === subject &&
+            (q.difficulty === 'special' ||
+              q.difficulty === 'medium' ||
+              q.difficulty === 'hard'),
+        )
+      : SCIENCE_QUESTION_BANK.filter(
+          (q) => q.subject === subject && q.difficulty === difficulty,
+        )
+  return fisherYatesShuffle(pool).slice(0, SCIENCE_TOTAL_QUESTIONS)
+}
+
+/**
+ * Starts an AI StudyBot Science Battle match (triggered automatically after 15s wait).
+ * Draws 10 shuffled questions from the user's real question bank and deducts exact stake.
+ */
+export async function startScienceBotMatch(
+  userId: string,
+  subject: ScienceSubject,
+  difficulty: ScienceDifficulty,
+  multiplier: ScienceMultiplier = 1,
+): Promise<{ game: ScienceGame; preloadedQuestions: ScienceQuestion[] }> {
+  const diffCfg = getScienceDifficultyConfig(difficulty)
+  const myStake = diffCfg.stake * multiplier
+
+  // Draw & preload all 10 questions FIRST so we never charge credits if question bank isn't ready
+  const preloadedQuestions = await drawShuffledBotQuestions(subject, difficulty)
+  const pickedIds = preloadedQuestions.map((q) => q.id)
+
+  // Atomically verify & deduct stake from real credits
+  await adjustBotMatchCredits(userId, -myStake)
+
+  clearLocalScienceTimers()
+  activeBotQuestionsById = new Map(
+    preloadedQuestions.map((q) => [q.id.trim().toLowerCase(), q]),
+  )
+
+  const botMultipliers: ScienceMultiplier[] = [1, 2, 3]
+  const botMultiplier: ScienceMultiplier =
+    botMultipliers[Math.floor(Math.random() * botMultipliers.length)] ?? 1
+
+  const nowIso = new Date().toISOString()
+  const botGame: ScienceGame = {
+    id: `bot-sci-${Date.now()}`,
+    subject,
+    difficulty,
+    player_a_id: userId,
+    player_b_id: STUDY_BOT_SCIENCE_ID,
+    stake: diffCfg.stake,
+    payout: diffCfg.payout,
+    player1_multiplier: multiplier,
+    player2_multiplier: botMultiplier,
+    question_ids: pickedIds,
+    current_question_index: 0,
+    question_timeout_seconds: diffCfg.timeoutSeconds,
+    question_started_at: nowIso,
+    round_completed_at: null,
+    player_a_score: 0,
+    player_b_score: 0,
+    player_a_total_ms: 0,
+    player_b_total_ms: 0,
+    player_a_answers: [],
+    player_b_answers: [],
+    status: 'playing',
+    winner_id: null,
+    end_reason: null,
+    credits_deducted: true,
+    settled: false,
+    created_at: nowIso,
+    updated_at: nowIso,
+    finished_at: null,
+  }
+  activeBotOrLocalScienceGame = botGame
+  scheduleBotScienceAnswer(botGame)
+  return { game: botGame, preloadedQuestions }
+}
+
 // ---------------------------------------------------------------------------
-// Public API (Supabase Real-time + Local Preview Fallback)
+// Public API (Supabase Real-time + Unified AI StudyBot & Local Preview)
 // ---------------------------------------------------------------------------
 export async function fetchActiveScienceGame(
   userId: string,
 ): Promise<ScienceGame | null> {
+  if (
+    activeBotOrLocalScienceGame &&
+    isScienceBotGameId(activeBotOrLocalScienceGame.id) &&
+    activeBotOrLocalScienceGame.status === 'playing' &&
+    activeBotOrLocalScienceGame.player_a_id === userId
+  ) {
+    return activeBotOrLocalScienceGame
+  }
+
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase
       .from('science_games')
@@ -494,13 +652,13 @@ export async function fetchActiveScienceGame(
   }
 
   if (
-    localScienceGame &&
-    (localScienceGame.status === 'waiting' ||
-      localScienceGame.status === 'playing') &&
-    (localScienceGame.player_a_id === userId ||
-      localScienceGame.player_b_id === userId)
+    activeBotOrLocalScienceGame &&
+    (activeBotOrLocalScienceGame.status === 'waiting' ||
+      activeBotOrLocalScienceGame.status === 'playing') &&
+    (activeBotOrLocalScienceGame.player_a_id === userId ||
+      activeBotOrLocalScienceGame.player_b_id === userId)
   ) {
-    return localScienceGame
+    return activeBotOrLocalScienceGame
   }
   return null
 }
@@ -508,6 +666,16 @@ export async function fetchActiveScienceGame(
 export async function fetchScienceGameById(
   gameId: string,
 ): Promise<ScienceGame | null> {
+  if (
+    isScienceBotGameId(gameId) ||
+    gameId.startsWith('local-sci-')
+  ) {
+    if (activeBotOrLocalScienceGame && activeBotOrLocalScienceGame.id === gameId) {
+      return activeBotOrLocalScienceGame
+    }
+    return null
+  }
+
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase
       .from('science_games')
@@ -519,8 +687,8 @@ export async function fetchScienceGameById(
     return normalizeScienceGameRow(data as Record<string, unknown>)
   }
 
-  if (localScienceGame && localScienceGame.id === gameId) {
-    return localScienceGame
+  if (activeBotOrLocalScienceGame && activeBotOrLocalScienceGame.id === gameId) {
+    return activeBotOrLocalScienceGame
   }
   return null
 }
@@ -542,7 +710,6 @@ export async function fetchScienceQuestionsByIds(
     const byId = new Map<string, ScienceQuestion>()
     for (const row of data) {
       const rawOpts = parseJsonArray(row.options)
-      // Preserve dynamic 3, 4, or 5 answer choices directly from JSONB array or JSON string
       const options = rawOpts
         .map((opt) => String(opt ?? '').trim())
         .filter((opt) => opt.length > 0)
@@ -598,31 +765,13 @@ export async function findOrCreateScienceMatch(
     return normalizeScienceGameRow(data as Record<string, unknown>)
   }
 
-  // Local Preview Mode matchmaking: matches by subject + difficulty regardless of multiplier
+  // Local Preview Mode: enters 'waiting' queue; 15s countdown auto-spawns StudyBot cleanly
   const diffCfg = getScienceDifficultyConfig(difficulty)
   const myStake = diffCfg.stake * multiplier
   const credits = await fetchUserCredits(userId)
   if (credits < myStake) {
     throw new Error('INSUFFICIENT_CREDITS')
   }
-
-  const allPoolIds = (
-    difficulty === 'special'
-      ? SCIENCE_QUESTION_BANK.filter(
-          (q) =>
-            q.subject === subject &&
-            (q.difficulty === 'special' ||
-              q.difficulty === 'medium' ||
-              q.difficulty === 'hard'),
-        )
-      : SCIENCE_QUESTION_BANK.filter(
-          (q) => q.subject === subject && q.difficulty === difficulty,
-        )
-  ).map((q) => q.id)
-  const pickedIds = fisherYatesShuffle(allPoolIds).slice(
-    0,
-    SCIENCE_TOTAL_QUESTIONS,
-  )
 
   clearLocalScienceTimers()
   const nowIso = new Date().toISOString()
@@ -656,48 +805,17 @@ export async function findOrCreateScienceMatch(
     updated_at: nowIso,
     finished_at: null,
   }
-  localScienceGame = waitingGame
-
-  // Simulate cross-multiplier matching (e.g., 1x matched with 3x)
-  const otherMultipliers = ([1, 2, 3] as ScienceMultiplier[]).filter(
-    (m) => m !== multiplier,
-  )
-  const botMultiplier: ScienceMultiplier =
-    otherMultipliers[Math.floor(Math.random() * otherMultipliers.length)] ?? 1
-
-  localScienceMatchTimer = window.setTimeout(() => {
-    localScienceMatchTimer = null
-    if (
-      !localScienceGame ||
-      localScienceGame.id !== waitingGame.id ||
-      localScienceGame.status !== 'waiting'
-    ) {
-      return
-    }
-    updateLocalPreviewUserCredits(userId, -myStake)
-    const startIso = new Date().toISOString()
-    const matched: ScienceGame = {
-      ...localScienceGame,
-      player_b_id: LOCAL_SCIENCE_BOT_OPPONENT.id,
-      player2_multiplier: botMultiplier,
-      question_ids: pickedIds,
-      current_question_index: 0,
-      question_started_at: startIso,
-      round_completed_at: null,
-      status: 'playing',
-      credits_deducted: true,
-      settled: false,
-      updated_at: startIso,
-    }
-    emitLocalScienceGame(matched)
-    scheduleLocalBotAnswer(matched)
-  }, 1500)
-
+  activeBotOrLocalScienceGame = waitingGame
   return waitingGame
 }
 
 export async function cancelScienceMatchmaking(gameId: string): Promise<boolean> {
-  if (isSupabaseConfigured && supabase) {
+  if (
+    !isScienceBotGameId(gameId) &&
+    !gameId.startsWith('local-sci-') &&
+    isSupabaseConfigured &&
+    supabase
+  ) {
     const { data, error } = await supabase.rpc('science_cancel_matchmaking', {
       p_game_id: gameId,
     })
@@ -709,13 +827,13 @@ export async function cancelScienceMatchmaking(gameId: string): Promise<boolean>
 
   clearLocalScienceTimers()
   if (
-    localScienceGame &&
-    localScienceGame.id === gameId &&
-    localScienceGame.status === 'waiting'
+    activeBotOrLocalScienceGame &&
+    activeBotOrLocalScienceGame.id === gameId &&
+    activeBotOrLocalScienceGame.status === 'waiting'
   ) {
     const nowIso = new Date().toISOString()
-    localScienceGame = {
-      ...localScienceGame,
+    activeBotOrLocalScienceGame = {
+      ...activeBotOrLocalScienceGame,
       status: 'cancelled',
       end_reason: 'cancelled',
       updated_at: nowIso,
@@ -731,7 +849,12 @@ export async function submitScienceAnswer(
   qIndex: number,
   choiceIndex: number,
 ): Promise<ScienceGame> {
-  if (isSupabaseConfigured && supabase) {
+  if (
+    !isScienceBotGameId(gameId) &&
+    !gameId.startsWith('local-sci-') &&
+    isSupabaseConfigured &&
+    supabase
+  ) {
     const { data, error } = await supabase.rpc('science_submit_answer', {
       p_game_id: gameId,
       p_q_index: qIndex,
@@ -743,27 +866,27 @@ export async function submitScienceAnswer(
     return normalizeScienceGameRow(data as Record<string, unknown>)
   }
 
-  // Local Preview Mode answer submission
-  if (!localScienceGame || localScienceGame.id !== gameId) {
+  // Bot / Local match answer submission
+  if (!activeBotOrLocalScienceGame || activeBotOrLocalScienceGame.id !== gameId) {
     throw new Error('GAME_NOT_FOUND')
   }
   if (
-    localScienceGame.status !== 'playing' ||
-    localScienceGame.current_question_index !== qIndex
+    activeBotOrLocalScienceGame.status !== 'playing' ||
+    activeBotOrLocalScienceGame.current_question_index !== qIndex
   ) {
-    return localScienceGame
+    return activeBotOrLocalScienceGame
   }
-  if (localScienceGame.player_a_answers.some((a) => a.q_index === qIndex)) {
-    return localScienceGame
+  if (activeBotOrLocalScienceGame.player_a_answers.some((a) => a.q_index === qIndex)) {
+    return activeBotOrLocalScienceGame
   }
 
-  const qId = localScienceGame.question_ids[qIndex]
-  const question = SCIENCE_QUESTION_BANK.find((q) => q.id === qId)
+  const qId = activeBotOrLocalScienceGame.question_ids[qIndex] ?? ''
+  const question = lookupBotQuestion(qId)
   const isCorrect = question ? choiceIndex === question.correct_index : false
   const startedMs =
-    Date.parse(localScienceGame.question_started_at ?? '') || Date.now()
+    Date.parse(activeBotOrLocalScienceGame.question_started_at ?? '') || Date.now()
   const elapsedMs = Math.min(
-    localScienceGame.question_timeout_seconds * 1000,
+    activeBotOrLocalScienceGame.question_timeout_seconds * 1000,
     Math.max(150, Date.now() - startedMs),
   )
 
@@ -773,18 +896,18 @@ export async function submitScienceAnswer(
     is_correct: isCorrect,
     elapsed_ms: elapsedMs,
   }
-  const botAnswered = localScienceGame.player_b_answers.some(
+  const botAnswered = activeBotOrLocalScienceGame.player_b_answers.some(
     (a) => a.q_index === qIndex,
   )
   const nowIso = new Date().toISOString()
   const nextGame: ScienceGame = {
-    ...localScienceGame,
-    player_a_answers: [...localScienceGame.player_a_answers, entry],
-    player_a_score: localScienceGame.player_a_score + (isCorrect ? 1 : 0),
-    player_a_total_ms: localScienceGame.player_a_total_ms + elapsedMs,
+    ...activeBotOrLocalScienceGame,
+    player_a_answers: [...activeBotOrLocalScienceGame.player_a_answers, entry],
+    player_a_score: activeBotOrLocalScienceGame.player_a_score + (isCorrect ? 1 : 0),
+    player_a_total_ms: activeBotOrLocalScienceGame.player_a_total_ms + elapsedMs,
     round_completed_at: botAnswered
-      ? localScienceGame.round_completed_at ?? nowIso
-      : localScienceGame.round_completed_at,
+      ? activeBotOrLocalScienceGame.round_completed_at ?? nowIso
+      : activeBotOrLocalScienceGame.round_completed_at,
     updated_at: nowIso,
   }
   emitLocalScienceGame(nextGame)
@@ -796,7 +919,12 @@ export async function advanceScienceQuestion(
   qIndex: number,
   userId: string,
 ): Promise<ScienceGame> {
-  if (isSupabaseConfigured && supabase) {
+  if (
+    !isScienceBotGameId(gameId) &&
+    !gameId.startsWith('local-sci-') &&
+    isSupabaseConfigured &&
+    supabase
+  ) {
     const { data, error } = await supabase.rpc('science_advance_question', {
       p_game_id: gameId,
       p_q_index: qIndex,
@@ -807,22 +935,22 @@ export async function advanceScienceQuestion(
     return normalizeScienceGameRow(data as Record<string, unknown>)
   }
 
-  if (!localScienceGame || localScienceGame.id !== gameId) {
+  if (!activeBotOrLocalScienceGame || activeBotOrLocalScienceGame.id !== gameId) {
     throw new Error('GAME_NOT_FOUND')
   }
   if (
-    localScienceGame.status !== 'playing' ||
-    localScienceGame.current_question_index !== qIndex
+    activeBotOrLocalScienceGame.status !== 'playing' ||
+    activeBotOrLocalScienceGame.current_question_index !== qIndex
   ) {
-    return localScienceGame
+    return activeBotOrLocalScienceGame
   }
 
   clearLocalScienceTimers()
-  const timeoutMs = localScienceGame.question_timeout_seconds * 1000
-  let aAnswers = [...localScienceGame.player_a_answers]
-  let bAnswers = [...localScienceGame.player_b_answers]
-  let aTotalMs = localScienceGame.player_a_total_ms
-  let bTotalMs = localScienceGame.player_b_total_ms
+  const timeoutMs = activeBotOrLocalScienceGame.question_timeout_seconds * 1000
+  let aAnswers = [...activeBotOrLocalScienceGame.player_a_answers]
+  let bAnswers = [...activeBotOrLocalScienceGame.player_b_answers]
+  let aTotalMs = activeBotOrLocalScienceGame.player_a_total_ms
+  let bTotalMs = activeBotOrLocalScienceGame.player_b_total_ms
 
   if (!aAnswers.some((a) => a.q_index === qIndex)) {
     aAnswers = [
@@ -840,11 +968,11 @@ export async function advanceScienceQuestion(
   }
 
   const nowIso = new Date().toISOString()
-  const totalQ = localScienceGame.question_ids.length || SCIENCE_TOTAL_QUESTIONS
+  const totalQ = activeBotOrLocalScienceGame.question_ids.length || SCIENCE_TOTAL_QUESTIONS
 
   if (qIndex + 1 < totalQ) {
     const nextRound: ScienceGame = {
-      ...localScienceGame,
+      ...activeBotOrLocalScienceGame,
       player_a_answers: aAnswers,
       player_b_answers: bAnswers,
       player_a_total_ms: aTotalMs,
@@ -855,41 +983,41 @@ export async function advanceScienceQuestion(
       updated_at: nowIso,
     }
     emitLocalScienceGame(nextRound)
-    scheduleLocalBotAnswer(nextRound)
+    scheduleBotScienceAnswer(nextRound)
     return nextRound
   }
 
-  // Final scoring & credit settlement
+  // Final scoring & real credit settlement (using player's own chosen multiplier!)
   let winnerId: string | null = null
   let endReason: 'win' | 'draw' = 'draw'
-  if (localScienceGame.player_a_score > localScienceGame.player_b_score) {
+  if (activeBotOrLocalScienceGame.player_a_score > activeBotOrLocalScienceGame.player_b_score) {
     winnerId = userId
     endReason = 'win'
-  } else if (localScienceGame.player_b_score > localScienceGame.player_a_score) {
-    winnerId = LOCAL_SCIENCE_BOT_OPPONENT.id
+  } else if (activeBotOrLocalScienceGame.player_b_score > activeBotOrLocalScienceGame.player_a_score) {
+    winnerId = STUDY_BOT_SCIENCE_ID
     endReason = 'win'
   } else if (aTotalMs < bTotalMs) {
     winnerId = userId
     endReason = 'win'
   } else if (bTotalMs < aTotalMs) {
-    winnerId = LOCAL_SCIENCE_BOT_OPPONENT.id
+    winnerId = STUDY_BOT_SCIENCE_ID
     endReason = 'win'
   }
 
   if (endReason === 'win' && winnerId === userId) {
-    updateLocalPreviewUserCredits(
+    await adjustBotMatchCredits(
       userId,
-      localScienceGame.payout * localScienceGame.player1_multiplier,
-    )
+      activeBotOrLocalScienceGame.payout * activeBotOrLocalScienceGame.player1_multiplier,
+    ).catch(() => {})
   } else if (endReason === 'draw') {
-    updateLocalPreviewUserCredits(
+    await adjustBotMatchCredits(
       userId,
-      localScienceGame.stake * localScienceGame.player1_multiplier,
-    )
+      activeBotOrLocalScienceGame.stake * activeBotOrLocalScienceGame.player1_multiplier,
+    ).catch(() => {})
   }
 
   const finished: ScienceGame = {
-    ...localScienceGame,
+    ...activeBotOrLocalScienceGame,
     player_a_answers: aAnswers,
     player_b_answers: bAnswers,
     player_a_total_ms: aTotalMs,
@@ -906,7 +1034,12 @@ export async function advanceScienceQuestion(
 }
 
 export async function forfeitScienceGame(gameId: string): Promise<ScienceGame> {
-  if (isSupabaseConfigured && supabase) {
+  if (
+    !isScienceBotGameId(gameId) &&
+    !gameId.startsWith('local-sci-') &&
+    isSupabaseConfigured &&
+    supabase
+  ) {
     const { data, error } = await supabase.rpc('science_forfeit_game', {
       p_game_id: gameId,
     })
@@ -917,14 +1050,14 @@ export async function forfeitScienceGame(gameId: string): Promise<ScienceGame> {
   }
 
   clearLocalScienceTimers()
-  if (!localScienceGame || localScienceGame.id !== gameId) {
+  if (!activeBotOrLocalScienceGame || activeBotOrLocalScienceGame.id !== gameId) {
     throw new Error('GAME_NOT_FOUND')
   }
   const nowIso = new Date().toISOString()
   const finished: ScienceGame = {
-    ...localScienceGame,
+    ...activeBotOrLocalScienceGame,
     status: 'finished',
-    winner_id: LOCAL_SCIENCE_BOT_OPPONENT.id,
+    winner_id: STUDY_BOT_SCIENCE_ID,
     end_reason: 'forfeit',
     settled: true,
     updated_at: nowIso,
@@ -959,7 +1092,12 @@ export function connectScienceGameRoom(
     onConnectionChange?: (state: RealtimeConnectionState) => void
   },
 ): ScienceRoomConnection {
-  if (isSupabaseConfigured && supabase) {
+  if (
+    !isScienceBotGameId(gameId) &&
+    !gameId.startsWith('local-sci-') &&
+    isSupabaseConfigured &&
+    supabase
+  ) {
     const client = supabase
     let disposed = false
     let channel: RealtimeChannel | null = null

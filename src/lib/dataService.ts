@@ -7,6 +7,11 @@ import type {
   TaskInput,
   UserProfile,
 } from '../types'
+import {
+  type AchievementId,
+  mergePermanentAchievements,
+  normalizeAchievementIds,
+} from './achievements'
 import { translateErrorMessage } from './authErrors'
 import {
   getLocalDateString,
@@ -170,6 +175,8 @@ function createSampleHabits(userId: string): DailyHabit[] {
 }
 
 function toUserProfile(u: LocalStoredUser): UserProfile {
+  const credits =
+    typeof u.credits === 'number' ? u.credits : DEFAULT_USER_CREDITS
   return {
     id: u.id,
     email: u.email,
@@ -179,8 +186,9 @@ function toUserProfile(u: LocalStoredUser): UserProfile {
     streak_count: u.streak_count,
     longest_streak: u.longest_streak,
     study_progress: u.study_progress ?? 0,
-    credits: typeof u.credits === 'number' ? u.credits : DEFAULT_USER_CREDITS,
+    credits,
     last_daily_credit_date: u.last_daily_credit_date ?? null,
+    unlocked_achievements: mergePermanentAchievements(u.id, credits),
     last_login_date: u.last_login_date,
     created_at: u.created_at,
   }
@@ -271,6 +279,11 @@ export async function syncSupabaseProfile(user: User): Promise<{
       )
     }
 
+    const insertedCredits =
+      typeof inserted.credits === 'number'
+        ? inserted.credits
+        : DEFAULT_USER_CREDITS
+
     return {
       profile: {
         id: inserted.id,
@@ -281,11 +294,13 @@ export async function syncSupabaseProfile(user: User): Promise<{
         streak_count: inserted.streak_count ?? 1,
         longest_streak: inserted.longest_streak ?? 1,
         study_progress: inserted.study_progress ?? 0,
-        credits:
-          typeof inserted.credits === 'number'
-            ? inserted.credits
-            : DEFAULT_USER_CREDITS,
+        credits: insertedCredits,
         last_daily_credit_date: inserted.last_daily_credit_date ?? null,
+        unlocked_achievements: mergePermanentAchievements(
+          inserted.id,
+          insertedCredits,
+          normalizeAchievementIds(inserted.unlocked_achievements),
+        ),
         last_login_date: inserted.last_login_date,
         created_at: inserted.created_at,
         updated_at: inserted.updated_at,
@@ -359,6 +374,11 @@ export async function syncSupabaseProfile(user: User): Promise<{
         ? 'RESET_1'
         : null
 
+  const finalCredits =
+    typeof finalRow.credits === 'number'
+      ? finalRow.credits
+      : DEFAULT_USER_CREDITS
+
   return {
     profile: {
       id: finalRow.id,
@@ -369,11 +389,13 @@ export async function syncSupabaseProfile(user: User): Promise<{
       streak_count: finalRow.streak_count ?? 1,
       longest_streak: finalRow.longest_streak ?? finalRow.streak_count ?? 1,
       study_progress: finalRow.study_progress ?? 0,
-      credits:
-        typeof finalRow.credits === 'number'
-          ? finalRow.credits
-          : DEFAULT_USER_CREDITS,
+      credits: finalCredits,
       last_daily_credit_date: finalRow.last_daily_credit_date ?? null,
+      unlocked_achievements: mergePermanentAchievements(
+        finalRow.id,
+        finalCredits,
+        normalizeAchievementIds(finalRow.unlocked_achievements),
+      ),
       last_login_date: finalRow.last_login_date,
       created_at: finalRow.created_at,
       updated_at: finalRow.updated_at,
@@ -654,39 +676,169 @@ export interface DailyCreditClaimResult {
 export async function fetchUserCreditStatus(userId: string): Promise<{
   credits: number
   lastDailyCreditDate: string | null
+  unlockedAchievements: AchievementId[]
 }> {
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase
+      .from('profiles')
+      .select('credits, last_daily_credit_date, unlocked_achievements')
+      .eq('id', userId)
+      .maybeSingle()
+
+    if (!error && data) {
+      const credits =
+        typeof data.credits === 'number' ? data.credits : DEFAULT_USER_CREDITS
+      const unlocked = mergePermanentAchievements(
+        userId,
+        credits,
+        normalizeAchievementIds(data.unlocked_achievements),
+      )
+      return {
+        credits,
+        lastDailyCreditDate:
+          typeof data.last_daily_credit_date === 'string'
+            ? data.last_daily_credit_date
+            : null,
+        unlockedAchievements: unlocked,
+      }
+    }
+
+    // Fallback when unlocked_achievements column hasn't been added yet
+    const fallbackRes = await supabase
       .from('profiles')
       .select('credits, last_daily_credit_date')
       .eq('id', userId)
       .maybeSingle()
 
-    if (!error && data) {
+    if (!fallbackRes.error && fallbackRes.data) {
+      const credits =
+        typeof fallbackRes.data.credits === 'number'
+          ? fallbackRes.data.credits
+          : DEFAULT_USER_CREDITS
       return {
-        credits:
-          typeof data.credits === 'number' ? data.credits : DEFAULT_USER_CREDITS,
+        credits,
         lastDailyCreditDate:
-          typeof data.last_daily_credit_date === 'string'
-            ? data.last_daily_credit_date
+          typeof fallbackRes.data.last_daily_credit_date === 'string'
+            ? fallbackRes.data.last_daily_credit_date
             : null,
+        unlockedAchievements: mergePermanentAchievements(userId, credits),
       }
     }
 
-    // Fallback when last_daily_credit_date column hasn't been added yet
     const credits = await fetchUserCredits(userId)
-    return { credits, lastDailyCreditDate: null }
+    return {
+      credits,
+      lastDailyCreditDate: null,
+      unlockedAchievements: mergePermanentAchievements(userId, credits),
+    }
   }
 
   const users = readJson<LocalStoredUser[]>(LOCAL_USERS_KEY, [])
   const found = users.find((u) => u.id === userId)
+  const credits =
+    found && typeof found.credits === 'number'
+      ? found.credits
+      : DEFAULT_USER_CREDITS
   return {
-    credits:
-      found && typeof found.credits === 'number'
-        ? found.credits
-        : DEFAULT_USER_CREDITS,
+    credits,
     lastDailyCreditDate: found?.last_daily_credit_date ?? null,
+    unlockedAchievements: mergePermanentAchievements(userId, credits),
   }
+}
+
+export async function adjustBotMatchCredits(
+  userId: string,
+  delta: number,
+): Promise<{ credits: number; unlockedAchievements: AchievementId[] }> {
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.rpc('bot_adjust_credits', {
+      p_delta: delta,
+    })
+
+    if (!error && data) {
+      const row = data as {
+        credits?: unknown
+        unlocked_achievements?: unknown
+      }
+      const nextCredits =
+        typeof row.credits === 'number' ? row.credits : DEFAULT_USER_CREDITS
+      const unlocked = mergePermanentAchievements(
+        userId,
+        nextCredits,
+        normalizeAchievementIds(row.unlocked_achievements),
+      )
+      return { credits: nextCredits, unlockedAchievements: unlocked }
+    }
+
+    if (error && /INSUFFICIENT_CREDITS/i.test(error.message)) {
+      throw new Error('INSUFFICIENT_CREDITS')
+    }
+
+    // Graceful fallback if bot_adjust_credits RPC has not been run yet in Supabase
+    if (error && /Could not find the function|bot_adjust_credits/i.test(error.message)) {
+      const current = await fetchUserCredits(userId)
+      if (delta < 0 && current + delta < 0) {
+        throw new Error('INSUFFICIENT_CREDITS')
+      }
+      const nextCredits = Math.max(0, current + delta)
+      const { error: updateErr } = await supabase
+        .from('profiles')
+        .update({ credits: nextCredits })
+        .eq('id', userId)
+      if (updateErr) {
+        throw new Error(translateErrorMessage(updateErr.message))
+      }
+      const unlocked = mergePermanentAchievements(userId, nextCredits)
+      return { credits: nextCredits, unlockedAchievements: unlocked }
+    }
+
+    if (error) {
+      throw new Error(translateErrorMessage(error.message))
+    }
+  }
+
+  // Local Preview Mode
+  const current = await fetchUserCredits(userId)
+  if (delta < 0 && current + delta < 0) {
+    throw new Error('INSUFFICIENT_CREDITS')
+  }
+  const nextCredits = updateLocalPreviewUserCredits(userId, delta)
+  const unlocked = mergePermanentAchievements(userId, nextCredits)
+  return { credits: nextCredits, unlockedAchievements: unlocked }
+}
+
+export async function syncPermanentAchievements(
+  userId: string,
+  currentCredits: number,
+  profileUnlocked?: string[] | null,
+): Promise<AchievementId[]> {
+  const merged = mergePermanentAchievements(
+    userId,
+    currentCredits,
+    profileUnlocked,
+  )
+
+  if (isSupabaseConfigured && supabase && merged.length > 0) {
+    try {
+      const { data, error } = await supabase.rpc('sync_user_achievements')
+      if (!error && data) {
+        return mergePermanentAchievements(
+          userId,
+          currentCredits,
+          normalizeAchievementIds(data),
+        )
+      }
+      // Best-effort direct update if RPC isn't installed yet
+      await supabase
+        .from('profiles')
+        .update({ unlocked_achievements: merged })
+        .eq('id', userId)
+    } catch {
+      // localStorage already persists unlocked achievements permanently
+    }
+  }
+
+  return merged
 }
 
 export async function claimDailyFreeCredits(

@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Atom,
+  Bot,
   CheckCircle2,
   Circle,
   Clock,
@@ -9,6 +10,7 @@ import {
   Flag,
   Gamepad2,
   Gift,
+  LayoutGrid,
   Loader2,
   RotateCcw,
   ShieldCheck,
@@ -22,8 +24,17 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { usePreferences } from '../context/preferencesStore'
 import {
+  ACHIEVEMENT_TIERS,
+  type AchievementId,
+  markAchievementsSeen,
+  mergePermanentAchievements,
+  readLocalSeenAchievements,
+  readPeakCredits,
+} from '../lib/achievements'
+import {
   claimDailyFreeCredits,
   fetchUserCreditStatus,
+  syncPermanentAchievements,
 } from '../lib/dataService'
 import { getLocalDateString } from '../lib/date'
 import {
@@ -32,6 +43,9 @@ import {
 } from '../lib/scienceGameService'
 import { isSupabaseConfigured } from '../lib/supabase'
 import {
+  STUDY_BOT_ID,
+  STUDY_BOT_PROFILE,
+  XO_BOT_FALLBACK_SECONDS,
   XO_MULTIPLIER_TIERS,
   XO_TURN_TIMEOUT_SECONDS,
   type XoRoomConnection,
@@ -47,6 +61,7 @@ import {
   getXoWinningLine,
   isXoGameStateNewerOrEqual,
   makeXoMove,
+  startXoBotMatch,
 } from '../lib/xoGameService'
 import type {
   MiniGameTab,
@@ -58,6 +73,7 @@ import type {
   XoMultiplier,
   XoPlayerBrief,
 } from '../types'
+import { AchievementsModal } from './AchievementsModal'
 import { ScienceBattleArena } from './ScienceBattleArena'
 import { UserAvatar } from './UserAvatar'
 
@@ -68,6 +84,7 @@ interface MiniGameViewProps {
   onCreditsUpdated: (
     nextCredits: number,
     lastDailyCreditDate?: string | null,
+    unlockedAchievements?: string[],
   ) => void
   onNotify: (message: string, type?: ToastMessage['type']) => void
 }
@@ -100,9 +117,37 @@ export function MiniGameView({
   const { lang, t } = usePreferences()
   const surfaceClass = surfaceMode === 'glass' ? 'glass-panel' : 'solid-panel'
 
-  const [activeTab, setActiveTab] = useState<MiniGameTab>('xo')
+  // App Grid Home ('hub') vs individual game screen ('xo' | 'science')
+  const [selectedGame, setSelectedGame] = useState<'hub' | MiniGameTab>('hub')
   const [isClaimingDaily, setIsClaimingDaily] = useState(false)
   const [dailyNowMs, setDailyNowMs] = useState<number>(() => Date.now())
+
+  // Achievements state (permanent unlocks persisted to Supabase + localStorage)
+  const [isAchievementsOpen, setIsAchievementsOpen] = useState(false)
+  const [seenAchievements, setSeenAchievements] = useState<AchievementId[]>(() =>
+    readLocalSeenAchievements(profile.id),
+  )
+
+  const unlockedAchievements = useMemo(
+    () =>
+      mergePermanentAchievements(
+        profile.id,
+        profile.credits,
+        profile.unlocked_achievements,
+      ),
+    [profile.id, profile.credits, profile.unlocked_achievements],
+  )
+
+  const peakCredits = useMemo(
+    () => readPeakCredits(profile.id, profile.credits),
+    [profile.id, profile.credits],
+  )
+
+  const unseenUnlockedCount = useMemo(
+    () =>
+      unlockedAchievements.filter((id) => !seenAchievements.includes(id)).length,
+    [unlockedAchievements, seenAchievements],
+  )
 
   // XO state
   const [selectedMultiplier, setSelectedMultiplier] = useState<XoMultiplier>(1)
@@ -117,6 +162,9 @@ export function MiniGameView({
   const [xoConnectionState, setXoConnectionState] =
     useState<RealtimeConnectionState>('connected')
   const [clockNowMs, setClockNowMs] = useState<number>(() => Date.now())
+  const [xoSearchStartedAtMs, setXoSearchStartedAtMs] = useState<number | null>(
+    null,
+  )
 
   // Refs to prevent stale closures across Realtime listeners & timers
   const gameRef = useRef<XoGame | null>(null)
@@ -124,6 +172,11 @@ export function MiniGameView({
   const scienceWaitingIdRef = useRef<string | null>(null)
   const prevStatusRef = useRef<string | null>(null)
   const lastTimeoutClaimAtRef = useRef<number>(0)
+  const xoBotSpawnTriggeredForIdRef = useRef<string | null>(null)
+  const prevUnlockedRef = useRef<Set<AchievementId>>(
+    new Set(unlockedAchievements),
+  )
+  const langRef = useRef(lang)
   const tRef = useRef(t)
   const onNotifyRef = useRef(onNotify)
   const onCreditsUpdatedRef = useRef(onCreditsUpdated)
@@ -133,8 +186,9 @@ export function MiniGameView({
   }, [game])
 
   useEffect(() => {
+    langRef.current = lang
     tRef.current = t
-  }, [t])
+  }, [lang, t])
 
   useEffect(() => {
     onNotifyRef.current = onNotify
@@ -143,6 +197,61 @@ export function MiniGameView({
   useEffect(() => {
     onCreditsUpdatedRef.current = onCreditsUpdated
   }, [onCreditsUpdated])
+
+  // Notify & permanently sync to Supabase whenever a new credit milestone is reached
+  useEffect(() => {
+    const newlyUnlocked = unlockedAchievements.filter(
+      (id) => !prevUnlockedRef.current.has(id),
+    )
+    if (newlyUnlocked.length > 0) {
+      for (const id of newlyUnlocked) {
+        prevUnlockedRef.current.add(id)
+        const tier = ACHIEVEMENT_TIERS.find((item) => item.id === id)
+        if (tier) {
+          const title = langRef.current === 'en' ? tier.titleEn : tier.titleTh
+          onNotifyRef.current(
+            tRef.current.achUnlockedToast(tier.icon, title),
+            'success',
+          )
+        }
+      }
+    }
+
+    const dbCount = profile.unlocked_achievements?.length ?? 0
+    if (unlockedAchievements.length > dbCount) {
+      let active = true
+      void syncPermanentAchievements(
+        profile.id,
+        profile.credits,
+        profile.unlocked_achievements,
+      ).then((synced) => {
+        if (active && synced.length > dbCount) {
+          onCreditsUpdatedRef.current(
+            profile.credits,
+            profile.last_daily_credit_date,
+            synced,
+          )
+        }
+      })
+      return () => {
+        active = false
+      }
+    }
+  }, [
+    profile.id,
+    profile.credits,
+    profile.last_daily_credit_date,
+    profile.unlocked_achievements,
+    unlockedAchievements,
+  ])
+
+  const handleOpenAchievements = () => {
+    setIsAchievementsOpen(true)
+    if (unlockedAchievements.length > 0) {
+      const updatedSeen = markAchievementsSeen(profile.id, unlockedAchievements)
+      setSeenAchievements(updatedSeen)
+    }
+  }
 
   // Daily free credit status & live midnight countdown tick
   const todayStr = getLocalDateString(new Date(dailyNowMs))
@@ -167,7 +276,11 @@ export function MiniGameView({
   const syncCreditsFromStore = useCallback(async () => {
     try {
       const status = await fetchUserCreditStatus(profile.id)
-      onCreditsUpdatedRef.current(status.credits, status.lastDailyCreditDate)
+      onCreditsUpdatedRef.current(
+        status.credits,
+        status.lastDailyCreditDate,
+        status.unlockedAchievements,
+      )
     } catch {
       // ignore transient credit refresh errors
     }
@@ -178,7 +291,12 @@ export function MiniGameView({
     setIsClaimingDaily(true)
     try {
       const result = await claimDailyFreeCredits(profile.id)
-      onCreditsUpdated(result.credits, result.lastDailyCreditDate)
+      const mergedUnlocked = mergePermanentAchievements(
+        profile.id,
+        result.credits,
+        profile.unlocked_achievements,
+      )
+      onCreditsUpdated(result.credits, result.lastDailyCreditDate, mergedUnlocked)
       setDailyNowMs(Date.now())
       if (result.claimed) {
         onNotify(t.dailyCreditClaimedToast, 'success')
@@ -219,9 +337,11 @@ export function MiniGameView({
       if (prevStatus !== incoming.status) {
         prevStatusRef.current = incoming.status
         if (incoming.status === 'playing') {
+          setXoSearchStartedAtMs(null)
           onNotifyRef.current(tRef.current.xoToastMatched(incoming.stake), 'success')
           void syncCreditsFromStore()
         } else if (incoming.status === 'finished') {
+          setXoSearchStartedAtMs(null)
           setConfirmForfeit(false)
           void syncCreditsFromStore()
         }
@@ -246,6 +366,7 @@ export function MiniGameView({
           onCreditsUpdatedRef.current(
             creditStatus.credits,
             creditStatus.lastDailyCreditDate,
+            creditStatus.unlockedAchievements,
           )
         }
         if (activeXo) {
@@ -253,8 +374,15 @@ export function MiniGameView({
           setGame(activeXo)
           setSelectedMultiplier(activeXo.multiplier)
           prevStatusRef.current = activeXo.status
+          if (activeXo.status === 'waiting') {
+            const parsedStart = Date.parse(activeXo.created_at)
+            setXoSearchStartedAtMs(
+              Number.isNaN(parsedStart) ? Date.now() : parsedStart,
+            )
+          }
+          setSelectedGame('xo')
         } else if (activeScience && activeScience.status === 'playing') {
-          setActiveTab('science')
+          setSelectedGame('science')
         }
       } finally {
         if (mounted) setIsLoadingActive(false)
@@ -277,6 +405,14 @@ export function MiniGameView({
   useEffect(() => {
     if (!opponentId) return
     let active = true
+    if (opponentId === STUDY_BOT_ID) {
+      Promise.resolve(STUDY_BOT_PROFILE).then((bot) => {
+        if (active) setOpponent(bot)
+      })
+      return () => {
+        active = false
+      }
+    }
     void fetchXoPlayerProfile(opponentId).then((info) => {
       if (active && info) setOpponent(info)
     })
@@ -293,7 +429,7 @@ export function MiniGameView({
   const pendingMatchStartBroadcastRef = useRef<XoGame | null>(null)
 
   useEffect(() => {
-    if (activeTab !== 'xo' || !gameId || !isXoRoomActive) {
+    if (selectedGame !== 'xo' || !gameId || !isXoRoomActive) {
       xoConnRef.current = null
       return
     }
@@ -321,7 +457,102 @@ export function MiniGameView({
       xoConnRef.current = null
       conn.unsubscribe()
     }
-  }, [activeTab, gameId, isXoRoomActive, applyIncomingXoState])
+  }, [selectedGame, gameId, isXoRoomActive, applyIncomingXoState])
+
+  // 15-Second Auto-Bot Fallback for XO: if no human joins within 15s, safely cancel waiting queue & start 🤖 StudyBot
+  useEffect(() => {
+    if (
+      selectedGame !== 'xo' ||
+      !gameId ||
+      gameStatus !== 'waiting' ||
+      !xoSearchStartedAtMs
+    ) {
+      return
+    }
+    let disposed = false
+
+    const intervalId = window.setInterval(() => {
+      if (disposed) return
+      const now = Date.now()
+      setClockNowMs(now)
+
+      const elapsedSec = (now - xoSearchStartedAtMs) / 1000
+      if (elapsedSec < XO_BOT_FALLBACK_SECONDS) return
+      if (xoBotSpawnTriggeredForIdRef.current === gameId) return
+
+      const latest = gameRef.current
+      if (!latest || latest.id !== gameId || latest.status !== 'waiting') return
+      xoBotSpawnTriggeredForIdRef.current = gameId
+
+      void (async () => {
+        try {
+          const cancelled = await cancelXoMatchmaking(gameId).catch(() => false)
+          if (disposed) return
+
+          // Race guard: if a real player joined at 14.9s, enter that real match instead!
+          if (!cancelled) {
+            const fresh = await fetchXoGameById(gameId).catch(() => null)
+            if (!disposed && fresh && fresh.status === 'playing') {
+              applyIncomingXoState(fresh)
+              return
+            }
+          }
+
+          const botGame = await startXoBotMatch(profile.id, latest.multiplier)
+          if (disposed) return
+
+          gameRef.current = botGame
+          setGame(botGame)
+          setOpponent(STUDY_BOT_PROFILE)
+          setXoSearchStartedAtMs(null)
+          setClockNowMs(Date.now())
+          setConfirmForfeit(false)
+          prevStatusRef.current = 'playing'
+          onNotifyRef.current(
+            tRef.current.botMatchedToast(botGame.stake),
+            'success',
+          )
+          await syncCreditsFromStore()
+        } catch (err) {
+          if (disposed) return
+          gameRef.current = null
+          setGame(null)
+          setXoSearchStartedAtMs(null)
+          prevStatusRef.current = null
+          onNotifyRef.current(mapLocalizedXoError(err), 'error')
+          await syncCreditsFromStore()
+        }
+      })()
+    }, 250)
+
+    return () => {
+      disposed = true
+      window.clearInterval(intervalId)
+    }
+  }, [
+    selectedGame,
+    gameId,
+    gameStatus,
+    xoSearchStartedAtMs,
+    profile.id,
+    applyIncomingXoState,
+    mapLocalizedXoError,
+    syncCreditsFromStore,
+  ])
+
+  const xoBotCountdownSec = useMemo(() => {
+    if (!gameId || gameStatus !== 'waiting' || !xoSearchStartedAtMs) {
+      return XO_BOT_FALLBACK_SECONDS
+    }
+    const elapsedSec = (clockNowMs - xoSearchStartedAtMs) / 1000
+    return Math.max(
+      0,
+      Math.min(
+        XO_BOT_FALLBACK_SECONDS,
+        Math.ceil(XO_BOT_FALLBACK_SECONDS - elapsedSec),
+      ),
+    )
+  }, [gameId, gameStatus, xoSearchStartedAtMs, clockNowMs])
 
   // 10-second XO turn countdown + server-verified timeout claim
   const turnStartedAt = game?.turn_started_at ?? null
@@ -329,7 +560,12 @@ export function MiniGameView({
   const currentTurn = game?.current_turn ?? 'X'
 
   useEffect(() => {
-    if (activeTab !== 'xo' || !gameId || gameStatus !== 'playing' || !turnStartedAt) {
+    if (
+      selectedGame !== 'xo' ||
+      !gameId ||
+      gameStatus !== 'playing' ||
+      !turnStartedAt
+    ) {
       return
     }
 
@@ -357,7 +593,7 @@ export function MiniGameView({
     }, 250)
     return () => window.clearInterval(intervalId)
   }, [
-    activeTab,
+    selectedGame,
     gameId,
     gameStatus,
     turnStartedAt,
@@ -397,13 +633,18 @@ export function MiniGameView({
         profile.id,
         selectedMultiplier,
       )
+      const now = Date.now()
       if (matchedOrWaiting.status === 'playing') {
         // Queue instant Realtime Broadcast so Player 1 jumps out of the waiting screen immediately
         pendingMatchStartBroadcastRef.current = matchedOrWaiting
+        setXoSearchStartedAtMs(null)
+      } else {
+        xoBotSpawnTriggeredForIdRef.current = null
+        setXoSearchStartedAtMs(now)
       }
       gameRef.current = matchedOrWaiting
       setGame(matchedOrWaiting)
-      setClockNowMs(Date.now())
+      setClockNowMs(now)
       setConfirmForfeit(false)
       prevStatusRef.current = matchedOrWaiting.status
       if (matchedOrWaiting.status === 'playing') {
@@ -425,6 +666,8 @@ export function MiniGameView({
       await cancelXoMatchmaking(game.id)
       gameRef.current = null
       setGame(null)
+      setXoSearchStartedAtMs(null)
+      xoBotSpawnTriggeredForIdRef.current = null
       prevStatusRef.current = null
       onNotify(t.xoToastSearchCancelled, 'info')
     } catch (err) {
@@ -444,6 +687,8 @@ export function MiniGameView({
       }
       gameRef.current = null
       setGame(null)
+      setXoSearchStartedAtMs(null)
+      xoBotSpawnTriggeredForIdRef.current = null
       prevStatusRef.current = null
     }
     const waitingSciId = scienceWaitingIdRef.current
@@ -457,10 +702,15 @@ export function MiniGameView({
     }
   }, [])
 
-  const handleSafeSwitchTab = async (nextTab: MiniGameTab) => {
-    if (nextTab === activeTab) return
+  const handleOpenGame = async (target: MiniGameTab) => {
+    if (target === selectedGame) return
     await cancelAnyWaitingQueues()
-    setActiveTab(nextTab)
+    setSelectedGame(target)
+  }
+
+  const handleBackToHub = async () => {
+    await cancelAnyWaitingQueues()
+    setSelectedGame('hub')
   }
 
   const handleSafeBackToPlanner = async () => {
@@ -631,7 +881,7 @@ export function MiniGameView({
       aria-label={t.miniGameHubTitle}
       className="animate-fade-up space-y-5"
     >
-      {/* Top Bar: Back Button, Mini Game Hub Title, Live Credits & Daily Free +5 Claim */}
+      {/* Top Bar: Back Button, Mini Game Hub Title, Live Credits, 🏆 Achievements & Daily Free +5 Claim */}
       <div
         className={`${surfaceClass} flex flex-col gap-4 rounded-2xl px-5 py-4 lg:flex-row lg:items-center lg:justify-between`}
       >
@@ -639,9 +889,17 @@ export function MiniGameView({
           <button
             id="minigame-back-btn"
             type="button"
-            onClick={() => void handleSafeBackToPlanner()}
-            title={t.xoBackToPlanner}
-            aria-label={t.xoBackToPlanner}
+            onClick={() =>
+              void (selectedGame === 'hub'
+                ? handleSafeBackToPlanner()
+                : handleBackToHub())
+            }
+            title={
+              selectedGame === 'hub' ? t.xoBackToPlanner : t.miniGameBackToHub
+            }
+            aria-label={
+              selectedGame === 'hub' ? t.xoBackToPlanner : t.miniGameBackToHub
+            }
             className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#2f3437]/12 bg-white/75 text-[#2f3437] transition hover:bg-white dark:border-white/12 dark:bg-white/[0.08] dark:text-neutral-100 dark:hover:bg-white/[0.14] cursor-pointer"
           >
             <ArrowLeft className="h-4 w-4" />
@@ -661,7 +919,7 @@ export function MiniGameView({
           </div>
         </div>
 
-        {/* Credits Balance + Daily Free Credits (+5/day) */}
+        {/* Credits Balance + 🏆 Achievements Button + Daily Free Credits (+5/day) */}
         <div className="flex flex-wrap items-center gap-2.5">
           <div
             id="minigame-credits-badge"
@@ -682,6 +940,40 @@ export function MiniGameView({
               </p>
             </div>
           </div>
+
+          {/* 🏆 Achievements Button right next to Credits */}
+          <button
+            id="minigame-achievements-btn"
+            type="button"
+            onClick={handleOpenAchievements}
+            title={t.achModalTitle}
+            className="relative inline-flex items-center gap-2 rounded-2xl border border-amber-300/75 bg-white/85 px-3.5 py-2.5 text-left shadow-xs backdrop-blur-md transition hover:border-amber-400 hover:bg-amber-50/90 active:scale-[0.98] dark:border-amber-400/35 dark:bg-white/[0.08] dark:hover:bg-amber-500/15 cursor-pointer"
+          >
+            <span
+              aria-hidden="true"
+              className="flex h-7 w-7 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400/25 to-orange-500/25 text-base"
+            >
+              🏆
+            </span>
+            <div className="leading-tight">
+              <p className="text-xs font-bold text-[#1e2326] dark:text-neutral-100">
+                {t.achBtnLabel}
+              </p>
+              <p className="text-[10px] font-semibold text-amber-800/85 dark:text-amber-300/85 tabular-nums">
+                {unlockedAchievements.length}/{ACHIEVEMENT_TIERS.length}
+              </p>
+            </div>
+            {unseenUnlockedCount > 0 && (
+              <span
+                id="achievements-unread-dot"
+                aria-label={`${unseenUnlockedCount} new achievements`}
+                className="absolute -top-1 -right-1 flex h-3.5 w-3.5 items-center justify-center"
+              >
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75" />
+                <span className="relative inline-flex h-3 w-3 rounded-full border-2 border-white bg-gradient-to-br from-red-500 to-amber-500 dark:border-neutral-900" />
+              </span>
+            )}
+          </button>
 
           {claimedToday ? (
             <div
@@ -719,81 +1011,158 @@ export function MiniGameView({
         </div>
       </div>
 
-      {/* Game Selector Tabs: XO vs Science Battle */}
-      <div
-        role="tablist"
-        aria-label={t.miniGameHubTitle}
-        className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
-      >
-        <button
-          id="minigame-tab-xo"
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'xo'}
-          onClick={() => void handleSafeSwitchTab('xo')}
-          className={`${surfaceClass} flex items-center gap-3.5 rounded-2xl border-2 px-4 py-3.5 text-left transition cursor-pointer ${
-            activeTab === 'xo'
-              ? 'border-[#2e483b] ring-2 ring-[#2e483b]/20 dark:border-[#68b58f] dark:ring-[#68b58f]/25'
-              : 'border-transparent opacity-80 hover:opacity-100'
-          }`}
-        >
-          <span
-            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition ${
-              activeTab === 'xo'
-                ? 'bg-[#2e483b] text-white dark:bg-[#3f765b]'
-                : 'bg-[#2f3437]/10 text-[#2f3437] dark:bg-white/10 dark:text-neutral-200'
-            }`}
+      {/* Sub-navigation Strip when inside a specific game */}
+      {selectedGame !== 'hub' && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            id="minigame-back-to-hub-btn"
+            type="button"
+            onClick={() => void handleBackToHub()}
+            className={`${surfaceClass} inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold text-[#1e2326] transition hover:bg-white/90 dark:text-neutral-100 dark:hover:bg-neutral-800/80 cursor-pointer sm:text-sm`}
           >
-            <Gamepad2 className="h-5 w-5" />
-          </span>
-          <div className="min-w-0">
-            <p className="text-sm font-bold text-[#1e2326] dark:text-neutral-100">
-              {t.miniGameTabXoTitle}
-            </p>
-            <p className="mt-0.5 truncate text-xs text-[#52565c] dark:text-neutral-300">
-              {t.miniGameTabXoDesc}
-            </p>
-          </div>
-        </button>
+            <LayoutGrid className="h-4 w-4 text-[#2e483b] dark:text-[#7ccba4]" />
+            <span>{t.miniGameBackToHub}</span>
+          </button>
 
-        <button
-          id="minigame-tab-science"
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'science'}
-          onClick={() => void handleSafeSwitchTab('science')}
-          className={`${surfaceClass} flex items-center gap-3.5 rounded-2xl border-2 px-4 py-3.5 text-left transition cursor-pointer ${
-            activeTab === 'science'
-              ? 'border-[#2e483b] ring-2 ring-[#2e483b]/20 dark:border-[#68b58f] dark:ring-[#68b58f]/25'
-              : 'border-transparent opacity-80 hover:opacity-100'
-          }`}
-        >
-          <span
-            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition ${
-              activeTab === 'science'
-                ? 'bg-[#2e483b] text-white dark:bg-[#3f765b]'
-                : 'bg-[#2f3437]/10 text-[#2f3437] dark:bg-white/10 dark:text-neutral-200'
-            }`}
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2f3437]/12 bg-white/75 px-3 py-1 text-xs font-semibold text-[#1e2326] backdrop-blur-md dark:border-white/15 dark:bg-neutral-900/70 dark:text-neutral-100">
+            {selectedGame === 'xo' ? (
+              <>
+                <Gamepad2 className="h-3.5 w-3.5 text-[#2e483b] dark:text-[#7ccba4]" />
+                <span>{t.miniGameTabXoTitle}</span>
+              </>
+            ) : (
+              <>
+                <Atom className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-300" />
+                <span>{t.miniGameTabScienceTitle}</span>
+              </>
+            )}
+          </span>
+        </div>
+      )}
+
+      {/* Main Content: Compact Square App Grid Home vs Active Game */}
+      {selectedGame === 'hub' ? (
+        <div className={`${surfaceClass} rounded-2xl p-5 sm:p-6`}>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-base font-bold text-[#1e2326] dark:text-neutral-100">
+              <LayoutGrid className="h-4 w-4 text-[#2e483b] dark:text-[#7ccba4]" />
+              <span>{t.miniGameHubGridTitle}</span>
+            </h2>
+            {!isSupabaseConfigured && (
+              <span className="rounded-full border border-[#2f3437]/12 bg-white/60 px-2.5 py-1 text-[11px] font-medium text-[#4b5258] dark:border-white/15 dark:bg-white/[0.08] dark:text-neutral-300">
+                {t.previewModeBadge}
+              </span>
+            )}
+          </div>
+
+          <div
+            id="minigame-app-grid"
+            className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4"
           >
-            <Atom className="h-5 w-5" />
-          </span>
-          <div className="min-w-0">
-            <p className="text-sm font-bold text-[#1e2326] dark:text-neutral-100">
-              {t.miniGameTabScienceTitle}
-            </p>
-            <p className="mt-0.5 truncate text-xs text-[#52565c] dark:text-neutral-300">
-              {t.miniGameTabScienceDesc}
-            </p>
-          </div>
-        </button>
-      </div>
+            {/* Square App Card 1: XO */}
+            <button
+              id="minigame-card-xo"
+              type="button"
+              onClick={() => void handleOpenGame('xo')}
+              className="group relative flex aspect-square flex-col items-center justify-between rounded-2xl border border-[#2f3437]/12 bg-white/75 p-4 text-center shadow-xs transition duration-200 hover:-translate-y-0.5 hover:border-[#2e483b]/55 hover:bg-white/95 hover:shadow-md active:scale-[0.98] dark:border-white/12 dark:bg-white/[0.06] dark:hover:border-[#68b58f]/60 dark:hover:bg-white/[0.11] cursor-pointer"
+            >
+              <span className="self-end rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300">
+                {t.miniGameBadgeLive}
+              </span>
 
-      {/* Render Active Game Tab */}
-      {activeTab === 'science' ? (
+              <div className="flex flex-col items-center">
+                <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-[#2e483b] to-emerald-600 text-white shadow-md transition-transform duration-200 group-hover:scale-105 dark:from-[#3f765b] dark:to-emerald-500 sm:h-16 sm:w-16">
+                  <Gamepad2 className="h-7 w-7 sm:h-8 sm:w-8" />
+                </span>
+                <p className="mt-3 text-sm font-bold text-[#1e2326] dark:text-neutral-100 sm:text-base">
+                  {t.miniGameTabXoTitle}
+                </p>
+              </div>
+
+              <p className="line-clamp-2 text-[11px] leading-snug text-[#52565c] dark:text-neutral-300">
+                {t.miniGameTabXoDesc}
+              </p>
+            </button>
+
+            {/* Square App Card 2: Science Battle */}
+            <button
+              id="minigame-card-science"
+              type="button"
+              onClick={() => void handleOpenGame('science')}
+              className="group relative flex aspect-square flex-col items-center justify-between rounded-2xl border border-[#2f3437]/12 bg-white/75 p-4 text-center shadow-xs transition duration-200 hover:-translate-y-0.5 hover:border-indigo-500/55 hover:bg-white/95 hover:shadow-md active:scale-[0.98] dark:border-white/12 dark:bg-white/[0.06] dark:hover:border-indigo-400/60 dark:hover:bg-white/[0.11] cursor-pointer"
+            >
+              <span className="self-end rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-bold text-indigo-700 dark:bg-indigo-400/20 dark:text-indigo-200">
+                {t.miniGameBadgeLive}
+              </span>
+
+              <div className="flex flex-col items-center">
+                <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-600 to-teal-500 text-white shadow-md transition-transform duration-200 group-hover:scale-105 dark:from-indigo-500 dark:to-emerald-500 sm:h-16 sm:w-16">
+                  <Atom className="h-7 w-7 sm:h-8 sm:w-8" />
+                </span>
+                <p className="mt-3 text-sm font-bold text-[#1e2326] dark:text-neutral-100 sm:text-base">
+                  {t.miniGameTabScienceTitle}
+                </p>
+              </div>
+
+              <p className="line-clamp-2 text-[11px] leading-snug text-[#52565c] dark:text-neutral-300">
+                {t.miniGameTabScienceDesc}
+              </p>
+            </button>
+
+            {/* Placeholder Square Card 3: Coming Soon */}
+            <div
+              id="minigame-card-coming-1"
+              aria-disabled="true"
+              className="flex aspect-square flex-col items-center justify-between rounded-2xl border border-dashed border-[#2f3437]/18 bg-white/40 p-4 text-center opacity-65 select-none dark:border-white/15 dark:bg-white/[0.03]"
+            >
+              <span className="self-end rounded-full bg-[#2f3437]/10 px-2 py-0.5 text-[10px] font-semibold text-[#52565c] dark:bg-white/10 dark:text-neutral-400">
+                {t.miniGameBadgeSoon}
+              </span>
+
+              <div className="flex flex-col items-center">
+                <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#2f3437]/8 text-2xl dark:bg-white/8 sm:h-16 sm:w-16">
+                  📚
+                </span>
+                <p className="mt-3 text-sm font-semibold text-[#4b5258] dark:text-neutral-300">
+                  {t.miniGameComingSoonTitle}
+                </p>
+              </div>
+
+              <p className="text-[11px] text-[#6b7280] dark:text-neutral-400">
+                {t.miniGameComingSoonSub1}
+              </p>
+            </div>
+
+            {/* Placeholder Square Card 4: Coming Soon */}
+            <div
+              id="minigame-card-coming-2"
+              aria-disabled="true"
+              className="flex aspect-square flex-col items-center justify-between rounded-2xl border border-dashed border-[#2f3437]/18 bg-white/40 p-4 text-center opacity-60 select-none dark:border-white/15 dark:bg-white/[0.03]"
+            >
+              <span className="self-end rounded-full bg-[#2f3437]/10 px-2 py-0.5 text-[10px] font-semibold text-[#52565c] dark:bg-white/10 dark:text-neutral-400">
+                {t.miniGameBadgeSoon}
+              </span>
+
+              <div className="flex flex-col items-center">
+                <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#2f3437]/8 text-2xl dark:bg-white/8 sm:h-16 sm:w-16">
+                  🧮
+                </span>
+                <p className="mt-3 text-sm font-semibold text-[#4b5258] dark:text-neutral-300">
+                  {t.miniGameComingSoonTitle}
+                </p>
+              </div>
+
+              <p className="text-[11px] text-[#6b7280] dark:text-neutral-400">
+                {t.miniGameComingSoonSub2}
+              </p>
+            </div>
+          </div>
+        </div>
+      ) : selectedGame === 'science' ? (
         <ScienceBattleArena
           profile={profile}
           surfaceMode={surfaceMode}
-          onBackToPlanner={() => void handleSafeBackToPlanner()}
+          onBackToPlanner={() => void handleBackToHub()}
           onSyncCredits={syncCreditsFromStore}
           onNotify={onNotify}
           onWaitingGameChange={handleScienceWaitingChange}
@@ -980,11 +1349,32 @@ export function MiniGameView({
             </span>
           </div>
 
-          {!isSupabaseConfigured && (
-            <p className="mt-3 text-[11px] font-medium text-amber-700 dark:text-amber-300">
-              {t.xoPreviewBotHint}
+          {/* 15-Second Auto-Bot Fallback Countdown */}
+          <div
+            id="xo-bot-countdown"
+            className="mt-4 w-full max-w-sm rounded-2xl border border-[#2e483b]/25 bg-[#2e483b]/8 px-4 py-3 text-left dark:border-[#68b58f]/30 dark:bg-[#4d9a76]/12"
+          >
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[#1e2326] dark:text-emerald-200">
+              <span className="inline-flex items-center gap-1.5">
+                <Bot className="h-4 w-4 shrink-0 text-[#2e483b] dark:text-[#7ccba4]" />
+                <span>{t.botMatchCountdownLabel(xoBotCountdownSec)}</span>
+              </span>
+              <span className="rounded-full bg-[#2e483b]/15 px-2 py-0.5 text-[11px] font-bold tabular-nums dark:bg-[#68b58f]/25">
+                {xoBotCountdownSec}s
+              </span>
+            </div>
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#2f3437]/10 dark:bg-white/12">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#2e483b] to-emerald-500 transition-all duration-300 dark:from-[#4d9a76] dark:to-emerald-400"
+                style={{
+                  width: `${Math.max(0, Math.min(100, (xoBotCountdownSec / XO_BOT_FALLBACK_SECONDS) * 100))}%`,
+                }}
+              />
+            </div>
+            <p className="mt-1.5 text-[11px] text-[#4b5258] dark:text-neutral-300">
+              {t.botMatchCountdownSub}
             </p>
-          )}
+          </div>
 
           <button
             id="xo-cancel-search-btn"
@@ -1093,20 +1483,37 @@ export function MiniGameView({
                   : 'border-[#2f3437]/10 bg-white/55 dark:border-white/10 dark:bg-white/[0.04]'
               }`}
             >
-              <UserAvatar
-                name={playerXInfo.display_name}
-                avatarUrl={playerXInfo.avatar_url}
-                sizeClass="h-10 w-10 sm:h-11 sm:w-11"
-                textClass="text-sm"
-              />
+              {playerXInfo.id === STUDY_BOT_ID ? (
+                <span
+                  aria-hidden="true"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-indigo-400/40 bg-gradient-to-br from-indigo-500/25 to-emerald-500/20 text-lg shadow-xs sm:h-11 sm:w-11"
+                >
+                  🤖
+                </span>
+              ) : (
+                <UserAvatar
+                  name={playerXInfo.display_name}
+                  avatarUrl={playerXInfo.avatar_url}
+                  sizeClass="h-10 w-10 sm:h-11 sm:w-11"
+                  textClass="text-sm"
+                />
+              )}
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <p className="truncate text-xs font-semibold text-[#1e2326] dark:text-neutral-100 sm:text-sm">
                     {playerXInfo.display_name}
                   </p>
                   {isPlayerX && (
                     <span className="shrink-0 rounded-full bg-[#2e483b]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#2e483b] dark:bg-[#68b58f]/25 dark:text-[#98e2bc]">
                       {t.xoYouTag}
+                    </span>
+                  )}
+                  {playerXInfo.id === STUDY_BOT_ID && (
+                    <span
+                      id="xo-bot-badge"
+                      className="shrink-0 rounded-full bg-indigo-500/18 px-1.5 py-0.5 text-[10px] font-bold text-indigo-800 dark:bg-indigo-400/25 dark:text-indigo-200"
+                    >
+                      {t.botOpponentBadge}
                     </span>
                   )}
                 </div>
@@ -1136,21 +1543,38 @@ export function MiniGameView({
                   : 'border-[#2f3437]/10 bg-white/55 dark:border-white/10 dark:bg-white/[0.04]'
               }`}
             >
-              <UserAvatar
-                name={playerOInfo.display_name}
-                avatarUrl={playerOInfo.avatar_url}
-                sizeClass="h-10 w-10 sm:h-11 sm:w-11"
-                textClass="text-sm"
-                fallbackClass="bg-amber-500/18 text-amber-800 dark:bg-amber-400/25 dark:text-amber-200"
-              />
+              {playerOInfo.id === STUDY_BOT_ID ? (
+                <span
+                  aria-hidden="true"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-indigo-400/40 bg-gradient-to-br from-indigo-500/25 to-emerald-500/20 text-lg shadow-xs sm:h-11 sm:w-11"
+                >
+                  🤖
+                </span>
+              ) : (
+                <UserAvatar
+                  name={playerOInfo.display_name}
+                  avatarUrl={playerOInfo.avatar_url}
+                  sizeClass="h-10 w-10 sm:h-11 sm:w-11"
+                  textClass="text-sm"
+                  fallbackClass="bg-amber-500/18 text-amber-800 dark:bg-amber-400/25 dark:text-amber-200"
+                />
+              )}
               <div className="min-w-0 flex-1">
-                <div className="flex flex-row-reverse items-center gap-1.5">
+                <div className="flex flex-row-reverse flex-wrap items-center gap-1.5">
                   <p className="truncate text-xs font-semibold text-[#1e2326] dark:text-neutral-100 sm:text-sm">
                     {playerOInfo.display_name}
                   </p>
                   {!isPlayerX && (
                     <span className="shrink-0 rounded-full bg-amber-500/18 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-400/25 dark:text-amber-200">
                       {t.xoYouTag}
+                    </span>
+                  )}
+                  {playerOInfo.id === STUDY_BOT_ID && (
+                    <span
+                      id="xo-bot-badge"
+                      className="shrink-0 rounded-full bg-indigo-500/18 px-1.5 py-0.5 text-[10px] font-bold text-indigo-800 dark:bg-indigo-400/25 dark:text-indigo-200"
+                    >
+                      {t.botOpponentBadge}
                     </span>
                   )}
                 </div>
@@ -1314,6 +1738,14 @@ export function MiniGameView({
           </div>
         </div>
       )}
+
+      <AchievementsModal
+        isOpen={isAchievementsOpen}
+        currentCredits={profile.credits}
+        peakCredits={peakCredits}
+        unlockedIds={unlockedAchievements}
+        onClose={() => setIsAchievementsOpen(false)}
+      />
     </section>
   )
 }

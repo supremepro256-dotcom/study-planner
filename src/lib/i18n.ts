@@ -629,6 +629,33 @@ export const translations = {
     sciErrorSchemaNotReady:
       'ยังไม่ได้รันคำสั่ง SQL อัปเกรดตาราง science_questions และ science_games ใน Supabase',
     sciBackToLobby: 'กลับหน้าเลือกวิชา',
+    // Mini Game App Grid Hub
+    miniGameHubGridTitle: 'เลือกเกมที่ต้องการเล่น',
+    miniGameBackToHub: 'กลับหน้ารวม Mini Game',
+    miniGameComingSoonTitle: 'เร็วๆ นี้...',
+    miniGameComingSoonSub1: 'เกมทายคำศัพท์เร็ว',
+    miniGameComingSoonSub2: 'แข่งคิดเลขไว',
+    miniGameBadgeLive: 'พร้อมเล่น',
+    miniGameBadgeSoon: 'เร็วๆ นี้',
+    // 15s Auto-Bot Matchmaking
+    botMatchCountdownLabel: (sec: number) =>
+      `จับคู่กับ 🤖 StudyBot อัตโนมัติใน ${sec} วินาที`,
+    botMatchCountdownSub:
+      'หากยังไม่มีผู้เล่นจริงเข้ามาใน 15 วินาที ระบบจะเปิดห้องแข่งกับ AI ทันที (หักและจ่ายเครดิตเหมือนแข่งกับคนจริง)',
+    botMatchedToast: (stake: number) =>
+      `ไม่พบผู้เล่นออนไลน์ใน 15 วิ — เริ่มแข่งกับ 🤖 StudyBot แล้ว! (หัก ${stake} เครดิต)`,
+    botOpponentBadge: 'AI Bot',
+    // Permanent Achievements (100 / 300 / 500 / 1000 Credits)
+    achBtnLabel: 'ความสำเร็จ',
+    achModalTitle: 'ความสำเร็จ (Achievements)',
+    achModalSubtitle: (unlocked: number, total: number) =>
+      `ปลดล็อกแล้ว ${unlocked} จาก ${total} ระดับ — สะสมเครดิตให้ถึงเป้าหมายเพื่อปลดล็อกถาวร`,
+    achCurrentCreditsLabel: (formatted: string) => `เครดิตปัจจุบัน: ${formatted} เครดิต`,
+    achPermanentNote: 'ปลดล็อกแล้วเก็บถาวร ไม่หลุดแม้ใช้เครดิตลดลง',
+    achStatusUnlocked: 'ปลดล็อกแล้ว',
+    achStatusLocked: 'ยังไม่ปลดล็อก',
+    achUnlockedToast: (icon: string, title: string) =>
+      `🏆 ปลดล็อกความสำเร็จใหม่! ${icon} ${title}`,
   },
   en: {
     pageTitle: 'Study Planner — Minimalist Study & Daily Habits',
@@ -1243,6 +1270,34 @@ export const translations = {
     sciErrorSchemaNotReady:
       'Please run the Science Battle SQL upgrade in Supabase SQL Editor first',
     sciBackToLobby: 'Back to Lobby',
+    // Mini Game App Grid Hub
+    miniGameHubGridTitle: 'Choose a Mini Game',
+    miniGameBackToHub: 'Back to Mini Game Hub',
+    miniGameComingSoonTitle: 'Coming Soon...',
+    miniGameComingSoonSub1: 'Vocab Speed Quiz',
+    miniGameComingSoonSub2: 'Mental Math Rush',
+    miniGameBadgeLive: 'Play Now',
+    miniGameBadgeSoon: 'Soon',
+    // 15s Auto-Bot Matchmaking
+    botMatchCountdownLabel: (sec: number) =>
+      `Auto-matching 🤖 StudyBot in ${sec}s`,
+    botMatchCountdownSub:
+      'If no live player joins within 15s, an AI match starts automatically with identical credit stakes & rewards.',
+    botMatchedToast: (stake: number) =>
+      `No online rival found in 15s — matched with 🤖 StudyBot! (-${stake} credits)`,
+    botOpponentBadge: 'AI Bot',
+    // Permanent Achievements (100 / 300 / 500 / 1000 Credits)
+    achBtnLabel: 'Achievements',
+    achModalTitle: 'Achievements',
+    achModalSubtitle: (unlocked: number, total: number) =>
+      `${unlocked} of ${total} unlocked — hit credit milestones to unlock permanently`,
+    achCurrentCreditsLabel: (formatted: string) =>
+      `Current Credits: ${formatted} credits`,
+    achPermanentNote: 'Unlocked milestones stay permanent even if credits drop later',
+    achStatusUnlocked: 'Unlocked',
+    achStatusLocked: 'Locked',
+    achUnlockedToast: (icon: string, title: string) =>
+      `🏆 Achievement Unlocked! ${icon} ${title}`,
   },
 } as const
 

@@ -8,7 +8,7 @@ import type {
   XoSymbol,
 } from '../types'
 import { translateErrorMessage } from './authErrors'
-import { fetchUserCredits, updateLocalPreviewUserCredits } from './dataService'
+import { adjustBotMatchCredits, fetchUserCredits } from './dataService'
 import { isSupabaseConfigured, supabase } from './supabase'
 
 export interface XoMultiplierTier {
@@ -196,83 +196,105 @@ function mapXoRpcError(message: string): Error {
 }
 
 // ---------------------------------------------------------------------------
-// Local Preview Mode Simulated Multiplayer Engine (when .env is not configured)
+// AI StudyBot Engine (works in BOTH Supabase 15s auto-fallback & Local Preview)
 // ---------------------------------------------------------------------------
-const LOCAL_BOT_OPPONENT: XoPlayerBrief = {
-  id: 'xo-preview-bot',
-  display_name: 'น้องบีม (คู่แข่งออนไลน์)',
+export const STUDY_BOT_ID = 'study-bot-ai'
+export const XO_BOT_FALLBACK_SECONDS = 15
+
+export const STUDY_BOT_PROFILE: XoPlayerBrief = {
+  id: STUDY_BOT_ID,
+  display_name: '🤖 StudyBot',
   avatar_url: null,
-  friend_code: 'STU-8842',
+  friend_code: 'BOT-AI',
 }
 
-let localPreviewGame: XoGame | null = null
-let localMatchTimer: number | null = null
-let localBotMoveTimer: number | null = null
+export function isXoBotGameId(gameId: string | null | undefined): boolean {
+  return Boolean(gameId && gameId.startsWith('bot-xo-'))
+}
+
+let activeBotOrLocalXoGame: XoGame | null = null
+let botXoMoveTimer: number | null = null
 const localGameListeners = new Set<(game: XoGame) => void>()
 
 function emitLocalGame(game: XoGame): void {
-  localPreviewGame = game
+  activeBotOrLocalXoGame = game
   for (const listener of localGameListeners) {
     listener(game)
   }
 }
 
-function pickSmartBotCell(board: XoCell[], botSymbol: XoSymbol): number {
+/**
+ * Balanced XO AI: blocks obvious threats (~82%) and takes winning moves (~85%),
+ * while favoring center/corners (~55%) with fair openings so skilled players can win.
+ */
+function pickBalancedXoBotCell(board: XoCell[], botSymbol: XoSymbol): number {
   const humanSymbol: XoSymbol = botSymbol === 'O' ? 'X' : 'O'
   const empty = board
     .map((c, idx) => (c === '' ? idx : -1))
     .filter((idx) => idx !== -1)
   if (empty.length === 0) return -1
 
-  // 1. Win if possible
-  for (const idx of empty) {
-    const copy = [...board]
-    copy[idx] = botSymbol
-    if (getXoWinningLine(copy)) return idx
+  // 1. Take immediate winning square most of the time (85%)
+  if (Math.random() < 0.85) {
+    for (const idx of empty) {
+      const copy = [...board]
+      copy[idx] = botSymbol
+      if (getXoWinningLine(copy)) return idx
+    }
   }
-  // 2. Block human win
-  for (const idx of empty) {
-    const copy = [...board]
-    copy[idx] = humanSymbol
-    if (getXoWinningLine(copy)) return idx
+
+  // 2. Block human's immediate winning threat (82%)
+  if (Math.random() < 0.82) {
+    for (const idx of empty) {
+      const copy = [...board]
+      copy[idx] = humanSymbol
+      if (getXoWinningLine(copy)) return idx
+    }
   }
-  // 3. Center or corner preference with light randomness so human can win fairly
-  if (board[4] === '' && Math.random() < 0.7) return 4
+
+  // 3. Balanced strategic preference (center / corners 55%, random open 45%)
+  if (Math.random() < 0.55) {
+    if (board[4] === '') return 4
+    const openCorners = [0, 2, 6, 8].filter((c) => board[c] === '')
+    if (openCorners.length > 0) {
+      return openCorners[Math.floor(Math.random() * openCorners.length)]
+    }
+  }
+
   return empty[Math.floor(Math.random() * empty.length)]
 }
 
 function clearLocalTimers(): void {
-  if (localMatchTimer !== null) {
-    window.clearTimeout(localMatchTimer)
-    localMatchTimer = null
-  }
-  if (localBotMoveTimer !== null) {
-    window.clearTimeout(localBotMoveTimer)
-    localBotMoveTimer = null
+  if (botXoMoveTimer !== null) {
+    window.clearTimeout(botXoMoveTimer)
+    botXoMoveTimer = null
   }
 }
 
-function scheduleLocalBotTurn(game: XoGame, humanUserId: string): void {
-  if (localBotMoveTimer !== null) {
-    window.clearTimeout(localBotMoveTimer)
-    localBotMoveTimer = null
+function scheduleBotXoTurn(game: XoGame, humanUserId: string): void {
+  if (botXoMoveTimer !== null) {
+    window.clearTimeout(botXoMoveTimer)
+    botXoMoveTimer = null
   }
   if (game.status !== 'playing' || game.current_turn !== 'O') return
 
-  localBotMoveTimer = window.setTimeout(() => {
-    localBotMoveTimer = null
+  // StudyBot thinks 1–3 seconds per turn
+  const thinkDelayMs = 1000 + Math.floor(Math.random() * 2000)
+
+  botXoMoveTimer = window.setTimeout(() => {
+    botXoMoveTimer = null
     if (
-      !localPreviewGame ||
-      localPreviewGame.id !== game.id ||
-      localPreviewGame.status !== 'playing' ||
-      localPreviewGame.current_turn !== 'O'
+      !activeBotOrLocalXoGame ||
+      activeBotOrLocalXoGame.id !== game.id ||
+      activeBotOrLocalXoGame.status !== 'playing' ||
+      activeBotOrLocalXoGame.current_turn !== 'O'
     ) {
       return
     }
-    const cell = pickSmartBotCell(localPreviewGame.board, 'O')
+    const cell = pickBalancedXoBotCell(activeBotOrLocalXoGame.board, 'O')
     if (cell === -1) return
 
-    const nextBoard: XoCell[] = [...localPreviewGame.board]
+    const nextBoard: XoCell[] = [...activeBotOrLocalXoGame.board]
     nextBoard[cell] = 'O'
     const nowIso = new Date().toISOString()
     const win = getXoWinningLine(nextBoard)
@@ -280,48 +302,105 @@ function scheduleLocalBotTurn(game: XoGame, humanUserId: string): void {
 
     if (win) {
       emitLocalGame({
-        ...localPreviewGame,
+        ...activeBotOrLocalXoGame,
         board: nextBoard,
         status: 'finished',
-        winner_id: LOCAL_BOT_OPPONENT.id,
+        winner_id: STUDY_BOT_ID,
         winner_symbol: 'O',
         end_reason: 'win',
-        move_count: localPreviewGame.move_count + 1,
+        move_count: activeBotOrLocalXoGame.move_count + 1,
         settled: true,
         updated_at: nowIso,
         finished_at: nowIso,
       })
     } else if (isDraw) {
-      updateLocalPreviewUserCredits(humanUserId, localPreviewGame.stake)
-      emitLocalGame({
-        ...localPreviewGame,
+      const drawStake = activeBotOrLocalXoGame.stake
+      const drawGame: XoGame = {
+        ...activeBotOrLocalXoGame,
         board: nextBoard,
         status: 'finished',
         winner_id: null,
         winner_symbol: 'DRAW',
         end_reason: 'draw',
-        move_count: localPreviewGame.move_count + 1,
+        move_count: activeBotOrLocalXoGame.move_count + 1,
         settled: true,
         updated_at: nowIso,
         finished_at: nowIso,
-      })
+      }
+      // Refund full entry stake back to player's real balance on draw
+      void adjustBotMatchCredits(humanUserId, drawStake)
+        .catch(() => {})
+        .finally(() => {
+          emitLocalGame(drawGame)
+        })
     } else {
       emitLocalGame({
-        ...localPreviewGame,
+        ...activeBotOrLocalXoGame,
         board: nextBoard,
         current_turn: 'X',
         turn_started_at: nowIso,
-        move_count: localPreviewGame.move_count + 1,
+        move_count: activeBotOrLocalXoGame.move_count + 1,
         updated_at: nowIso,
       })
     }
-  }, 850 + Math.floor(Math.random() * 650))
+  }, thinkDelayMs)
+}
+
+/**
+ * Starts an AI StudyBot XO match (triggered automatically if no human matches within 15s).
+ * Deducts entry stake from real Supabase credits (or local preview store) identically to PvP.
+ */
+export async function startXoBotMatch(
+  userId: string,
+  multiplier: XoMultiplier,
+): Promise<XoGame> {
+  const stake = multiplier * 5
+  const payout = multiplier * 10
+
+  // Atomically verify & deduct stake before starting
+  await adjustBotMatchCredits(userId, -stake)
+
+  clearLocalTimers()
+  const nowIso = new Date().toISOString()
+  const botGame: XoGame = {
+    id: `bot-xo-${Date.now()}`,
+    player_x_id: userId,
+    player_o_id: STUDY_BOT_ID,
+    multiplier,
+    stake,
+    payout,
+    board: ['', '', '', '', '', '', '', '', ''],
+    current_turn: 'X',
+    status: 'playing',
+    winner_id: null,
+    winner_symbol: null,
+    end_reason: null,
+    turn_timeout_seconds: XO_TURN_TIMEOUT_SECONDS,
+    turn_started_at: nowIso,
+    move_count: 0,
+    credits_deducted: true,
+    settled: false,
+    created_at: nowIso,
+    updated_at: nowIso,
+    finished_at: null,
+  }
+  activeBotOrLocalXoGame = botGame
+  return botGame
 }
 
 // ---------------------------------------------------------------------------
-// Public API (Supabase Real-time + Local Preview Fallback)
+// Public API (Supabase Real-time + Unified AI Bot & Local Preview)
 // ---------------------------------------------------------------------------
 export async function fetchActiveXoGame(userId: string): Promise<XoGame | null> {
+  if (
+    activeBotOrLocalXoGame &&
+    isXoBotGameId(activeBotOrLocalXoGame.id) &&
+    activeBotOrLocalXoGame.status === 'playing' &&
+    activeBotOrLocalXoGame.player_x_id === userId
+  ) {
+    return activeBotOrLocalXoGame
+  }
+
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase
       .from('xo_games')
@@ -337,13 +416,13 @@ export async function fetchActiveXoGame(userId: string): Promise<XoGame | null> 
   }
 
   if (
-    localPreviewGame &&
-    (localPreviewGame.status === 'waiting' ||
-      localPreviewGame.status === 'playing') &&
-    (localPreviewGame.player_x_id === userId ||
-      localPreviewGame.player_o_id === userId)
+    activeBotOrLocalXoGame &&
+    (activeBotOrLocalXoGame.status === 'waiting' ||
+      activeBotOrLocalXoGame.status === 'playing') &&
+    (activeBotOrLocalXoGame.player_x_id === userId ||
+      activeBotOrLocalXoGame.player_o_id === userId)
   ) {
-    return localPreviewGame
+    return activeBotOrLocalXoGame
   }
   return null
 }
@@ -352,6 +431,9 @@ export async function fetchXoPlayerProfile(
   playerId: string,
 ): Promise<XoPlayerBrief | null> {
   if (!playerId) return null
+  if (playerId === STUDY_BOT_ID) {
+    return STUDY_BOT_PROFILE
+  }
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase
       .from('profiles')
@@ -367,9 +449,6 @@ export async function fetchXoPlayerProfile(
     }
   }
 
-  if (playerId === LOCAL_BOT_OPPONENT.id) {
-    return LOCAL_BOT_OPPONENT
-  }
   return null
 }
 
@@ -388,7 +467,7 @@ export async function findOrCreateXoMatch(
     return normalizeXoGameRow(data as Record<string, unknown>)
   }
 
-  // Local Preview Mode matchmaking simulation
+  // Local Preview Mode: enters 'waiting' queue; 15s countdown auto-spawns StudyBot cleanly
   const stake = multiplier * 5
   const payout = multiplier * 10
   const currentCredits = await fetchUserCredits(userId)
@@ -420,38 +499,12 @@ export async function findOrCreateXoMatch(
     updated_at: nowIso,
     finished_at: null,
   }
-  localPreviewGame = waitingGame
-
-  // Simulate another online player matching on the same multiplier after ~1.6s
-  localMatchTimer = window.setTimeout(() => {
-    localMatchTimer = null
-    if (
-      !localPreviewGame ||
-      localPreviewGame.id !== waitingGame.id ||
-      localPreviewGame.status !== 'waiting'
-    ) {
-      return
-    }
-    updateLocalPreviewUserCredits(userId, -stake)
-    const startIso = new Date().toISOString()
-    const matchedGame: XoGame = {
-      ...localPreviewGame,
-      player_o_id: LOCAL_BOT_OPPONENT.id,
-      status: 'playing',
-      current_turn: 'X',
-      turn_started_at: startIso,
-      credits_deducted: true,
-      settled: false,
-      updated_at: startIso,
-    }
-    emitLocalGame(matchedGame)
-  }, 1600)
-
+  activeBotOrLocalXoGame = waitingGame
   return waitingGame
 }
 
 export async function cancelXoMatchmaking(gameId: string): Promise<boolean> {
-  if (isSupabaseConfigured && supabase) {
+  if (!gameId.startsWith('local-xo-') && !isXoBotGameId(gameId) && isSupabaseConfigured && supabase) {
     const { data, error } = await supabase.rpc('xo_cancel_matchmaking', {
       p_game_id: gameId,
     })
@@ -462,10 +515,14 @@ export async function cancelXoMatchmaking(gameId: string): Promise<boolean> {
   }
 
   clearLocalTimers()
-  if (localPreviewGame && localPreviewGame.id === gameId && localPreviewGame.status === 'waiting') {
+  if (
+    activeBotOrLocalXoGame &&
+    activeBotOrLocalXoGame.id === gameId &&
+    activeBotOrLocalXoGame.status === 'waiting'
+  ) {
     const nowIso = new Date().toISOString()
-    localPreviewGame = {
-      ...localPreviewGame,
+    activeBotOrLocalXoGame = {
+      ...activeBotOrLocalXoGame,
       status: 'cancelled',
       end_reason: 'cancelled',
       updated_at: nowIso,
@@ -481,7 +538,7 @@ export async function makeXoMove(
   cellIndex: number,
   userId: string,
 ): Promise<XoGame> {
-  if (isSupabaseConfigured && supabase) {
+  if (!isXoBotGameId(gameId) && !gameId.startsWith('local-xo-') && isSupabaseConfigured && supabase) {
     const { data, error } = await supabase.rpc('xo_make_move', {
       p_game_id: gameId,
       p_cell: cellIndex,
@@ -492,34 +549,34 @@ export async function makeXoMove(
     return normalizeXoGameRow(data as Record<string, unknown>)
   }
 
-  // Local Preview Mode move
-  if (!localPreviewGame || localPreviewGame.id !== gameId) {
+  // Bot / Local match move
+  if (!activeBotOrLocalXoGame || activeBotOrLocalXoGame.id !== gameId) {
     throw new Error('GAME_NOT_FOUND')
   }
-  if (localPreviewGame.status !== 'playing') return localPreviewGame
-  if (localPreviewGame.current_turn !== 'X' || localPreviewGame.player_x_id !== userId) {
+  if (activeBotOrLocalXoGame.status !== 'playing') return activeBotOrLocalXoGame
+  if (activeBotOrLocalXoGame.current_turn !== 'X' || activeBotOrLocalXoGame.player_x_id !== userId) {
     throw new Error('NOT_YOUR_TURN')
   }
-  if (localPreviewGame.board[cellIndex] !== '') {
+  if (activeBotOrLocalXoGame.board[cellIndex] !== '') {
     throw new Error('CELL_OCCUPIED')
   }
 
-  const nextBoard: XoCell[] = [...localPreviewGame.board]
+  const nextBoard: XoCell[] = [...activeBotOrLocalXoGame.board]
   nextBoard[cellIndex] = 'X'
   const nowIso = new Date().toISOString()
   const win = getXoWinningLine(nextBoard)
   const isDraw = !win && nextBoard.every((c) => c !== '')
 
   if (win) {
-    updateLocalPreviewUserCredits(userId, localPreviewGame.payout)
+    await adjustBotMatchCredits(userId, activeBotOrLocalXoGame.payout).catch(() => {})
     const finished: XoGame = {
-      ...localPreviewGame,
+      ...activeBotOrLocalXoGame,
       board: nextBoard,
       status: 'finished',
       winner_id: userId,
       winner_symbol: 'X',
       end_reason: 'win',
-      move_count: localPreviewGame.move_count + 1,
+      move_count: activeBotOrLocalXoGame.move_count + 1,
       settled: true,
       updated_at: nowIso,
       finished_at: nowIso,
@@ -529,15 +586,15 @@ export async function makeXoMove(
   }
 
   if (isDraw) {
-    updateLocalPreviewUserCredits(userId, localPreviewGame.stake)
+    await adjustBotMatchCredits(userId, activeBotOrLocalXoGame.stake).catch(() => {})
     const finished: XoGame = {
-      ...localPreviewGame,
+      ...activeBotOrLocalXoGame,
       board: nextBoard,
       status: 'finished',
       winner_id: null,
       winner_symbol: 'DRAW',
       end_reason: 'draw',
-      move_count: localPreviewGame.move_count + 1,
+      move_count: activeBotOrLocalXoGame.move_count + 1,
       settled: true,
       updated_at: nowIso,
       finished_at: nowIso,
@@ -547,15 +604,15 @@ export async function makeXoMove(
   }
 
   const nextGame: XoGame = {
-    ...localPreviewGame,
+    ...activeBotOrLocalXoGame,
     board: nextBoard,
     current_turn: 'O',
     turn_started_at: nowIso,
-    move_count: localPreviewGame.move_count + 1,
+    move_count: activeBotOrLocalXoGame.move_count + 1,
     updated_at: nowIso,
   }
   emitLocalGame(nextGame)
-  scheduleLocalBotTurn(nextGame, userId)
+  scheduleBotXoTurn(nextGame, userId)
   return nextGame
 }
 
@@ -563,7 +620,7 @@ export async function claimXoTimeout(
   gameId: string,
   userId: string,
 ): Promise<XoGame> {
-  if (isSupabaseConfigured && supabase) {
+  if (!isXoBotGameId(gameId) && !gameId.startsWith('local-xo-') && isSupabaseConfigured && supabase) {
     const { data, error } = await supabase.rpc('xo_claim_timeout', {
       p_game_id: gameId,
     })
@@ -573,20 +630,20 @@ export async function claimXoTimeout(
     return normalizeXoGameRow(data as Record<string, unknown>)
   }
 
-  if (!localPreviewGame || localPreviewGame.id !== gameId) {
+  if (!activeBotOrLocalXoGame || activeBotOrLocalXoGame.id !== gameId) {
     throw new Error('GAME_NOT_FOUND')
   }
-  if (localPreviewGame.status !== 'playing') return localPreviewGame
+  if (activeBotOrLocalXoGame.status !== 'playing') return activeBotOrLocalXoGame
 
   clearLocalTimers()
   const nowIso = new Date().toISOString()
-  const winnerIsX = localPreviewGame.current_turn === 'O'
-  const winnerId = winnerIsX ? userId : LOCAL_BOT_OPPONENT.id
+  const winnerIsX = activeBotOrLocalXoGame.current_turn === 'O'
+  const winnerId = winnerIsX ? userId : STUDY_BOT_ID
   if (winnerIsX) {
-    updateLocalPreviewUserCredits(userId, localPreviewGame.payout)
+    await adjustBotMatchCredits(userId, activeBotOrLocalXoGame.payout).catch(() => {})
   }
   const finished: XoGame = {
-    ...localPreviewGame,
+    ...activeBotOrLocalXoGame,
     status: 'finished',
     winner_id: winnerId,
     winner_symbol: winnerIsX ? 'X' : 'O',
@@ -600,7 +657,7 @@ export async function claimXoTimeout(
 }
 
 export async function forfeitXoGame(gameId: string): Promise<XoGame> {
-  if (isSupabaseConfigured && supabase) {
+  if (!isXoBotGameId(gameId) && !gameId.startsWith('local-xo-') && isSupabaseConfigured && supabase) {
     const { data, error } = await supabase.rpc('xo_forfeit_game', {
       p_game_id: gameId,
     })
@@ -611,14 +668,14 @@ export async function forfeitXoGame(gameId: string): Promise<XoGame> {
   }
 
   clearLocalTimers()
-  if (!localPreviewGame || localPreviewGame.id !== gameId) {
+  if (!activeBotOrLocalXoGame || activeBotOrLocalXoGame.id !== gameId) {
     throw new Error('GAME_NOT_FOUND')
   }
   const nowIso = new Date().toISOString()
   const finished: XoGame = {
-    ...localPreviewGame,
+    ...activeBotOrLocalXoGame,
     status: 'finished',
-    winner_id: LOCAL_BOT_OPPONENT.id,
+    winner_id: STUDY_BOT_ID,
     winner_symbol: 'O',
     end_reason: 'forfeit',
     settled: true,
@@ -710,6 +767,13 @@ export function buildOptimisticXoMove(
 }
 
 export async function fetchXoGameById(gameId: string): Promise<XoGame | null> {
+  if (isXoBotGameId(gameId) || gameId.startsWith('local-xo-')) {
+    if (activeBotOrLocalXoGame && activeBotOrLocalXoGame.id === gameId) {
+      return activeBotOrLocalXoGame
+    }
+    return null
+  }
+
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase
       .from('xo_games')
@@ -721,8 +785,8 @@ export async function fetchXoGameById(gameId: string): Promise<XoGame | null> {
     return normalizeXoGameRow(data as Record<string, unknown>)
   }
 
-  if (localPreviewGame && localPreviewGame.id === gameId) {
-    return localPreviewGame
+  if (activeBotOrLocalXoGame && activeBotOrLocalXoGame.id === gameId) {
+    return activeBotOrLocalXoGame
   }
   return null
 }
@@ -748,7 +812,12 @@ export function connectXoGameRoom(
     onConnectionChange?: (state: RealtimeConnectionState) => void
   },
 ): XoRoomConnection {
-  if (isSupabaseConfigured && supabase) {
+  if (
+    !isXoBotGameId(gameId) &&
+    !gameId.startsWith('local-xo-') &&
+    isSupabaseConfigured &&
+    supabase
+  ) {
     const client = supabase
     let disposed = false
     let channel: RealtimeChannel | null = null
