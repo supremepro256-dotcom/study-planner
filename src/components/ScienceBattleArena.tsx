@@ -1,0 +1,1241 @@
+import {
+  AlertTriangle,
+  Atom,
+  CheckCircle2,
+  Clock,
+  Coins,
+  Flag,
+  Home,
+  Loader2,
+  RotateCcw,
+  ShieldCheck,
+  Sparkles,
+  Swords,
+  Trophy,
+  Wifi,
+  WifiOff,
+  X as XIcon,
+  XCircle,
+  Zap,
+} from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { usePreferences } from '../context/preferencesStore'
+import {
+  LOCAL_SCIENCE_BOT_OPPONENT,
+  SCIENCE_DIFFICULTY_OPTIONS,
+  SCIENCE_ENTRY_STAKE,
+  SCIENCE_QUESTION_TIMEOUT_SECONDS,
+  SCIENCE_SUBJECT_OPTIONS,
+  SCIENCE_TOTAL_QUESTIONS,
+  SCIENCE_WIN_PAYOUT,
+  type ScienceRoomConnection,
+  advanceScienceQuestion,
+  cancelScienceMatchmaking,
+  connectScienceGameRoom,
+  fetchActiveScienceGame,
+  fetchScienceQuestionsByIds,
+  findOrCreateScienceMatch,
+  forfeitScienceGame,
+  isScienceGameStateNewerOrEqual,
+  submitScienceAnswer,
+} from '../lib/scienceGameService'
+import { isSupabaseConfigured } from '../lib/supabase'
+import { fetchXoPlayerProfile } from '../lib/xoGameService'
+import type {
+  RealtimeConnectionState,
+  ScienceDifficulty,
+  ScienceGame,
+  ScienceQuestion,
+  ScienceSubject,
+  SurfaceMode,
+  ToastMessage,
+  UserProfile,
+  XoPlayerBrief,
+} from '../types'
+import { UserAvatar } from './UserAvatar'
+
+interface ScienceBattleArenaProps {
+  profile: UserProfile
+  surfaceMode: SurfaceMode
+  onBackToPlanner: () => void
+  onSyncCredits: () => Promise<void>
+  onNotify: (message: string, type?: ToastMessage['type']) => void
+  onWaitingGameChange?: (waitingGameId: string | null) => void
+}
+
+const OPTION_LETTERS = ['A', 'B', 'C', 'D'] as const
+
+function formatSeconds(ms: number): string {
+  return (Math.max(0, ms) / 1000).toFixed(1)
+}
+
+export function ScienceBattleArena({
+  profile,
+  surfaceMode,
+  onBackToPlanner,
+  onSyncCredits,
+  onNotify,
+  onWaitingGameChange,
+}: ScienceBattleArenaProps) {
+  const { lang, t } = usePreferences()
+  const surfaceClass = surfaceMode === 'glass' ? 'glass-panel' : 'solid-panel'
+
+  const [selectedSubject, setSelectedSubject] = useState<ScienceSubject>('physics')
+  const [selectedDifficulty, setSelectedDifficulty] =
+    useState<ScienceDifficulty>('easy')
+  const [game, setGame] = useState<ScienceGame | null>(null)
+  const [questions, setQuestions] = useState<ScienceQuestion[]>([])
+  const [opponent, setOpponent] = useState<XoPlayerBrief | null>(null)
+  const [isLoadingActive, setIsLoadingActive] = useState(true)
+  const [isMatchingAction, setIsMatchingAction] = useState(false)
+  const [isCancelling, setIsCancelling] = useState(false)
+  const [isSubmittingAnswer, setIsSubmittingAnswer] = useState(false)
+  const [confirmForfeit, setConfirmForfeit] = useState(false)
+  const [isForfeiting, setIsForfeiting] = useState(false)
+  const [connectionState, setConnectionState] =
+    useState<RealtimeConnectionState>('connected')
+  const [peerBroadcastAnswered, setPeerBroadcastAnswered] = useState<{
+    gameId: string
+    qIndex: number
+  } | null>(null)
+  const [optimisticChoice, setOptimisticChoice] = useState<{
+    gameId: string
+    qIndex: number
+    choiceIndex: number
+  } | null>(null)
+  const [clockNowMs, setClockNowMs] = useState<number>(() => Date.now())
+
+  // Refs to prevent stale closures inside Realtime handlers & timers
+  const gameRef = useRef<ScienceGame | null>(null)
+  const roomConnRef = useRef<ScienceRoomConnection | null>(null)
+  const prevStatusRef = useRef<string | null>(null)
+  const lastAdvanceAttemptRef = useRef<number>(0)
+  const tRef = useRef(t)
+  const onNotifyRef = useRef(onNotify)
+  const onSyncCreditsRef = useRef(onSyncCredits)
+
+  useEffect(() => {
+    gameRef.current = game
+  }, [game])
+
+  useEffect(() => {
+    tRef.current = t
+  }, [t])
+
+  useEffect(() => {
+    onNotifyRef.current = onNotify
+  }, [onNotify])
+
+  useEffect(() => {
+    onSyncCreditsRef.current = onSyncCredits
+  }, [onSyncCredits])
+
+  // Report waiting room ID to parent hub so Back/Tab-switch cancels cleanly
+  useEffect(() => {
+    onWaitingGameChange?.(game?.status === 'waiting' ? game.id : null)
+  }, [game?.id, game?.status, onWaitingGameChange])
+
+  const mapLocalizedError = useCallback((err: unknown): string => {
+    const code = err instanceof Error ? err.message : ''
+    if (code === 'INSUFFICIENT_CREDITS') return tRef.current.xoErrorInsufficient
+    if (code === 'SCIENCE_QUESTIONS_NOT_READY') {
+      return tRef.current.sciErrorQuestionsNotReady
+    }
+    if (code === 'SCIENCE_SCHEMA_NOT_READY') {
+      return tRef.current.sciErrorSchemaNotReady
+    }
+    return code || tRef.current.sciErrorSchemaNotReady
+  }, [])
+
+  const applyIncomingGameState = useCallback((incoming: ScienceGame) => {
+    const current = gameRef.current
+    if (!isScienceGameStateNewerOrEqual(current, incoming)) return
+
+    gameRef.current = incoming
+    setGame(incoming)
+    setClockNowMs(Date.now())
+
+    const prevStatus = prevStatusRef.current
+    if (prevStatus !== incoming.status) {
+      prevStatusRef.current = incoming.status
+      if (incoming.status === 'playing') {
+        onNotifyRef.current(tRef.current.sciToastMatched, 'success')
+        void onSyncCreditsRef.current()
+      } else if (incoming.status === 'finished') {
+        setConfirmForfeit(false)
+        void onSyncCreditsRef.current()
+      }
+    }
+  }, [])
+
+  // Resume any active Science Battle room on mount
+  useEffect(() => {
+    let mounted = true
+    async function init() {
+      setIsLoadingActive(true)
+      try {
+        const activeGame = await fetchActiveScienceGame(profile.id)
+        if (!mounted) return
+        if (activeGame) {
+          gameRef.current = activeGame
+          setGame(activeGame)
+          setSelectedSubject(activeGame.subject)
+          setSelectedDifficulty(activeGame.difficulty)
+          prevStatusRef.current = activeGame.status
+        }
+      } catch {
+        // Lobby still loads cleanly even before SQL migration is run
+      } finally {
+        if (mounted) setIsLoadingActive(false)
+      }
+    }
+    void init()
+    return () => {
+      mounted = false
+    }
+  }, [profile.id])
+
+  // Load the exact 10 ordered questions whenever question_ids becomes available
+  const questionIdsKey = game?.question_ids.join(',') ?? ''
+  useEffect(() => {
+    if (!questionIdsKey) return
+    const ids = questionIdsKey.split(',').filter(Boolean)
+    if (ids.length === 0) return
+
+    let active = true
+    void fetchScienceQuestionsByIds(ids).then((loaded) => {
+      if (active) setQuestions(loaded)
+    })
+    return () => {
+      active = false
+    }
+  }, [questionIdsKey])
+
+  // Load opponent profile
+  const opponentId = useMemo(() => {
+    if (!game) return null
+    if (game.player_a_id === profile.id) return game.player_b_id
+    if (game.player_b_id === profile.id) return game.player_a_id
+    return null
+  }, [game, profile.id])
+
+  useEffect(() => {
+    if (!opponentId) return
+    let active = true
+    if (opponentId === LOCAL_SCIENCE_BOT_OPPONENT.id) {
+      Promise.resolve(LOCAL_SCIENCE_BOT_OPPONENT).then((bot) => {
+        if (active) setOpponent(bot)
+      })
+      return () => {
+        active = false
+      }
+    }
+    void fetchXoPlayerProfile(opponentId).then((info) => {
+      if (active && info) setOpponent(info)
+    })
+    return () => {
+      active = false
+    }
+  }, [opponentId])
+
+  // Real-time room connection: Broadcast + Postgres Changes + Auto-Reconnect + 2s Fallback Polling
+  const gameId = game?.id ?? null
+  const gameStatus = game?.status ?? null
+
+  useEffect(() => {
+    if (!gameId || (gameStatus !== 'waiting' && gameStatus !== 'playing')) {
+      roomConnRef.current = null
+      return
+    }
+
+    const conn = connectScienceGameRoom(gameId, {
+      onGameUpdate: (updated) => {
+        applyIncomingGameState(updated)
+      },
+      onPeerAnswered: (playerId, qIndex) => {
+        if (playerId !== profile.id) {
+          setPeerBroadcastAnswered({ gameId, qIndex })
+        }
+      },
+      onConnectionChange: (nextState) => {
+        setConnectionState(nextState)
+      },
+    })
+    roomConnRef.current = conn
+
+    return () => {
+      roomConnRef.current = null
+      conn.unsubscribe()
+    }
+  }, [gameId, gameStatus, profile.id, applyIncomingGameState])
+
+  // 15-second question timer + 2.2s reveal auto-advance
+  const currentQIndex = game?.current_question_index ?? 0
+  const questionStartedAt = game?.question_started_at ?? null
+  const roundCompletedAt = game?.round_completed_at ?? null
+  const questionTimeoutSeconds =
+    game?.question_timeout_seconds ?? SCIENCE_QUESTION_TIMEOUT_SECONDS
+
+  useEffect(() => {
+    if (!gameId || gameStatus !== 'playing' || !questionStartedAt) return
+
+    const startMs = Date.parse(questionStartedAt)
+    if (Number.isNaN(startMs)) return
+
+    const intervalId = window.setInterval(() => {
+      const now = Date.now()
+      setClockNowMs(now)
+
+      const latest = gameRef.current
+      if (
+        !latest ||
+        latest.id !== gameId ||
+        latest.status !== 'playing' ||
+        latest.current_question_index !== currentQIndex
+      ) {
+        return
+      }
+
+      const elapsedSec = (now - startMs) / 1000
+      const completedMs = latest.round_completed_at
+        ? Date.parse(latest.round_completed_at)
+        : NaN
+      const bothAnsweredReady =
+        !Number.isNaN(completedMs) && now - completedMs >= 2100
+      const timedOutReady = elapsedSec >= questionTimeoutSeconds + 0.35
+
+      if (bothAnsweredReady || timedOutReady) {
+        if (now - lastAdvanceAttemptRef.current >= 1400) {
+          lastAdvanceAttemptRef.current = now
+          void advanceScienceQuestion(gameId, currentQIndex, profile.id)
+            .then((advanced) => {
+              applyIncomingGameState(advanced)
+              roomConnRef.current?.broadcastGameState(advanced)
+            })
+            .catch(() => {
+              // ignore benign race if opponent advanced first
+            })
+        }
+      }
+    }, 200)
+
+    return () => window.clearInterval(intervalId)
+  }, [
+    gameId,
+    gameStatus,
+    currentQIndex,
+    questionStartedAt,
+    roundCompletedAt,
+    questionTimeoutSeconds,
+    profile.id,
+    applyIncomingGameState,
+  ])
+
+  const remainingSeconds = useMemo(() => {
+    if (!gameId || gameStatus !== 'playing' || !questionStartedAt) {
+      return questionTimeoutSeconds
+    }
+    const startMs = Date.parse(questionStartedAt)
+    if (Number.isNaN(startMs)) return questionTimeoutSeconds
+    const elapsedSec = (clockNowMs - startMs) / 1000
+    return Math.max(
+      0,
+      Math.min(questionTimeoutSeconds, Math.ceil(questionTimeoutSeconds - elapsedSec)),
+    )
+  }, [gameId, gameStatus, questionStartedAt, questionTimeoutSeconds, clockNowMs])
+
+  const canAfford = profile.credits >= SCIENCE_ENTRY_STAKE
+
+  const handleFindMatch = async () => {
+    if (!canAfford || isMatchingAction) return
+    setIsMatchingAction(true)
+    try {
+      const matchedOrWaiting = await findOrCreateScienceMatch(
+        profile.id,
+        selectedSubject,
+        selectedDifficulty,
+      )
+      gameRef.current = matchedOrWaiting
+      setGame(matchedOrWaiting)
+      setConfirmForfeit(false)
+      setOptimisticChoice(null)
+      setPeerBroadcastAnswered(null)
+      setClockNowMs(Date.now())
+      prevStatusRef.current = matchedOrWaiting.status
+      if (matchedOrWaiting.status === 'playing') {
+        onNotify(t.sciToastMatched, 'success')
+        await onSyncCredits()
+      }
+    } catch (err) {
+      onNotify(mapLocalizedError(err), 'error')
+      await onSyncCredits()
+    } finally {
+      setIsMatchingAction(false)
+    }
+  }
+
+  const handleCancelSearch = async () => {
+    if (!game || game.status !== 'waiting' || isCancelling) return
+    setIsCancelling(true)
+    try {
+      await cancelScienceMatchmaking(game.id)
+      gameRef.current = null
+      setGame(null)
+      prevStatusRef.current = null
+      onNotify(t.sciToastSearchCancelled, 'info')
+    } catch (err) {
+      onNotify(mapLocalizedError(err), 'error')
+    } finally {
+      setIsCancelling(false)
+    }
+  }
+
+  const handleSelectOption = async (choiceIndex: number) => {
+    const active = gameRef.current
+    if (!active || active.status !== 'playing' || isSubmittingAnswer) return
+    const qIndex = active.current_question_index
+    const isPlayerA = active.player_a_id === profile.id
+    const myAnswers = isPlayerA ? active.player_a_answers : active.player_b_answers
+    if (myAnswers.some((a) => a.q_index === qIndex)) return
+
+    // 1. Optimistic local feedback + instant sub-second Realtime Broadcast to opponent
+    setOptimisticChoice({ gameId: active.id, qIndex, choiceIndex })
+    roomConnRef.current?.broadcastAnswered(profile.id, qIndex)
+
+    // 2. Authoritative persistence via Supabase RPC + Broadcast full updated state
+    setIsSubmittingAnswer(true)
+    try {
+      const updated = await submitScienceAnswer(active.id, qIndex, choiceIndex)
+      applyIncomingGameState(updated)
+      roomConnRef.current?.broadcastGameState(updated)
+    } catch (err) {
+      setOptimisticChoice(null)
+      onNotify(mapLocalizedError(err), 'error')
+    } finally {
+      setIsSubmittingAnswer(false)
+    }
+  }
+
+  const handleConfirmForfeit = async () => {
+    if (!game || game.status !== 'playing' || isForfeiting) return
+    setIsForfeiting(true)
+    try {
+      const updated = await forfeitScienceGame(game.id)
+      applyIncomingGameState(updated)
+      roomConnRef.current?.broadcastGameState(updated)
+    } catch (err) {
+      onNotify(mapLocalizedError(err), 'error')
+    } finally {
+      setIsForfeiting(false)
+    }
+  }
+
+  const handlePlayAgain = () => {
+    gameRef.current = null
+    setGame(null)
+    setQuestions([])
+    setOpponent(null)
+    setOptimisticChoice(null)
+    setPeerBroadcastAnswered(null)
+    setConfirmForfeit(false)
+    prevStatusRef.current = null
+    void onSyncCredits()
+  }
+
+  // Derived match state
+  const isPlayerA = game ? game.player_a_id === profile.id : true
+  const myAnswers = useMemo(
+    () => (game ? (isPlayerA ? game.player_a_answers : game.player_b_answers) : []),
+    [game, isPlayerA],
+  )
+  const oppAnswers = useMemo(
+    () => (game ? (isPlayerA ? game.player_b_answers : game.player_a_answers) : []),
+    [game, isPlayerA],
+  )
+  const myScore = game ? (isPlayerA ? game.player_a_score : game.player_b_score) : 0
+  const oppScore = game ? (isPlayerA ? game.player_b_score : game.player_a_score) : 0
+  const myTotalMs = game
+    ? isPlayerA
+      ? game.player_a_total_ms
+      : game.player_b_total_ms
+    : 0
+  const oppTotalMs = game
+    ? isPlayerA
+      ? game.player_b_total_ms
+      : game.player_a_total_ms
+    : 0
+
+  const currentQuestion =
+    game && game.status === 'playing'
+      ? questions[game.current_question_index] ?? null
+      : null
+
+  const myCurrentAnswer = useMemo(() => {
+    if (!game) return null
+    const saved = myAnswers.find((a) => a.q_index === game.current_question_index)
+    if (saved) return saved
+    if (
+      optimisticChoice &&
+      optimisticChoice.gameId === game.id &&
+      optimisticChoice.qIndex === game.current_question_index
+    ) {
+      const isCorrect = currentQuestion
+        ? optimisticChoice.choiceIndex === currentQuestion.correct_index
+        : false
+      return {
+        q_index: game.current_question_index,
+        choice_index: optimisticChoice.choiceIndex,
+        is_correct: isCorrect,
+        elapsed_ms: 0,
+      }
+    }
+    return null
+  }, [game, myAnswers, optimisticChoice, currentQuestion])
+
+  const oppCurrentAnswer = useMemo(() => {
+    if (!game) return null
+    return oppAnswers.find((a) => a.q_index === game.current_question_index) ?? null
+  }, [game, oppAnswers])
+
+  const oppAnsweredCurrent = Boolean(
+    oppCurrentAnswer ||
+      (game &&
+        peerBroadcastAnswered &&
+        peerBroadcastAnswered.gameId === game.id &&
+        peerBroadcastAnswered.qIndex === game.current_question_index),
+  )
+
+  const bothAnsweredCurrent = Boolean(
+    game?.round_completed_at || (myCurrentAnswer && oppAnsweredCurrent),
+  )
+
+  const activeSubjectMeta =
+    SCIENCE_SUBJECT_OPTIONS.find(
+      (s) => s.id === (game?.subject ?? selectedSubject),
+    ) ?? SCIENCE_SUBJECT_OPTIONS[0]
+  const activeDifficultyMeta =
+    SCIENCE_DIFFICULTY_OPTIONS.find(
+      (d) => d.id === (game?.difficulty ?? selectedDifficulty),
+    ) ?? SCIENCE_DIFFICULTY_OPTIONS[0]
+
+  const activeOpponent =
+    opponentId && opponent && opponent.id === opponentId ? opponent : null
+  const opponentBrief: XoPlayerBrief = activeOpponent ?? {
+    id: opponentId ?? 'opponent',
+    display_name: t.xoOpponentFallback,
+    avatar_url: null,
+    friend_code: null,
+  }
+
+  const timerPct = Math.max(
+    0,
+    Math.min(100, (remainingSeconds / questionTimeoutSeconds) * 100),
+  )
+
+  const finishedSummary = useMemo(() => {
+    if (!game || game.status !== 'finished') return null
+    if (game.end_reason === 'draw' || !game.winner_id) {
+      return {
+        tone: 'draw' as const,
+        title: t.sciResultDrawTitle,
+        creditText: t.xoCreditRefundTag(game.stake),
+      }
+    }
+    const iWon = game.winner_id === profile.id
+    const tiedScore = game.player_a_score === game.player_b_score
+    if (iWon) {
+      const title =
+        game.end_reason === 'forfeit'
+          ? t.sciResultWinForfeitTitle
+          : tiedScore
+            ? t.sciResultWinSpeedTitle
+            : t.sciResultWinScoreTitle
+      return {
+        tone: 'win' as const,
+        title,
+        creditText: t.xoCreditRewardTag(game.payout),
+      }
+    }
+    const title =
+      game.end_reason === 'forfeit'
+        ? t.sciResultLoseForfeitTitle
+        : tiedScore
+          ? t.sciResultLoseSpeedTitle
+          : t.sciResultLoseScoreTitle
+    return {
+      tone: 'lose' as const,
+      title,
+      creditText: t.xoCreditLostTag(game.stake),
+    }
+  }, [game, profile.id, t])
+
+  if (isLoadingActive) {
+    return (
+      <div
+        className={`${surfaceClass} flex items-center justify-center gap-2.5 rounded-2xl px-6 py-14 text-sm text-[#4b5258] dark:text-neutral-300`}
+      >
+        <Loader2 className="h-4 w-4 animate-spin text-[#2e483b] dark:text-[#7ccba4]" />
+        <span>{t.xoStartingSearch}</span>
+      </div>
+    )
+  }
+
+  // ========================== LOBBY VIEW ==========================
+  if (!game || game.status === 'cancelled') {
+    return (
+      <div id="science-battle-lobby" className="space-y-5">
+        <div className={`${surfaceClass} rounded-2xl p-5 sm:p-6`}>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 className="flex items-center gap-2 text-base font-semibold text-[#1e2326] dark:text-neutral-100">
+                <Atom className="h-4.5 w-4.5 text-indigo-600 dark:text-indigo-400" />
+                <span>{t.sciLobbyTitle}</span>
+              </h2>
+              <p className="mt-1 text-xs text-[#4b5258] dark:text-neutral-300">
+                {t.sciLobbySubtitle}
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/75 bg-amber-50/90 px-3 py-1 text-[11px] font-semibold text-amber-900 dark:border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-200">
+              <Coins className="h-3.5 w-3.5" />
+              <span>{t.sciEntrySummary}</span>
+            </span>
+          </div>
+
+          {/* 1. Subject Picker (Physics / Chemistry / Biology) */}
+          <div className="mt-5">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[#4b5258] dark:text-neutral-300">
+              {t.sciChooseSubjectLabel}
+            </p>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              {SCIENCE_SUBJECT_OPTIONS.map((subj) => {
+                const isSelected = selectedSubject === subj.id
+                return (
+                  <button
+                    key={subj.id}
+                    id={`science-subject-${subj.id}`}
+                    type="button"
+                    onClick={() => setSelectedSubject(subj.id)}
+                    className={`flex items-start gap-3 rounded-2xl border p-3.5 text-left transition cursor-pointer ${
+                      isSelected
+                        ? 'border-[#2e483b] bg-[#2e483b]/12 ring-2 ring-[#2e483b]/25 dark:border-[#68b58f] dark:bg-[#4d9a76]/20 dark:ring-[#68b58f]/30'
+                        : 'border-[#2f3437]/12 bg-white/65 hover:border-[#2e483b]/40 hover:bg-white/85 dark:border-white/12 dark:bg-white/[0.04] dark:hover:border-white/25 dark:hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/80 text-xl shadow-2xs dark:bg-white/10">
+                      {subj.emoji}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-[#1e2326] dark:text-neutral-100">
+                        {lang === 'en' ? subj.labelEn : subj.labelTh}
+                      </p>
+                      <p className="mt-0.5 text-[11px] leading-snug text-[#52565c] dark:text-neutral-400">
+                        {lang === 'en' ? subj.descEn : subj.descTh}
+                      </p>
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          {/* 2. Difficulty Picker (Easy / Medium / Hard) */}
+          <div className="mt-5">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[#4b5258] dark:text-neutral-300">
+              {t.sciChooseDifficultyLabel}
+            </p>
+            <div className="grid grid-cols-3 gap-2.5">
+              {SCIENCE_DIFFICULTY_OPTIONS.map((diff) => {
+                const isSelected = selectedDifficulty === diff.id
+                return (
+                  <button
+                    key={diff.id}
+                    id={`science-difficulty-${diff.id}`}
+                    type="button"
+                    onClick={() => setSelectedDifficulty(diff.id)}
+                    className={`flex flex-col items-center justify-center gap-1 rounded-2xl border px-3 py-3 text-center transition cursor-pointer ${
+                      isSelected
+                        ? 'border-[#2e483b] bg-[#2e483b]/12 ring-2 ring-[#2e483b]/25 dark:border-[#68b58f] dark:bg-[#4d9a76]/20 dark:ring-[#68b58f]/30'
+                        : 'border-[#2f3437]/12 bg-white/65 hover:border-[#2e483b]/40 hover:bg-white/85 dark:border-white/12 dark:bg-white/[0.04] dark:hover:border-white/25 dark:hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    <span className="text-base" aria-hidden="true">
+                      {diff.emoji}
+                    </span>
+                    <span className="text-sm font-bold text-[#1e2326] dark:text-neutral-100">
+                      {lang === 'en' ? diff.labelEn : diff.labelTh}
+                    </span>
+                    <span className="text-[10px] font-medium text-[#52565c] dark:text-neutral-400">
+                      {lang === 'en' ? diff.badgeEn : diff.badgeTh}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          {/* Insufficient Credits Warning */}
+          {!canAfford && (
+            <div
+              id="science-insufficient-warning"
+              role="alert"
+              className="mt-4 flex items-center gap-2.5 rounded-xl border border-red-300/80 bg-red-50/90 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:border-red-500/35 dark:bg-red-500/15 dark:text-red-200"
+            >
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>
+                {t.xoInsufficientWarning(SCIENCE_ENTRY_STAKE, profile.credits)}
+              </span>
+            </div>
+          )}
+
+          {/* Find Science Match CTA */}
+          <div className="mt-5 flex flex-col items-stretch justify-between gap-3 border-t border-[#2f3437]/8 pt-4 dark:border-white/10 sm:flex-row sm:items-center">
+            <div className="text-xs text-[#4b5258] dark:text-neutral-300">
+              <span className="font-semibold text-[#1e2326] dark:text-neutral-100">
+                {activeSubjectMeta.emoji}{' '}
+                {lang === 'en'
+                  ? activeSubjectMeta.labelEn
+                  : activeSubjectMeta.labelTh}{' '}
+                •{' '}
+                {lang === 'en'
+                  ? activeDifficultyMeta.labelEn
+                  : activeDifficultyMeta.labelTh}
+              </span>{' '}
+              — {t.xoEntryCostLabel(SCIENCE_ENTRY_STAKE)} →{' '}
+              <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                {t.xoWinRewardLabel(SCIENCE_WIN_PAYOUT)}
+              </span>
+            </div>
+
+            <button
+              id="science-find-match-btn"
+              type="button"
+              disabled={!canAfford || isMatchingAction}
+              onClick={() => void handleFindMatch()}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#2e483b] px-6 py-3 text-sm font-semibold text-white shadow-md transition hover:bg-[#23382e] disabled:cursor-not-allowed disabled:opacity-45 dark:bg-[#3f765b] dark:hover:bg-[#35664e] cursor-pointer"
+            >
+              {isMatchingAction ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>{t.xoStartingSearch}</span>
+                </>
+              ) : (
+                <>
+                  <Swords className="h-4 w-4" />
+                  <span>{t.sciFindMatchBtn}</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Science Battle Rules Card */}
+        <div className={`${surfaceClass} rounded-2xl p-4 sm:p-5`}>
+          <h3 className="flex items-center gap-2 text-sm font-semibold text-[#1e2326] dark:text-neutral-100">
+            <ShieldCheck className="h-4 w-4 text-[#2e483b] dark:text-[#7ccba4]" />
+            <span>{t.sciRulesTitle}</span>
+          </h3>
+          <ul className="mt-2.5 grid gap-2 text-xs text-[#4b5258] dark:text-neutral-300 sm:grid-cols-2">
+            {t.sciRulesList.map((rule) => (
+              <li
+                key={rule}
+                className="flex items-start gap-2 rounded-xl bg-white/50 px-3 py-2 dark:bg-white/[0.04]"
+              >
+                <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-[#2e483b] dark:bg-[#7ccba4]" />
+                <span className="leading-relaxed">{rule}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    )
+  }
+
+  // ========================== SEARCHING VIEW ==========================
+  if (game.status === 'waiting') {
+    const subjName =
+      lang === 'en' ? activeSubjectMeta.labelEn : activeSubjectMeta.labelTh
+    const diffName =
+      lang === 'en'
+        ? activeDifficultyMeta.labelEn
+        : activeDifficultyMeta.labelTh
+
+    return (
+      <div
+        id="science-searching-card"
+        className={`${surfaceClass} flex flex-col items-center rounded-2xl px-6 py-10 text-center sm:py-12`}
+      >
+        <div className="relative flex h-20 w-20 items-center justify-center">
+          <span className="absolute inset-0 animate-ping rounded-full bg-indigo-500/20 dark:bg-emerald-400/25" />
+          <span className="relative flex h-16 w-16 items-center justify-center rounded-2xl bg-[#2e483b] text-2xl text-white shadow-lg dark:bg-[#3f765b]">
+            {activeSubjectMeta.emoji}
+          </span>
+        </div>
+
+        <h2 className="mt-5 text-lg font-semibold text-[#1e2326] dark:text-neutral-100">
+          {t.sciSearchingTitle}
+        </h2>
+        <p className="mt-1.5 max-w-md text-xs leading-relaxed text-[#4b5258] dark:text-neutral-300 sm:text-sm">
+          {t.sciSearchingSub(subjName, diffName)}
+        </p>
+
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+          <span className="rounded-full border border-[#2f3437]/12 bg-white/70 px-3 py-1 text-xs font-semibold text-[#1e2326] dark:border-white/15 dark:bg-white/[0.08] dark:text-neutral-100">
+            {activeSubjectMeta.emoji} {subjName} • {activeDifficultyMeta.emoji}{' '}
+            {diffName}
+          </span>
+          <span className="rounded-full border border-amber-300/70 bg-amber-50/90 px-3 py-1 text-xs font-semibold text-amber-900 dark:border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-200">
+            🪙 10 → 20
+          </span>
+        </div>
+
+        {!isSupabaseConfigured && (
+          <p className="mt-3 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+            {t.sciPreviewBotHint}
+          </p>
+        )}
+
+        <button
+          id="science-cancel-search-btn"
+          type="button"
+          disabled={isCancelling}
+          onClick={() => void handleCancelSearch()}
+          className="mt-6 inline-flex items-center gap-2 rounded-xl border border-red-300/80 bg-red-50/90 px-5 py-2.5 text-sm font-semibold text-red-700 transition hover:bg-red-100 disabled:opacity-50 dark:border-red-500/35 dark:bg-red-500/15 dark:text-red-300 dark:hover:bg-red-500/25 cursor-pointer"
+        >
+          {isCancelling ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" />
+              <span>{t.xoCancellingSearch}</span>
+            </>
+          ) : (
+            <>
+              <XIcon className="h-4 w-4" />
+              <span>{t.xoCancelSearchBtn}</span>
+            </>
+          )}
+        </button>
+      </div>
+    )
+  }
+
+  // ===================== PLAYING / FINISHED VIEW =====================
+  const totalQ = game.question_ids.length || SCIENCE_TOTAL_QUESTIONS
+
+  return (
+    <div
+      id="science-arena-card"
+      className={`${surfaceClass} space-y-5 rounded-2xl p-4 sm:p-6`}
+    >
+      {/* Top Arena Meta Row */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2f3437]/8 pb-3.5 dark:border-white/10">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2e483b]/20 bg-[#2e483b]/10 px-3 py-1 text-xs font-semibold text-[#1e2326] dark:border-[#68b58f]/30 dark:bg-[#4d9a76]/20 dark:text-neutral-100">
+            <span>{activeSubjectMeta.emoji}</span>
+            <span>
+              {lang === 'en'
+                ? activeSubjectMeta.labelEn
+                : activeSubjectMeta.labelTh}
+            </span>
+            <span className="opacity-50">•</span>
+            <span>
+              {lang === 'en'
+                ? activeDifficultyMeta.labelEn
+                : activeDifficultyMeta.labelTh}
+            </span>
+          </span>
+
+          {game.status === 'playing' && (
+            <span
+              id="science-rt-status"
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                connectionState === 'connected'
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300'
+                  : 'bg-amber-500/18 text-amber-800 dark:bg-amber-400/20 dark:text-amber-200'
+              }`}
+            >
+              {connectionState === 'connected' ? (
+                <Wifi className="h-3 w-3" />
+              ) : (
+                <WifiOff className="h-3 w-3 animate-pulse" />
+              )}
+              <span>
+                {connectionState === 'connected'
+                  ? t.rtStatusConnected
+                  : connectionState === 'reconnecting'
+                    ? t.rtStatusReconnecting
+                    : t.rtStatusConnecting}
+              </span>
+            </span>
+          )}
+        </div>
+
+        {game.status === 'playing' && (
+          <div className="flex items-center gap-2">
+            {confirmForfeit ? (
+              <>
+                <span className="text-xs font-medium text-red-700 dark:text-red-300">
+                  {t.xoForfeitConfirmTitle}
+                </span>
+                <button
+                  id="science-confirm-forfeit-btn"
+                  type="button"
+                  disabled={isForfeiting}
+                  onClick={() => void handleConfirmForfeit()}
+                  className="rounded-lg bg-red-600 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+                >
+                  {t.xoForfeitConfirmBtn}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmForfeit(false)}
+                  className="rounded-lg border border-[#2f3437]/15 bg-white/70 px-2.5 py-1 text-xs font-medium text-[#2f3437] transition hover:bg-white dark:border-white/15 dark:bg-white/10 dark:text-neutral-200 cursor-pointer"
+                >
+                  {t.cancel}
+                </button>
+              </>
+            ) : (
+              <button
+                id="science-forfeit-btn"
+                type="button"
+                onClick={() => setConfirmForfeit(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-300/70 bg-red-50/75 px-3 py-1 text-xs font-medium text-red-700 transition hover:bg-red-100 dark:border-red-500/30 dark:bg-red-500/12 dark:text-red-300 dark:hover:bg-red-500/20 cursor-pointer"
+              >
+                <Flag className="h-3.5 w-3.5" />
+                <span>{t.xoForfeitBtn}</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Live VS Scoreboard */}
+      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-4">
+        {/* You */}
+        <div className="flex items-center gap-2.5 rounded-2xl border border-[#2e483b]/25 bg-[#2e483b]/10 p-2.5 dark:border-[#68b58f]/30 dark:bg-[#4d9a76]/15 sm:p-3.5">
+          <UserAvatar
+            name={profile.display_name || profile.email}
+            avatarUrl={profile.avatar_url}
+            sizeClass="h-10 w-10 sm:h-11 sm:w-11"
+            textClass="text-sm"
+          />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <p className="truncate text-xs font-semibold text-[#1e2326] dark:text-neutral-100 sm:text-sm">
+                {profile.display_name}
+              </p>
+              <span className="shrink-0 rounded-full bg-[#2e483b]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#2e483b] dark:bg-[#68b58f]/25 dark:text-[#98e2bc]">
+                {t.xoYouTag}
+              </span>
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs tabular-nums">
+              <span
+                id="science-my-score"
+                className="font-bold text-[#2e483b] dark:text-[#86d1ab]"
+              >
+                {myScore}/{totalQ} {t.sciScoreUnit}
+              </span>
+              <span className="text-[11px] text-[#52565c] dark:text-neutral-400">
+                ⏱ {t.sciTotalTimeLabel(formatSeconds(myTotalMs))}
+              </span>
+            </div>
+            {game.status === 'playing' && (
+              <span
+                className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                  myCurrentAnswer
+                    ? 'bg-emerald-500/18 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300'
+                    : 'bg-black/[0.06] text-[#52565c] dark:bg-white/10 dark:text-neutral-300'
+                }`}
+              >
+                {myCurrentAnswer ? t.sciAnsweredStatus : t.sciThinkingStatus}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Center VS / Question Counter */}
+        <div className="flex flex-col items-center gap-1 px-1">
+          <span className="rounded-full bg-[#2f3437]/10 px-2.5 py-1 text-[11px] font-bold tracking-wider text-[#2f3437] dark:bg-white/12 dark:text-neutral-200">
+            VS
+          </span>
+          {game.status === 'playing' && (
+            <span
+              id="science-q-counter"
+              className="whitespace-nowrap text-[11px] font-semibold text-[#4b5258] dark:text-neutral-300 tabular-nums"
+            >
+              {t.sciQuestionProgress(game.current_question_index + 1, totalQ)}
+            </span>
+          )}
+        </div>
+
+        {/* Opponent */}
+        <div className="flex flex-row-reverse items-center gap-2.5 rounded-2xl border border-amber-400/30 bg-amber-500/10 p-2.5 text-right dark:border-amber-400/25 dark:bg-amber-500/12 sm:p-3.5">
+          <UserAvatar
+            name={opponentBrief.display_name}
+            avatarUrl={opponentBrief.avatar_url}
+            sizeClass="h-10 w-10 sm:h-11 sm:w-11"
+            textClass="text-sm"
+            fallbackClass="bg-amber-500/18 text-amber-800 dark:bg-amber-400/25 dark:text-amber-200"
+          />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-xs font-semibold text-[#1e2326] dark:text-neutral-100 sm:text-sm">
+              {opponentBrief.display_name}
+            </p>
+            <div className="mt-1 flex flex-row-reverse flex-wrap items-center gap-2 text-xs tabular-nums">
+              <span
+                id="science-opp-score"
+                className="font-bold text-amber-800 dark:text-amber-300"
+              >
+                {oppScore}/{totalQ} {t.sciScoreUnit}
+              </span>
+              <span className="text-[11px] text-[#52565c] dark:text-neutral-400">
+                ⏱ {t.sciTotalTimeLabel(formatSeconds(oppTotalMs))}
+              </span>
+            </div>
+            {game.status === 'playing' && (
+              <span
+                id="science-opp-round-status"
+                className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                  oppAnsweredCurrent
+                    ? 'bg-emerald-500/18 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300'
+                    : 'bg-black/[0.06] text-[#52565c] dark:bg-white/10 dark:text-neutral-300'
+                }`}
+              >
+                {oppAnsweredCurrent ? t.sciAnsweredStatus : t.sciThinkingStatus}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* 10-Question Progress Dots */}
+      <div className="flex items-center justify-center gap-1.5">
+        {Array.from({ length: totalQ }, (_, i) => {
+          const ans = myAnswers.find((a) => a.q_index === i)
+          const isCurrent =
+            game.status === 'playing' && game.current_question_index === i
+          return (
+            <span
+              key={i}
+              className={`h-2 rounded-full transition-all ${
+                isCurrent
+                  ? 'w-6 bg-[#2e483b] dark:bg-[#7ccba4]'
+                  : ans
+                    ? ans.is_correct
+                      ? 'w-2.5 bg-emerald-500'
+                      : 'w-2.5 bg-rose-400'
+                    : 'w-2 bg-[#2f3437]/15 dark:bg-white/15'
+              }`}
+            />
+          )
+        })}
+      </div>
+
+      {/* Finished Result Banner */}
+      {game.status === 'finished' && finishedSummary ? (
+        <div
+          id="science-result-banner"
+          className={`mx-auto flex max-w-lg flex-col items-center gap-3 rounded-2xl border p-5 text-center ${
+            finishedSummary.tone === 'win'
+              ? 'border-emerald-400/60 bg-emerald-50/90 text-emerald-950 dark:border-emerald-400/35 dark:bg-emerald-500/15 dark:text-emerald-100'
+              : finishedSummary.tone === 'draw'
+                ? 'border-sky-400/60 bg-sky-50/90 text-sky-950 dark:border-sky-400/35 dark:bg-sky-500/15 dark:text-sky-100'
+                : 'border-rose-300/70 bg-rose-50/90 text-rose-950 dark:border-rose-400/35 dark:bg-rose-500/15 dark:text-rose-100'
+          }`}
+        >
+          <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/75 text-2xl shadow-xs dark:bg-white/10">
+            {finishedSummary.tone === 'win' ? (
+              <Trophy className="h-6 w-6 text-amber-500" />
+            ) : finishedSummary.tone === 'draw' ? (
+              <Sparkles className="h-6 w-6 text-sky-500" />
+            ) : (
+              <Zap className="h-6 w-6 text-rose-500" />
+            )}
+          </span>
+
+          <p className="text-base font-bold sm:text-lg">{finishedSummary.title}</p>
+
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-bold tabular-nums ${
+              finishedSummary.tone === 'win'
+                ? 'bg-emerald-600 text-white dark:bg-emerald-500'
+                : finishedSummary.tone === 'draw'
+                  ? 'bg-sky-600 text-white dark:bg-sky-500'
+                  : 'bg-rose-600/15 text-rose-800 dark:bg-rose-400/20 dark:text-rose-200'
+            }`}
+          >
+            <Coins className="h-3.5 w-3.5" />
+            <span>{finishedSummary.creditText}</span>
+          </span>
+
+          <p className="text-[11px] opacity-80">{t.sciTiebreakerNote}</p>
+
+          <div className="mt-2 flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              id="science-play-again-btn"
+              type="button"
+              onClick={handlePlayAgain}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#2e483b] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#23382e] dark:bg-[#3f765b] dark:hover:bg-[#35664e] cursor-pointer"
+            >
+              <RotateCcw className="h-4 w-4" />
+              <span>{t.xoPlayAgainBtn}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onBackToPlanner}
+              className="inline-flex items-center gap-2 rounded-xl border border-[#2f3437]/15 bg-white/80 px-4 py-2.5 text-sm font-medium text-[#1e2326] transition hover:bg-white dark:border-white/15 dark:bg-white/10 dark:text-neutral-100 dark:hover:bg-white/15 cursor-pointer"
+            >
+              <Home className="h-4 w-4" />
+              <span>{t.xoBackToPlanner}</span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        /* Active Question Arena */
+        <div className="space-y-4">
+          {/* 15-Second Countdown Bar */}
+          <div className="space-y-1.5 rounded-2xl border border-[#2f3437]/10 bg-white/60 p-3 dark:border-white/10 dark:bg-white/[0.05]">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-[#1e2326] dark:text-neutral-100">
+                {t.sciQuestionProgress(game.current_question_index + 1, totalQ)}
+              </span>
+              <span
+                id="science-question-timer"
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-bold tabular-nums ${
+                  remainingSeconds <= 4
+                    ? 'animate-pulse bg-red-500/18 text-red-700 dark:bg-red-500/25 dark:text-red-300'
+                    : remainingSeconds <= 8
+                      ? 'bg-amber-500/18 text-amber-800 dark:bg-amber-400/20 dark:text-amber-200'
+                      : 'bg-[#2e483b]/12 text-[#2e483b] dark:bg-[#4d9a76]/20 dark:text-[#86d1ab]'
+                }`}
+              >
+                <Clock className="h-3.5 w-3.5" />
+                <span>{t.xoTurnTimerLabel(remainingSeconds)}</span>
+              </span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-[#2f3437]/10 dark:bg-white/12">
+              <div
+                className={`h-full rounded-full transition-all duration-200 ${
+                  remainingSeconds <= 4
+                    ? 'bg-red-500'
+                    : remainingSeconds <= 8
+                      ? 'bg-amber-500'
+                      : 'bg-[#2e483b] dark:bg-[#4d9a76]'
+                }`}
+                style={{ width: `${timerPct}%` }}
+              />
+            </div>
+          </div>
+
+          {/* Question Stem & 4 Options */}
+          {!currentQuestion ? (
+            <div className="flex items-center justify-center gap-2 py-10 text-sm text-[#4b5258] dark:text-neutral-300">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              <span>{t.sciNextQuestionCountdown}</span>
+            </div>
+          ) : (
+            <div className="space-y-3.5">
+              <div className="rounded-2xl border border-[#2f3437]/10 bg-white/80 p-4 shadow-2xs dark:border-white/12 dark:bg-neutral-900/70 sm:p-5">
+                <p
+                  id="science-question-stem"
+                  className="text-base font-semibold leading-relaxed text-[#1e2326] dark:text-neutral-100 sm:text-lg"
+                >
+                  {currentQuestion.question}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {currentQuestion.options.map((optText, idx) => {
+                  const answered = Boolean(myCurrentAnswer)
+                  const isMyChoice = myCurrentAnswer?.choice_index === idx
+                  const isCorrectOption = currentQuestion.correct_index === idx
+                  const revealCorrect = answered || remainingSeconds === 0
+
+                  let optionStyle =
+                    'border-[#2f3437]/15 bg-white/80 text-[#1e2326] hover:border-[#2e483b] hover:bg-white dark:border-white/14 dark:bg-neutral-800/80 dark:text-neutral-100 dark:hover:border-[#68b58f] dark:hover:bg-neutral-800 cursor-pointer'
+
+                  if (revealCorrect) {
+                    if (isCorrectOption) {
+                      optionStyle =
+                        'border-emerald-500 bg-emerald-50/95 text-emerald-950 ring-2 ring-emerald-500/25 dark:border-emerald-400 dark:bg-emerald-500/20 dark:text-emerald-100'
+                    } else if (isMyChoice) {
+                      optionStyle =
+                        'border-rose-500 bg-rose-50/95 text-rose-950 ring-2 ring-rose-500/25 dark:border-rose-400 dark:bg-rose-500/20 dark:text-rose-100'
+                    } else {
+                      optionStyle =
+                        'border-[#2f3437]/10 bg-white/45 text-[#52565c] opacity-65 dark:border-white/10 dark:bg-neutral-900/45 dark:text-neutral-400'
+                    }
+                  }
+
+                  return (
+                    <button
+                      key={idx}
+                      id={`science-option-${idx}`}
+                      type="button"
+                      disabled={answered || isSubmittingAnswer || remainingSeconds === 0}
+                      onClick={() => void handleSelectOption(idx)}
+                      className={`flex items-center gap-3 rounded-2xl border-2 px-4 py-3.5 text-left text-sm font-medium transition ${optionStyle}`}
+                    >
+                      <span
+                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-bold ${
+                          revealCorrect && isCorrectOption
+                            ? 'bg-emerald-600 text-white'
+                            : revealCorrect && isMyChoice
+                              ? 'bg-rose-600 text-white'
+                              : 'bg-[#2f3437]/10 text-[#1e2326] dark:bg-white/12 dark:text-neutral-100'
+                        }`}
+                      >
+                        {OPTION_LETTERS[idx]}
+                      </span>
+                      <span className="flex-1 leading-snug">{optText}</span>
+                      {revealCorrect && isCorrectOption && (
+                        <CheckCircle2 className="h-4.5 w-4.5 shrink-0 text-emerald-600 dark:text-emerald-300" />
+                      )}
+                      {revealCorrect && isMyChoice && !isCorrectOption && (
+                        <XCircle className="h-4.5 w-4.5 shrink-0 text-rose-600 dark:text-rose-300" />
+                      )}
+                    </button>
+                  )
+                })}
+              </div>
+
+              {/* Instant Feedback & Explanation Card after Answering */}
+              {(myCurrentAnswer || remainingSeconds === 0) && (
+                <div
+                  id="science-explanation-box"
+                  className={`rounded-2xl border p-3.5 text-xs sm:p-4 sm:text-sm ${
+                    myCurrentAnswer?.is_correct
+                      ? 'border-emerald-400/50 bg-emerald-50/90 text-emerald-950 dark:border-emerald-400/30 dark:bg-emerald-500/15 dark:text-emerald-100'
+                      : 'border-amber-300/70 bg-amber-50/90 text-amber-950 dark:border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-100'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold">
+                      {myCurrentAnswer
+                        ? myCurrentAnswer.is_correct
+                          ? t.sciYourAnswerCorrect
+                          : t.sciYourAnswerWrong
+                        : t.sciTimedOutStatus}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold opacity-85">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      <span>
+                        {bothAnsweredCurrent || remainingSeconds === 0
+                          ? game.current_question_index + 1 >= totalQ
+                            ? t.sciFinishingMatch
+                            : t.sciNextQuestionCountdown
+                          : t.sciWaitingOpponentAnswer}
+                      </span>
+                    </span>
+                  </div>
+                  <p className="mt-1.5 leading-relaxed opacity-90">
+                    <strong className="mr-1.5">{t.sciExplanationTitle}:</strong>
+                    {currentQuestion.explanation}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}

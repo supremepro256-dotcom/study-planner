@@ -32,6 +32,7 @@ const LOCAL_TASKS_KEY = 'study_planner_preview_tasks_v1'
 const LOCAL_HABITS_KEY = 'study_planner_preview_habits_v1'
 
 export const DEFAULT_USER_CREDITS = 20
+export const DAILY_FREE_CREDITS = 5
 
 interface LocalStoredUser {
   id: string
@@ -44,6 +45,7 @@ interface LocalStoredUser {
   longest_streak: number
   study_progress?: number
   credits?: number
+  last_daily_credit_date?: string | null
   last_login_date: string | null
   created_at: string
 }
@@ -178,6 +180,7 @@ function toUserProfile(u: LocalStoredUser): UserProfile {
     longest_streak: u.longest_streak,
     study_progress: u.study_progress ?? 0,
     credits: typeof u.credits === 'number' ? u.credits : DEFAULT_USER_CREDITS,
+    last_daily_credit_date: u.last_daily_credit_date ?? null,
     last_login_date: u.last_login_date,
     created_at: u.created_at,
   }
@@ -282,6 +285,7 @@ export async function syncSupabaseProfile(user: User): Promise<{
           typeof inserted.credits === 'number'
             ? inserted.credits
             : DEFAULT_USER_CREDITS,
+        last_daily_credit_date: inserted.last_daily_credit_date ?? null,
         last_login_date: inserted.last_login_date,
         created_at: inserted.created_at,
         updated_at: inserted.updated_at,
@@ -369,6 +373,7 @@ export async function syncSupabaseProfile(user: User): Promise<{
         typeof finalRow.credits === 'number'
           ? finalRow.credits
           : DEFAULT_USER_CREDITS,
+      last_daily_credit_date: finalRow.last_daily_credit_date ?? null,
       last_login_date: finalRow.last_login_date,
       created_at: finalRow.created_at,
       updated_at: finalRow.updated_at,
@@ -638,6 +643,121 @@ export function updateLocalPreviewUserCredits(
   users[idx] = { ...users[idx], credits: next }
   writeJson(LOCAL_USERS_KEY, users)
   return next
+}
+
+export interface DailyCreditClaimResult {
+  claimed: boolean
+  credits: number
+  lastDailyCreditDate: string | null
+}
+
+export async function fetchUserCreditStatus(userId: string): Promise<{
+  credits: number
+  lastDailyCreditDate: string | null
+}> {
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('credits, last_daily_credit_date')
+      .eq('id', userId)
+      .maybeSingle()
+
+    if (!error && data) {
+      return {
+        credits:
+          typeof data.credits === 'number' ? data.credits : DEFAULT_USER_CREDITS,
+        lastDailyCreditDate:
+          typeof data.last_daily_credit_date === 'string'
+            ? data.last_daily_credit_date
+            : null,
+      }
+    }
+
+    // Fallback when last_daily_credit_date column hasn't been added yet
+    const credits = await fetchUserCredits(userId)
+    return { credits, lastDailyCreditDate: null }
+  }
+
+  const users = readJson<LocalStoredUser[]>(LOCAL_USERS_KEY, [])
+  const found = users.find((u) => u.id === userId)
+  return {
+    credits:
+      found && typeof found.credits === 'number'
+        ? found.credits
+        : DEFAULT_USER_CREDITS,
+    lastDailyCreditDate: found?.last_daily_credit_date ?? null,
+  }
+}
+
+export async function claimDailyFreeCredits(
+  userId: string,
+): Promise<DailyCreditClaimResult> {
+  const today = getLocalDateString()
+
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.rpc('claim_daily_free_credits', {
+      p_local_date: today,
+    })
+
+    if (error) {
+      if (/Could not find the function|last_daily_credit_date/i.test(error.message)) {
+        throw new Error('DAILY_CREDIT_SCHEMA_NOT_READY')
+      }
+      throw new Error(translateErrorMessage(error.message))
+    }
+
+    const row = (data ?? {}) as {
+      claimed?: unknown
+      credits?: unknown
+      last_daily_credit_date?: unknown
+    }
+
+    return {
+      claimed: Boolean(row.claimed),
+      credits:
+        typeof row.credits === 'number' ? row.credits : DEFAULT_USER_CREDITS,
+      lastDailyCreditDate:
+        typeof row.last_daily_credit_date === 'string'
+          ? row.last_daily_credit_date
+          : today,
+    }
+  }
+
+  // Local Preview Mode daily claim
+  const users = readJson<LocalStoredUser[]>(LOCAL_USERS_KEY, [])
+  const idx = users.findIndex((u) => u.id === userId)
+  if (idx === -1) {
+    return {
+      claimed: true,
+      credits: DEFAULT_USER_CREDITS + DAILY_FREE_CREDITS,
+      lastDailyCreditDate: today,
+    }
+  }
+
+  const currentCredits =
+    typeof users[idx].credits === 'number'
+      ? users[idx].credits!
+      : DEFAULT_USER_CREDITS
+  if (users[idx].last_daily_credit_date === today) {
+    return {
+      claimed: false,
+      credits: currentCredits,
+      lastDailyCreditDate: today,
+    }
+  }
+
+  const nextCredits = currentCredits + DAILY_FREE_CREDITS
+  users[idx] = {
+    ...users[idx],
+    credits: nextCredits,
+    last_daily_credit_date: today,
+  }
+  writeJson(LOCAL_USERS_KEY, users)
+  return {
+    claimed: true,
+    credits: nextCredits,
+    lastDailyCreditDate: today,
+  }
 }
 
 export async function signOutAccount(): Promise<void> {

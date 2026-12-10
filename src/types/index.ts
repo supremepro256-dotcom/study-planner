@@ -8,6 +8,7 @@ export interface UserProfile {
   longest_streak: number
   study_progress: number
   credits: number
+  last_daily_credit_date?: string | null
   last_login_date: string | null
   created_at?: string
   updated_at?: string
@@ -89,6 +90,10 @@ export interface ChatMessage {
 
 export type AppSection = 'planner' | 'minigame'
 
+export type MiniGameTab = 'xo' | 'science'
+
+export type RealtimeConnectionState = 'connecting' | 'connected' | 'reconnecting'
+
 export type XoMultiplier = 1 | 2 | 3 | 5 | 10
 
 export type XoSymbol = 'X' | 'O'
@@ -122,6 +127,60 @@ export interface XoGame {
   turn_timeout_seconds: number
   turn_started_at: string | null
   move_count: number
+  credits_deducted: boolean
+  settled: boolean
+  created_at: string
+  updated_at: string
+  finished_at: string | null
+}
+
+export type ScienceSubject = 'physics' | 'chemistry' | 'biology'
+
+export type ScienceDifficulty = 'easy' | 'medium' | 'hard'
+
+export interface ScienceQuestion {
+  id: string
+  subject: ScienceSubject
+  difficulty: ScienceDifficulty
+  question: string
+  options: [string, string, string, string]
+  correct_index: number
+  explanation: string
+}
+
+export interface ScienceAnswerEntry {
+  q_index: number
+  choice_index: number
+  is_correct: boolean
+  elapsed_ms: number
+}
+
+export type ScienceGameStatus = 'waiting' | 'playing' | 'finished' | 'cancelled'
+
+export type ScienceEndReason = 'win' | 'draw' | 'forfeit' | 'cancelled'
+
+export interface ScienceGame {
+  id: string
+  subject: ScienceSubject
+  difficulty: ScienceDifficulty
+  player_a_id: string
+  player_b_id: string | null
+  stake: number
+  payout: number
+  question_ids: string[]
+  current_question_index: number
+  question_timeout_seconds: number
+  question_started_at: string | null
+  round_completed_at: string | null
+  player_a_score: number
+  player_b_score: number
+  player_a_total_ms: number
+  player_b_total_ms: number
+  player_a_answers: ScienceAnswerEntry[]
+  player_b_answers: ScienceAnswerEntry[]
+  status: ScienceGameStatus
+  winner_id: string | null
+  end_reason: ScienceEndReason | null
   credits_deducted: boolean
   settled: boolean
   created_at: string

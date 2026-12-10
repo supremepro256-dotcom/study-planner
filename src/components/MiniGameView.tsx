@@ -1,37 +1,56 @@
 import {
   AlertTriangle,
   ArrowLeft,
+  Atom,
+  CheckCircle2,
   Circle,
   Clock,
   Coins,
   Flag,
   Gamepad2,
+  Gift,
   Loader2,
   RotateCcw,
   ShieldCheck,
   Sparkles,
   Swords,
   Trophy,
+  Wifi,
+  WifiOff,
   X as XIcon,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { usePreferences } from '../context/preferencesStore'
-import { fetchUserCredits } from '../lib/dataService'
+import {
+  claimDailyFreeCredits,
+  fetchUserCreditStatus,
+} from '../lib/dataService'
+import { getLocalDateString } from '../lib/date'
+import {
+  cancelScienceMatchmaking,
+  fetchActiveScienceGame,
+} from '../lib/scienceGameService'
 import { isSupabaseConfigured } from '../lib/supabase'
 import {
   XO_MULTIPLIER_TIERS,
   XO_TURN_TIMEOUT_SECONDS,
+  type XoRoomConnection,
+  buildOptimisticXoMove,
   cancelXoMatchmaking,
   claimXoTimeout,
+  connectXoGameRoom,
   fetchActiveXoGame,
+  fetchXoGameById,
   fetchXoPlayerProfile,
   findOrCreateXoMatch,
   forfeitXoGame,
   getXoWinningLine,
+  isXoGameStateNewerOrEqual,
   makeXoMove,
-  subscribeToXoGame,
 } from '../lib/xoGameService'
 import type {
+  MiniGameTab,
+  RealtimeConnectionState,
   SurfaceMode,
   ToastMessage,
   UserProfile,
@@ -39,14 +58,36 @@ import type {
   XoMultiplier,
   XoPlayerBrief,
 } from '../types'
+import { ScienceBattleArena } from './ScienceBattleArena'
 import { UserAvatar } from './UserAvatar'
 
 interface MiniGameViewProps {
   profile: UserProfile
   surfaceMode: SurfaceMode
   onBackToPlanner: () => void
-  onCreditsUpdated: (nextCredits: number) => void
+  onCreditsUpdated: (
+    nextCredits: number,
+    lastDailyCreditDate?: string | null,
+  ) => void
   onNotify: (message: string, type?: ToastMessage['type']) => void
+}
+
+function getCountdownToLocalMidnight(nowMs: number): string {
+  const now = new Date(nowMs)
+  const tomorrow = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + 1,
+    0,
+    0,
+    0,
+    0,
+  )
+  const diffSec = Math.max(0, Math.floor((tomorrow.getTime() - nowMs) / 1000))
+  const hours = String(Math.floor(diffSec / 3600)).padStart(2, '0')
+  const mins = String(Math.floor((diffSec % 3600) / 60)).padStart(2, '0')
+  const secs = String(diffSec % 60).padStart(2, '0')
+  return `${hours}:${mins}:${secs}`
 }
 
 export function MiniGameView({
@@ -59,6 +100,11 @@ export function MiniGameView({
   const { lang, t } = usePreferences()
   const surfaceClass = surfaceMode === 'glass' ? 'glass-panel' : 'solid-panel'
 
+  const [activeTab, setActiveTab] = useState<MiniGameTab>('xo')
+  const [isClaimingDaily, setIsClaimingDaily] = useState(false)
+  const [dailyNowMs, setDailyNowMs] = useState<number>(() => Date.now())
+
+  // XO state
   const [selectedMultiplier, setSelectedMultiplier] = useState<XoMultiplier>(1)
   const [game, setGame] = useState<XoGame | null>(null)
   const [opponent, setOpponent] = useState<XoPlayerBrief | null>(null)
@@ -68,16 +114,90 @@ export function MiniGameView({
   const [isSubmittingMove, setIsSubmittingMove] = useState(false)
   const [confirmForfeit, setConfirmForfeit] = useState(false)
   const [isForfeiting, setIsForfeiting] = useState(false)
+  const [xoConnectionState, setXoConnectionState] =
+    useState<RealtimeConnectionState>('connected')
   const [clockNowMs, setClockNowMs] = useState<number>(() => Date.now())
 
+  // Refs to prevent stale closures across Realtime listeners & timers
+  const gameRef = useRef<XoGame | null>(null)
+  const xoConnRef = useRef<XoRoomConnection | null>(null)
+  const scienceWaitingIdRef = useRef<string | null>(null)
   const prevStatusRef = useRef<string | null>(null)
   const lastTimeoutClaimAtRef = useRef<number>(0)
   const tRef = useRef(t)
+  const onNotifyRef = useRef(onNotify)
+  const onCreditsUpdatedRef = useRef(onCreditsUpdated)
+
+  useEffect(() => {
+    gameRef.current = game
+  }, [game])
+
   useEffect(() => {
     tRef.current = t
   }, [t])
 
-  const mapLocalizedError = useCallback((err: unknown): string => {
+  useEffect(() => {
+    onNotifyRef.current = onNotify
+  }, [onNotify])
+
+  useEffect(() => {
+    onCreditsUpdatedRef.current = onCreditsUpdated
+  }, [onCreditsUpdated])
+
+  // Daily free credit status & live midnight countdown tick
+  const todayStr = getLocalDateString(new Date(dailyNowMs))
+  const claimedToday = Boolean(
+    profile.last_daily_credit_date &&
+      profile.last_daily_credit_date >= todayStr,
+  )
+
+  useEffect(() => {
+    if (!claimedToday) return
+    const timer = window.setInterval(() => {
+      setDailyNowMs(Date.now())
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [claimedToday])
+
+  const midnightCountdown = useMemo(
+    () => getCountdownToLocalMidnight(dailyNowMs),
+    [dailyNowMs],
+  )
+
+  const syncCreditsFromStore = useCallback(async () => {
+    try {
+      const status = await fetchUserCreditStatus(profile.id)
+      onCreditsUpdatedRef.current(status.credits, status.lastDailyCreditDate)
+    } catch {
+      // ignore transient credit refresh errors
+    }
+  }, [profile.id])
+
+  const handleClaimDailyCredits = async () => {
+    if (claimedToday || isClaimingDaily) return
+    setIsClaimingDaily(true)
+    try {
+      const result = await claimDailyFreeCredits(profile.id)
+      onCreditsUpdated(result.credits, result.lastDailyCreditDate)
+      setDailyNowMs(Date.now())
+      if (result.claimed) {
+        onNotify(t.dailyCreditClaimedToast, 'success')
+      } else {
+        onNotify(t.dailyCreditAlreadyClaimedToast, 'info')
+      }
+    } catch (err) {
+      const code = err instanceof Error ? err.message : ''
+      if (code === 'DAILY_CREDIT_SCHEMA_NOT_READY') {
+        onNotify(t.dailyCreditSchemaNotReady, 'error')
+      } else {
+        onNotify(code || t.dailyCreditSchemaNotReady, 'error')
+      }
+    } finally {
+      setIsClaimingDaily(false)
+    }
+  }
+
+  const mapLocalizedXoError = useCallback((err: unknown): string => {
     const code = err instanceof Error ? err.message : ''
     if (code === 'INSUFFICIENT_CREDITS') return tRef.current.xoErrorInsufficient
     if (code === 'NOT_YOUR_TURN') return tRef.current.xoErrorNotYourTurn
@@ -86,34 +206,56 @@ export function MiniGameView({
     return code || tRef.current.xoErrorSchemaNotReady
   }, [])
 
-  const syncCreditsFromStore = useCallback(async () => {
-    try {
-      const latest = await fetchUserCredits(profile.id)
-      onCreditsUpdated(latest)
-    } catch {
-      // ignore transient credit refresh errors
-    }
-  }, [profile.id, onCreditsUpdated])
+  const applyIncomingXoState = useCallback(
+    (incoming: XoGame) => {
+      const current = gameRef.current
+      if (!isXoGameStateNewerOrEqual(current, incoming)) return
 
-  // Resume any active waiting/playing XO match & refresh live credits on mount
+      gameRef.current = incoming
+      setGame(incoming)
+      setClockNowMs(Date.now())
+
+      const prevStatus = prevStatusRef.current
+      if (prevStatus !== incoming.status) {
+        prevStatusRef.current = incoming.status
+        if (incoming.status === 'playing') {
+          onNotifyRef.current(tRef.current.xoToastMatched(incoming.stake), 'success')
+          void syncCreditsFromStore()
+        } else if (incoming.status === 'finished') {
+          setConfirmForfeit(false)
+          void syncCreditsFromStore()
+        }
+      }
+    },
+    [syncCreditsFromStore],
+  )
+
+  // Resume active XO or Science Battle match & refresh live credit status on mount
   useEffect(() => {
     let mounted = true
     async function init() {
       setIsLoadingActive(true)
       try {
-        const [activeGame, latestCredits] = await Promise.all([
-          fetchActiveXoGame(profile.id),
-          fetchUserCredits(profile.id),
+        const [activeXo, activeScience, creditStatus] = await Promise.all([
+          fetchActiveXoGame(profile.id).catch(() => null),
+          fetchActiveScienceGame(profile.id).catch(() => null),
+          fetchUserCreditStatus(profile.id).catch(() => null),
         ])
         if (!mounted) return
-        onCreditsUpdated(latestCredits)
-        if (activeGame) {
-          setGame(activeGame)
-          setSelectedMultiplier(activeGame.multiplier)
-          prevStatusRef.current = activeGame.status
+        if (creditStatus) {
+          onCreditsUpdatedRef.current(
+            creditStatus.credits,
+            creditStatus.lastDailyCreditDate,
+          )
         }
-      } catch {
-        // schema may not be initialized yet; lobby still loads cleanly
+        if (activeXo) {
+          gameRef.current = activeXo
+          setGame(activeXo)
+          setSelectedMultiplier(activeXo.multiplier)
+          prevStatusRef.current = activeXo.status
+        } else if (activeScience && activeScience.status === 'playing') {
+          setActiveTab('science')
+        }
       } finally {
         if (mounted) setIsLoadingActive(false)
       }
@@ -122,9 +264,9 @@ export function MiniGameView({
     return () => {
       mounted = false
     }
-  }, [profile.id, onCreditsUpdated])
+  }, [profile.id])
 
-  // Fetch opponent profile whenever an opponent joins or resumes
+  // Fetch XO opponent profile whenever an opponent joins or resumes
   const opponentId = useMemo(() => {
     if (!game) return null
     if (game.player_x_id === profile.id) return game.player_o_id
@@ -143,58 +285,45 @@ export function MiniGameView({
     }
   }, [opponentId])
 
-  // Real-time game room subscription + status transition side-effects
+  // Ultra-fast Real-time XO connection: Broadcast + Postgres Changes + Auto-Reconnect + 2s Fallback Polling
   const gameId = game?.id ?? null
   const gameStatus = game?.status ?? null
 
   useEffect(() => {
-    if (!gameId || (gameStatus !== 'waiting' && gameStatus !== 'playing')) {
+    if (
+      activeTab !== 'xo' ||
+      !gameId ||
+      (gameStatus !== 'waiting' && gameStatus !== 'playing')
+    ) {
+      xoConnRef.current = null
       return
     }
 
-    const handleGameUpdate = (updated: XoGame) => {
-      setGame(updated)
-      setClockNowMs(Date.now())
-      const prevStatus = prevStatusRef.current
-      if (prevStatus !== updated.status) {
-        prevStatusRef.current = updated.status
-        if (updated.status === 'playing') {
-          onNotify(tRef.current.xoToastMatched(updated.stake), 'success')
-          void syncCreditsFromStore()
-        } else if (updated.status === 'finished') {
-          setConfirmForfeit(false)
-          void syncCreditsFromStore()
-        }
-      }
-    }
-
-    const unsubscribe = subscribeToXoGame(gameId, handleGameUpdate)
-
-    // Lightweight safety sync while waiting in matchmaking queue in case Realtime reconnects
-    let pollId: number | null = null
-    if (gameStatus === 'waiting' && isSupabaseConfigured) {
-      pollId = window.setInterval(() => {
-        void fetchActiveXoGame(profile.id).then((latest) => {
-          if (latest && latest.id === gameId && latest.status !== 'waiting') {
-            handleGameUpdate(latest)
-          }
-        })
-      }, 3000)
-    }
+    const conn = connectXoGameRoom(gameId, {
+      onGameUpdate: (updated) => {
+        applyIncomingXoState(updated)
+      },
+      onConnectionChange: (nextState) => {
+        setXoConnectionState(nextState)
+      },
+    })
+    xoConnRef.current = conn
 
     return () => {
-      unsubscribe()
-      if (pollId !== null) window.clearInterval(pollId)
+      xoConnRef.current = null
+      conn.unsubscribe()
     }
-  }, [gameId, gameStatus, profile.id, onNotify, syncCreditsFromStore])
+  }, [activeTab, gameId, gameStatus, applyIncomingXoState])
 
-  // 20-second per-turn countdown + server-verified timeout claim
+  // 20-second XO turn countdown + server-verified timeout claim
   const turnStartedAt = game?.turn_started_at ?? null
   const turnTimeoutSeconds = game?.turn_timeout_seconds ?? XO_TURN_TIMEOUT_SECONDS
   const currentTurn = game?.current_turn ?? 'X'
 
   useEffect(() => {
-    if (!gameId || gameStatus !== 'playing' || !turnStartedAt) return
+    if (activeTab !== 'xo' || !gameId || gameStatus !== 'playing' || !turnStartedAt) {
+      return
+    }
 
     const startMs = Date.parse(turnStartedAt)
     if (Number.isNaN(startMs)) return
@@ -204,18 +333,13 @@ export function MiniGameView({
       setClockNowMs(now)
       const elapsedSec = (now - startMs) / 1000
 
-      // Claim timeout once countdown hits 0 (with 1.5s retry throttle for any minor client/server clock skew)
       if (elapsedSec >= turnTimeoutSeconds + 0.35) {
         if (now - lastTimeoutClaimAtRef.current >= 1500) {
           lastTimeoutClaimAtRef.current = now
           void claimXoTimeout(gameId, profile.id)
             .then((updated) => {
-              setGame(updated)
-              if (updated.status === 'finished') {
-                prevStatusRef.current = 'finished'
-                setConfirmForfeit(false)
-                void syncCreditsFromStore()
-              }
+              applyIncomingXoState(updated)
+              xoConnRef.current?.broadcastGameState(updated)
             })
             .catch(() => {
               // ignore race if opponent moved just in time
@@ -225,13 +349,14 @@ export function MiniGameView({
     }, 250)
     return () => window.clearInterval(intervalId)
   }, [
+    activeTab,
     gameId,
     gameStatus,
     turnStartedAt,
     turnTimeoutSeconds,
     currentTurn,
     profile.id,
-    syncCreditsFromStore,
+    applyIncomingXoState,
   ])
 
   const remainingSeconds = useMemo(() => {
@@ -241,7 +366,10 @@ export function MiniGameView({
     const startMs = Date.parse(turnStartedAt)
     if (Number.isNaN(startMs)) return turnTimeoutSeconds
     const elapsedSec = (clockNowMs - startMs) / 1000
-    return Math.max(0, Math.min(turnTimeoutSeconds, Math.ceil(turnTimeoutSeconds - elapsedSec)))
+    return Math.max(
+      0,
+      Math.min(turnTimeoutSeconds, Math.ceil(turnTimeoutSeconds - elapsedSec)),
+    )
   }, [gameId, gameStatus, turnStartedAt, turnTimeoutSeconds, clockNowMs])
 
   const selectedTier = useMemo(
@@ -261,6 +389,7 @@ export function MiniGameView({
         profile.id,
         selectedMultiplier,
       )
+      gameRef.current = matchedOrWaiting
       setGame(matchedOrWaiting)
       setClockNowMs(Date.now())
       setConfirmForfeit(false)
@@ -270,7 +399,7 @@ export function MiniGameView({
         await syncCreditsFromStore()
       }
     } catch (err) {
-      onNotify(mapLocalizedError(err), 'error')
+      onNotify(mapLocalizedXoError(err), 'error')
       await syncCreditsFromStore()
     } finally {
       setIsMatchingAction(false)
@@ -282,48 +411,88 @@ export function MiniGameView({
     setIsCancelling(true)
     try {
       await cancelXoMatchmaking(game.id)
+      gameRef.current = null
       setGame(null)
       prevStatusRef.current = null
       onNotify(t.xoToastSearchCancelled, 'info')
     } catch (err) {
-      onNotify(mapLocalizedError(err), 'error')
+      onNotify(mapLocalizedXoError(err), 'error')
     } finally {
       setIsCancelling(false)
     }
   }
 
-  const handleSafeBackToPlanner = async () => {
-    // Cancel an unmatched waiting room automatically so the player isn't matched while away
-    if (game && game.status === 'waiting') {
+  const cancelAnyWaitingQueues = useCallback(async () => {
+    const waitingXo = gameRef.current
+    if (waitingXo && waitingXo.status === 'waiting') {
       try {
-        await cancelXoMatchmaking(game.id)
+        await cancelXoMatchmaking(waitingXo.id)
       } catch {
         // ignore cancel errors on navigation
       }
+      gameRef.current = null
       setGame(null)
       prevStatusRef.current = null
     }
+    const waitingSciId = scienceWaitingIdRef.current
+    if (waitingSciId) {
+      try {
+        await cancelScienceMatchmaking(waitingSciId)
+      } catch {
+        // ignore cancel errors on navigation
+      }
+      scienceWaitingIdRef.current = null
+    }
+  }, [])
+
+  const handleSafeSwitchTab = async (nextTab: MiniGameTab) => {
+    if (nextTab === activeTab) return
+    await cancelAnyWaitingQueues()
+    setActiveTab(nextTab)
+  }
+
+  const handleSafeBackToPlanner = async () => {
+    await cancelAnyWaitingQueues()
     onBackToPlanner()
   }
 
   const handleCellClick = async (cellIndex: number) => {
-    if (!game || game.status !== 'playing' || isSubmittingMove) return
-    const mySymbol = game.player_x_id === profile.id ? 'X' : 'O'
-    if (game.current_turn !== mySymbol) return
-    if (game.board[cellIndex] !== '') return
+    const active = gameRef.current
+    if (!active || active.status !== 'playing' || isSubmittingMove) return
+    const mySymbol = active.player_x_id === profile.id ? 'X' : 'O'
+    if (active.current_turn !== mySymbol) return
+    if (active.board[cellIndex] !== '') return
 
+    // 1. Optimistic local UI update + instant sub-second Realtime Broadcast to opponent
+    const optimistic = buildOptimisticXoMove(active, cellIndex, profile.id)
+    if (optimistic) {
+      gameRef.current = optimistic
+      setGame(optimistic)
+      setClockNowMs(Date.now())
+      xoConnRef.current?.broadcastGameState(optimistic)
+    }
+
+    // 2. Persist authoritatively to Supabase DB + broadcast authoritative state
     setIsSubmittingMove(true)
     try {
-      const updated = await makeXoMove(game.id, cellIndex, profile.id)
+      const updated = await makeXoMove(active.id, cellIndex, profile.id)
+      gameRef.current = updated
       setGame(updated)
       setClockNowMs(Date.now())
+      xoConnRef.current?.broadcastGameState(updated)
       if (updated.status === 'finished') {
         prevStatusRef.current = 'finished'
         setConfirmForfeit(false)
         await syncCreditsFromStore()
       }
     } catch (err) {
-      onNotify(mapLocalizedError(err), 'error')
+      // Roll back cleanly to DB state if optimistic move was rejected
+      const fresh = await fetchXoGameById(active.id).catch(() => null)
+      if (fresh) {
+        gameRef.current = fresh
+        setGame(fresh)
+      }
+      onNotify(mapLocalizedXoError(err), 'error')
     } finally {
       setIsSubmittingMove(false)
     }
@@ -334,18 +503,17 @@ export function MiniGameView({
     setIsForfeiting(true)
     try {
       const updated = await forfeitXoGame(game.id)
-      setGame(updated)
-      prevStatusRef.current = 'finished'
-      setConfirmForfeit(false)
-      await syncCreditsFromStore()
+      applyIncomingXoState(updated)
+      xoConnRef.current?.broadcastGameState(updated)
     } catch (err) {
-      onNotify(mapLocalizedError(err), 'error')
+      onNotify(mapLocalizedXoError(err), 'error')
     } finally {
       setIsForfeiting(false)
     }
   }
 
   const handlePlayAgain = () => {
+    gameRef.current = null
     setGame(null)
     setOpponent(null)
     setConfirmForfeit(false)
@@ -353,7 +521,11 @@ export function MiniGameView({
     void syncCreditsFromStore()
   }
 
-  // Derived gameplay info
+  const handleScienceWaitingChange = useCallback((waitingId: string | null) => {
+    scienceWaitingIdRef.current = waitingId
+  }, [])
+
+  // Derived XO gameplay info
   const isPlayerX = game ? game.player_x_id === profile.id : true
   const mySymbol = isPlayerX ? 'X' : 'O'
   const isMyTurn =
@@ -438,12 +610,12 @@ export function MiniGameView({
   return (
     <section
       id="minigame-xo-section"
-      aria-label={t.xoPageTitle}
+      aria-label={t.miniGameHubTitle}
       className="animate-fade-up space-y-5"
     >
-      {/* Top Bar: Back Button, Mini Game Header & Live Credits Balance */}
+      {/* Top Bar: Back Button, Mini Game Hub Title, Live Credits & Daily Free +5 Claim */}
       <div
-        className={`${surfaceClass} flex flex-col gap-3 rounded-2xl px-5 py-4 sm:flex-row sm:items-center sm:justify-between`}
+        className={`${surfaceClass} flex flex-col gap-4 rounded-2xl px-5 py-4 lg:flex-row lg:items-center lg:justify-between`}
       >
         <div className="flex items-start gap-3">
           <button
@@ -462,39 +634,153 @@ export function MiniGameView({
                 <Gamepad2 className="h-4 w-4" />
               </span>
               <h1 className="text-lg font-semibold tracking-tight text-[#1e2326] dark:text-neutral-100 sm:text-xl">
-                {t.xoPageTitle}
+                {t.miniGameHubTitle}
               </h1>
             </div>
             <p className="mt-0.5 text-xs text-[#4b5258] dark:text-neutral-300 sm:text-sm">
-              {t.xoPageSubtitle}
+              {t.miniGameHubSubtitle}
             </p>
           </div>
         </div>
 
-        {/* Credits Balance Pill */}
-        <div
-          id="minigame-credits-badge"
-          className="inline-flex items-center gap-2.5 self-start rounded-2xl border border-amber-300/80 bg-amber-50/90 px-4 py-2 shadow-xs backdrop-blur-md dark:border-amber-400/35 dark:bg-amber-500/15 sm:self-auto"
-        >
-          <span
-            aria-hidden="true"
-            className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-400/25 text-lg dark:bg-amber-400/20"
+        {/* Credits Balance + Daily Free Credits (+5/day) */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div
+            id="minigame-credits-badge"
+            className="inline-flex items-center gap-2.5 rounded-2xl border border-amber-300/80 bg-amber-50/90 px-3.5 py-2 shadow-xs backdrop-blur-md dark:border-amber-400/35 dark:bg-amber-500/15"
           >
-            🪙
-          </span>
-          <div className="leading-tight">
-            <p className="text-[10px] font-medium uppercase tracking-wide text-amber-800/80 dark:text-amber-300/80">
-              {t.xoYourCreditsLabel}
-            </p>
-            <p className="text-base font-bold text-amber-900 dark:text-amber-200 tabular-nums">
-              {profile.credits.toLocaleString()} {t.creditsUnit}
-            </p>
+            <span
+              aria-hidden="true"
+              className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-400/25 text-lg dark:bg-amber-400/20"
+            >
+              🪙
+            </span>
+            <div className="leading-tight">
+              <p className="text-[10px] font-medium uppercase tracking-wide text-amber-800/80 dark:text-amber-300/80">
+                {t.xoYourCreditsLabel}
+              </p>
+              <p className="text-base font-bold text-amber-900 dark:text-amber-200 tabular-nums">
+                {profile.credits.toLocaleString()} {t.creditsUnit}
+              </p>
+            </div>
           </div>
+
+          {claimedToday ? (
+            <div
+              id="daily-credit-claimed-badge"
+              className="flex flex-col justify-center rounded-2xl border border-emerald-400/45 bg-emerald-50/90 px-3.5 py-2 text-left dark:border-emerald-400/30 dark:bg-emerald-500/15"
+            >
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800 dark:text-emerald-200">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                <span>{t.dailyCreditClaimedToday}</span>
+              </span>
+              <span className="mt-0.5 text-[10px] font-medium text-emerald-700/85 dark:text-emerald-300/85 tabular-nums">
+                {t.dailyCreditNextIn(midnightCountdown)}
+              </span>
+            </div>
+          ) : (
+            <button
+              id="daily-credit-claim-btn"
+              type="button"
+              disabled={isClaimingDaily}
+              onClick={() => void handleClaimDailyCredits()}
+              className="inline-flex items-center gap-2 rounded-2xl border border-amber-400/80 bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:from-amber-600 hover:to-orange-600 active:scale-[0.98] disabled:opacity-60 sm:text-sm cursor-pointer"
+            >
+              {isClaimingDaily ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Gift className="h-4 w-4 shrink-0" />
+              )}
+              <span>
+                {isClaimingDaily
+                  ? t.dailyCreditClaiming
+                  : t.dailyCreditClaimBtn}
+              </span>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Loading active room check */}
-      {isLoadingActive ? (
+      {/* Game Selector Tabs: XO vs Science Battle */}
+      <div
+        role="tablist"
+        aria-label={t.miniGameHubTitle}
+        className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
+      >
+        <button
+          id="minigame-tab-xo"
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'xo'}
+          onClick={() => void handleSafeSwitchTab('xo')}
+          className={`${surfaceClass} flex items-center gap-3.5 rounded-2xl border-2 px-4 py-3.5 text-left transition cursor-pointer ${
+            activeTab === 'xo'
+              ? 'border-[#2e483b] ring-2 ring-[#2e483b]/20 dark:border-[#68b58f] dark:ring-[#68b58f]/25'
+              : 'border-transparent opacity-80 hover:opacity-100'
+          }`}
+        >
+          <span
+            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition ${
+              activeTab === 'xo'
+                ? 'bg-[#2e483b] text-white dark:bg-[#3f765b]'
+                : 'bg-[#2f3437]/10 text-[#2f3437] dark:bg-white/10 dark:text-neutral-200'
+            }`}
+          >
+            <Gamepad2 className="h-5 w-5" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-sm font-bold text-[#1e2326] dark:text-neutral-100">
+              {t.miniGameTabXoTitle}
+            </p>
+            <p className="mt-0.5 truncate text-xs text-[#52565c] dark:text-neutral-300">
+              {t.miniGameTabXoDesc}
+            </p>
+          </div>
+        </button>
+
+        <button
+          id="minigame-tab-science"
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'science'}
+          onClick={() => void handleSafeSwitchTab('science')}
+          className={`${surfaceClass} flex items-center gap-3.5 rounded-2xl border-2 px-4 py-3.5 text-left transition cursor-pointer ${
+            activeTab === 'science'
+              ? 'border-[#2e483b] ring-2 ring-[#2e483b]/20 dark:border-[#68b58f] dark:ring-[#68b58f]/25'
+              : 'border-transparent opacity-80 hover:opacity-100'
+          }`}
+        >
+          <span
+            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition ${
+              activeTab === 'science'
+                ? 'bg-[#2e483b] text-white dark:bg-[#3f765b]'
+                : 'bg-[#2f3437]/10 text-[#2f3437] dark:bg-white/10 dark:text-neutral-200'
+            }`}
+          >
+            <Atom className="h-5 w-5" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-sm font-bold text-[#1e2326] dark:text-neutral-100">
+              {t.miniGameTabScienceTitle}
+            </p>
+            <p className="mt-0.5 truncate text-xs text-[#52565c] dark:text-neutral-300">
+              {t.miniGameTabScienceDesc}
+            </p>
+          </div>
+        </button>
+      </div>
+
+      {/* Render Active Game Tab */}
+      {activeTab === 'science' ? (
+        <ScienceBattleArena
+          profile={profile}
+          surfaceMode={surfaceMode}
+          onBackToPlanner={() => void handleSafeBackToPlanner()}
+          onSyncCredits={syncCreditsFromStore}
+          onNotify={onNotify}
+          onWaitingGameChange={handleScienceWaitingChange}
+        />
+      ) : isLoadingActive ? (
         <div
           className={`${surfaceClass} flex items-center justify-center gap-2.5 rounded-2xl px-6 py-14 text-sm text-[#4b5258] dark:text-neutral-300`}
         >
@@ -502,7 +788,7 @@ export function MiniGameView({
           <span>{t.xoStartingSearch}</span>
         </div>
       ) : !game || game.status === 'cancelled' ? (
-        /* ========================== LOBBY VIEW ========================== */
+        /* ========================== XO LOBBY VIEW ========================== */
         <div className="space-y-5">
           <div className={`${surfaceClass} rounded-2xl p-5 sm:p-6`}>
             <div className="flex flex-wrap items-start justify-between gap-2">
@@ -646,7 +932,7 @@ export function MiniGameView({
           </div>
         </div>
       ) : game.status === 'waiting' ? (
-        /* ========================== SEARCHING VIEW ========================== */
+        /* ========================== XO SEARCHING VIEW ========================== */
         <div
           id="xo-searching-card"
           className={`${surfaceClass} flex flex-col items-center rounded-2xl px-6 py-10 text-center sm:py-12`}
@@ -703,16 +989,42 @@ export function MiniGameView({
           </button>
         </div>
       ) : (
-        /* ===================== PLAYING / FINISHED VIEW ===================== */
+        /* ===================== XO PLAYING / FINISHED VIEW ===================== */
         <div
           id="xo-arena-card"
           className={`${surfaceClass} space-y-5 rounded-2xl p-4 sm:p-6`}
         >
-          {/* Arena Meta Row: Pool Info + Forfeit */}
+          {/* Arena Meta Row: Pool Info + Real-time Live Sync + Forfeit */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2f3437]/8 pb-3.5 dark:border-white/10">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/70 bg-amber-50/85 px-3 py-1 text-xs font-semibold text-amber-900 dark:border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-200">
-              {t.xoPoolBadge(game.multiplier, game.stake, game.payout)}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/70 bg-amber-50/85 px-3 py-1 text-xs font-semibold text-amber-900 dark:border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-200">
+                {t.xoPoolBadge(game.multiplier, game.stake, game.payout)}
+              </span>
+
+              {game.status === 'playing' && (
+                <span
+                  id="xo-rt-status"
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                    xoConnectionState === 'connected'
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300'
+                      : 'bg-amber-500/18 text-amber-800 dark:bg-amber-400/20 dark:text-amber-200'
+                  }`}
+                >
+                  {xoConnectionState === 'connected' ? (
+                    <Wifi className="h-3 w-3" />
+                  ) : (
+                    <WifiOff className="h-3 w-3 animate-pulse" />
+                  )}
+                  <span>
+                    {xoConnectionState === 'connected'
+                      ? t.rtStatusConnected
+                      : xoConnectionState === 'reconnecting'
+                        ? t.rtStatusReconnecting
+                        : t.rtStatusConnecting}
+                  </span>
+                </span>
+              )}
+            </div>
 
             {game.status === 'playing' && (
               <div className="flex items-center gap-2">

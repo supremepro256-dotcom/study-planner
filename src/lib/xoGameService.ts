@@ -1,4 +1,6 @@
+import type { RealtimeChannel } from '@supabase/supabase-js'
 import type {
+  RealtimeConnectionState,
   XoCell,
   XoGame,
   XoMultiplier,
@@ -598,47 +600,273 @@ export async function forfeitXoGame(gameId: string): Promise<XoGame> {
   return finished
 }
 
-export function subscribeToXoGame(
+const XO_STATUS_RANK: Record<XoGame['status'], number> = {
+  waiting: 0,
+  playing: 1,
+  finished: 2,
+  cancelled: 2,
+}
+
+export function isXoGameStateNewerOrEqual(
+  prev: XoGame | null,
+  incoming: XoGame,
+): boolean {
+  if (!prev || prev.id !== incoming.id) return true
+  const prevRank = XO_STATUS_RANK[prev.status]
+  const nextRank = XO_STATUS_RANK[incoming.status]
+  if (nextRank !== prevRank) return nextRank > prevRank
+  if (incoming.move_count !== prev.move_count) {
+    return incoming.move_count > prev.move_count
+  }
+  const prevTs = Date.parse(prev.updated_at || '') || 0
+  const nextTs = Date.parse(incoming.updated_at || '') || 0
+  return nextTs >= prevTs
+}
+
+export function buildOptimisticXoMove(
+  game: XoGame,
+  cellIndex: number,
+  userId: string,
+): XoGame | null {
+  if (game.status !== 'playing') return null
+  if (cellIndex < 0 || cellIndex > 8 || game.board[cellIndex] !== '') return null
+  const mySymbol: XoSymbol | null =
+    game.player_x_id === userId
+      ? 'X'
+      : game.player_o_id === userId
+        ? 'O'
+        : null
+  if (!mySymbol || game.current_turn !== mySymbol) return null
+
+  const nextBoard: XoCell[] = [...game.board]
+  nextBoard[cellIndex] = mySymbol
+  const nowIso = new Date().toISOString()
+  const win = getXoWinningLine(nextBoard)
+  const isDraw = !win && nextBoard.every((c) => c !== '')
+
+  if (win) {
+    return {
+      ...game,
+      board: nextBoard,
+      status: 'finished',
+      winner_id: userId,
+      winner_symbol: mySymbol,
+      end_reason: 'win',
+      move_count: game.move_count + 1,
+      updated_at: nowIso,
+      finished_at: nowIso,
+    }
+  }
+  if (isDraw) {
+    return {
+      ...game,
+      board: nextBoard,
+      status: 'finished',
+      winner_id: null,
+      winner_symbol: 'DRAW',
+      end_reason: 'draw',
+      move_count: game.move_count + 1,
+      updated_at: nowIso,
+      finished_at: nowIso,
+    }
+  }
+  return {
+    ...game,
+    board: nextBoard,
+    current_turn: mySymbol === 'X' ? 'O' : 'X',
+    turn_started_at: nowIso,
+    move_count: game.move_count + 1,
+    updated_at: nowIso,
+  }
+}
+
+export async function fetchXoGameById(gameId: string): Promise<XoGame | null> {
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase
+      .from('xo_games')
+      .select('*')
+      .eq('id', gameId)
+      .maybeSingle()
+
+    if (error || !data) return null
+    return normalizeXoGameRow(data as Record<string, unknown>)
+  }
+
+  if (localPreviewGame && localPreviewGame.id === gameId) {
+    return localPreviewGame
+  }
+  return null
+}
+
+export interface XoRoomConnection {
+  broadcastGameState: (game: XoGame) => void
+  unsubscribe: () => void
+}
+
+export function connectXoGameRoom(
   gameId: string,
-  onUpdate: (game: XoGame) => void,
-): () => void {
+  callbacks: {
+    onGameUpdate: (game: XoGame, source: 'broadcast' | 'postgres' | 'poll') => void
+    onConnectionChange?: (state: RealtimeConnectionState) => void
+  },
+): XoRoomConnection {
   if (isSupabaseConfigured && supabase) {
     const client = supabase
-    const channel = client
-      .channel(`xo-game-${gameId}-${Date.now()}`)
-      .on(
-        'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'xo_games',
-          filter: `id=eq.${gameId}`,
-        },
-        (payload) => {
-          if (payload.new) {
-            onUpdate(normalizeXoGameRow(payload.new as Record<string, unknown>))
-          }
-        },
-      )
-      .subscribe()
+    let disposed = false
+    let channel: RealtimeChannel | null = null
+    let reconnectTimer: number | null = null
+    let reconnectAttempt = 0
+    let isSubscribed = false
 
-    return () => {
-      void client.removeChannel(channel)
+    const clearReconnectTimer = () => {
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer)
+        reconnectTimer = null
+      }
+    }
+
+    const syncFromDb = () => {
+      if (disposed) return
+      void fetchXoGameById(gameId).then((latest) => {
+        if (!disposed && latest) {
+          callbacks.onGameUpdate(latest, 'poll')
+        }
+      })
+    }
+
+    const teardownChannel = () => {
+      isSubscribed = false
+      if (channel) {
+        const old = channel
+        channel = null
+        void client.removeChannel(old)
+      }
+    }
+
+    const scheduleReconnect = () => {
+      if (disposed || reconnectTimer !== null) return
+      callbacks.onConnectionChange?.('reconnecting')
+      const delay = Math.min(4000, 1000 * Math.pow(1.6, reconnectAttempt))
+      reconnectAttempt += 1
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = null
+        if (!disposed) {
+          connectChannel()
+        }
+      }, delay)
+    }
+
+    const connectChannel = () => {
+      if (disposed) return
+      clearReconnectTimer()
+      teardownChannel()
+      callbacks.onConnectionChange?.(
+        reconnectAttempt > 0 ? 'reconnecting' : 'connecting',
+      )
+
+      const nextChannel = client
+        .channel(`xo-room-${gameId}`, {
+          config: { broadcast: { self: false, ack: false } },
+        })
+        .on('broadcast', { event: 'xo_state' }, (msg) => {
+          if (disposed) return
+          const raw = (msg.payload as { game?: Record<string, unknown> } | null)
+            ?.game
+          if (raw) {
+            callbacks.onGameUpdate(normalizeXoGameRow(raw), 'broadcast')
+          }
+        })
+        .on(
+          'postgres_changes',
+          {
+            event: 'UPDATE',
+            schema: 'public',
+            table: 'xo_games',
+            filter: `id=eq.${gameId}`,
+          },
+          (payload) => {
+            if (disposed || !payload.new) return
+            callbacks.onGameUpdate(
+              normalizeXoGameRow(payload.new as Record<string, unknown>),
+              'postgres',
+            )
+          },
+        )
+        .subscribe((status) => {
+          if (disposed) return
+          if (status === 'SUBSCRIBED') {
+            isSubscribed = true
+            reconnectAttempt = 0
+            callbacks.onConnectionChange?.('connected')
+            // Immediately catch up from DB in case an update occurred while connecting
+            syncFromDb()
+          } else if (
+            status === 'CHANNEL_ERROR' ||
+            status === 'TIMED_OUT' ||
+            status === 'CLOSED'
+          ) {
+            isSubscribed = false
+            scheduleReconnect()
+          }
+        })
+
+      channel = nextChannel
+    }
+
+    connectChannel()
+
+    // Lightweight 2-second fallback polling while inside an active game room (prevents mobile WebSocket freeze)
+    const pollInterval = window.setInterval(syncFromDb, 2000)
+
+    const handleWakeOrOnline = () => {
+      if (disposed || document.hidden) return
+      syncFromDb()
+      if (!isSubscribed) {
+        reconnectAttempt = 0
+        connectChannel()
+      }
+    }
+
+    window.addEventListener('online', handleWakeOrOnline)
+    document.addEventListener('visibilitychange', handleWakeOrOnline)
+
+    return {
+      broadcastGameState: (game: XoGame) => {
+        if (disposed || !channel) return
+        void channel.send({
+          type: 'broadcast',
+          event: 'xo_state',
+          payload: { game },
+        })
+      },
+      unsubscribe: () => {
+        disposed = true
+        clearReconnectTimer()
+        window.clearInterval(pollInterval)
+        window.removeEventListener('online', handleWakeOrOnline)
+        document.removeEventListener('visibilitychange', handleWakeOrOnline)
+        teardownChannel()
+      },
     }
   }
 
+  // Local Preview Mode listener
+  callbacks.onConnectionChange?.('connected')
   const listener = (updated: XoGame) => {
-    if (updated.id === gameId) onUpdate(updated)
+    if (updated.id === gameId) callbacks.onGameUpdate(updated, 'broadcast')
   }
   localGameListeners.add(listener)
-  return () => {
-    localGameListeners.delete(listener)
+  return {
+    broadcastGameState: () => {},
+    unsubscribe: () => {
+      localGameListeners.delete(listener)
+    },
   }
 }
 
 export function subscribeToProfileCredits(
   userId: string,
-  onCredits: (credits: number) => void,
+  onUpdate: (credits: number, lastDailyCreditDate?: string | null) => void,
 ): () => void {
   if (!isSupabaseConfigured || !supabase) {
     return () => {}
@@ -656,9 +884,17 @@ export function subscribeToProfileCredits(
         filter: `id=eq.${userId}`,
       },
       (payload) => {
-        const nextCredits = (payload.new as { credits?: unknown } | null)?.credits
-        if (typeof nextCredits === 'number') {
-          onCredits(nextCredits)
+        const row = payload.new as {
+          credits?: unknown
+          last_daily_credit_date?: unknown
+        } | null
+        if (typeof row?.credits === 'number') {
+          onUpdate(
+            row.credits,
+            typeof row.last_daily_credit_date === 'string'
+              ? row.last_daily_credit_date
+              : undefined,
+          )
         }
       },
     )

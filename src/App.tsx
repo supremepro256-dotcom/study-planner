@@ -666,25 +666,57 @@ export function App() {
     }
   }, [activeUserId, refreshFriendRelations, pushChatToast, addToast])
 
-  // Real-time Credits sync (updates profile.credits immediately when XO matches start or settle)
+  // Real-time Credits & Daily Claim sync (updates immediately on match settlement or daily claim)
   useEffect(() => {
     if (!activeUserId) return
-    return subscribeToProfileCredits(activeUserId, (nextCredits) => {
-      setProfile((prev) =>
-        prev && prev.credits !== nextCredits
-          ? { ...prev, credits: nextCredits }
-          : prev,
-      )
-    })
+    return subscribeToProfileCredits(
+      activeUserId,
+      (nextCredits, nextDailyDate) => {
+        setProfile((prev) => {
+          if (!prev) return prev
+          const updatedDaily =
+            nextDailyDate !== undefined
+              ? nextDailyDate
+              : prev.last_daily_credit_date
+          if (
+            prev.credits === nextCredits &&
+            prev.last_daily_credit_date === updatedDaily
+          ) {
+            return prev
+          }
+          return {
+            ...prev,
+            credits: nextCredits,
+            last_daily_credit_date: updatedDaily,
+          }
+        })
+      },
+    )
   }, [activeUserId])
 
-  const handleCreditsUpdated = useCallback((nextCredits: number) => {
-    setProfile((prev) =>
-      prev && prev.credits !== nextCredits
-        ? { ...prev, credits: nextCredits }
-        : prev,
-    )
-  }, [])
+  const handleCreditsUpdated = useCallback(
+    (nextCredits: number, lastDailyCreditDate?: string | null) => {
+      setProfile((prev) => {
+        if (!prev) return prev
+        const updatedDaily =
+          lastDailyCreditDate !== undefined
+            ? lastDailyCreditDate
+            : prev.last_daily_credit_date
+        if (
+          prev.credits === nextCredits &&
+          prev.last_daily_credit_date === updatedDaily
+        ) {
+          return prev
+        }
+        return {
+          ...prev,
+          credits: nextCredits,
+          last_daily_credit_date: updatedDaily,
+        }
+      })
+    },
+    [],
+  )
 
   const handleToggleSurfaceMode = () => {
     setSurfaceMode((prev) => {
