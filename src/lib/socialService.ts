@@ -1,0 +1,740 @@
+import type { RealtimeChannel } from '@supabase/supabase-js'
+import type { ChatMessage, FriendProfile, FriendRelation } from '../types'
+import { translateErrorMessage } from './authErrors'
+import { isSupabaseConfigured, supabase } from './supabase'
+
+// ---------------------------------------------------------------------------
+// Local Preview Storage (used ONLY when .env still contains placeholder keys)
+// ---------------------------------------------------------------------------
+const LOCAL_USERS_KEY = 'study_planner_preview_users_v1'
+const LOCAL_FRIENDSHIPS_KEY = 'study_planner_preview_friendships_v1'
+const LOCAL_MESSAGES_KEY = 'study_planner_preview_messages_v1'
+
+interface LocalStoredUserLite {
+  id: string
+  email: string
+  display_name: string
+  friend_code?: string
+  streak_count: number
+  study_progress?: number
+}
+
+interface LocalFriendshipRow {
+  id: string
+  requester_id: string
+  addressee_id: string
+  status: 'pending' | 'accepted' | 'rejected'
+  created_at: string
+  updated_at: string
+}
+
+const PREVIEW_COMMUNITY_USERS: LocalStoredUserLite[] = [
+  {
+    id: 'friend-fah-local',
+    email: 'fah@studyplanner.local',
+    display_name: 'น้องฟ้า',
+    friend_code: 'STU-2048',
+    streak_count: 6,
+    study_progress: 80,
+  },
+  {
+    id: 'friend-tonkla-local',
+    email: 'tonkla@studyplanner.local',
+    display_name: 'ต้นกล้า',
+    friend_code: 'STU-5192',
+    streak_count: 4,
+    study_progress: 65,
+  },
+  {
+    id: 'friend-praewa-local',
+    email: 'praewa@studyplanner.local',
+    display_name: 'แพรวา',
+    friend_code: 'STU-7731',
+    streak_count: 9,
+    study_progress: 90,
+  },
+  {
+    id: 'friend-beam-local',
+    email: 'beam@studyplanner.local',
+    display_name: 'บีม',
+    friend_code: 'STU-8842',
+    streak_count: 2,
+    study_progress: 45,
+  },
+]
+
+function readJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key)
+    return raw ? (JSON.parse(raw) as T) : fallback
+  } catch {
+    return fallback
+  }
+}
+
+function writeJson<T>(key: string, value: T): void {
+  window.localStorage.setItem(key, JSON.stringify(value))
+}
+
+function createUuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return `soc-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+export function generateLocalFriendCode(seed?: string): string {
+  if (seed) {
+    let hash = 0
+    for (let i = 0; i < seed.length; i += 1) {
+      hash = (hash * 31 + seed.charCodeAt(i)) % 10000
+    }
+    return `STU-${String(hash).padStart(4, '0')}`
+  }
+  const num = Math.floor(1000 + Math.random() * 9000)
+  return `STU-${num}`
+}
+
+function getLocalAllProfiles(): LocalStoredUserLite[] {
+  const registered = readJson<LocalStoredUserLite[]>(LOCAL_USERS_KEY, [])
+  const map = new Map<string, LocalStoredUserLite>()
+  for (const community of PREVIEW_COMMUNITY_USERS) {
+    map.set(community.id, community)
+  }
+  for (const user of registered) {
+    map.set(user.id, {
+      ...user,
+      friend_code: user.friend_code || generateLocalFriendCode(user.id),
+      study_progress: user.study_progress ?? 0,
+    })
+  }
+  return Array.from(map.values())
+}
+
+function ensureDemoSocialSeed(userId: string): void {
+  if (userId !== 'demo-user-local') return
+
+  const friendships = readJson<LocalFriendshipRow[]>(LOCAL_FRIENDSHIPS_KEY, [])
+  const hasAny = friendships.some(
+    (f) => f.requester_id === userId || f.addressee_id === userId,
+  )
+  if (!hasAny) {
+    const now = new Date()
+    const t1 = new Date(now.getTime() - 3 * 86400000).toISOString()
+    const t2 = new Date(now.getTime() - 1 * 86400000).toISOString()
+    const t3 = new Date(now.getTime() - 2 * 3600000).toISOString()
+
+    const seededFriendships: LocalFriendshipRow[] = [
+      {
+        id: 'fs-demo-fah',
+        requester_id: 'friend-fah-local',
+        addressee_id: userId,
+        status: 'accepted',
+        created_at: t1,
+        updated_at: t1,
+      },
+      {
+        id: 'fs-demo-tonkla',
+        requester_id: userId,
+        addressee_id: 'friend-tonkla-local',
+        status: 'accepted',
+        created_at: t2,
+        updated_at: t2,
+      },
+      {
+        id: 'fs-demo-praewa',
+        requester_id: 'friend-praewa-local',
+        addressee_id: userId,
+        status: 'pending',
+        created_at: t3,
+        updated_at: t3,
+      },
+    ]
+    writeJson(LOCAL_FRIENDSHIPS_KEY, [...seededFriendships, ...friendships])
+  }
+
+  const messages = readJson<ChatMessage[]>(LOCAL_MESSAGES_KEY, [])
+  const hasMsg = messages.some(
+    (m) => m.sender_id === userId || m.receiver_id === userId,
+  )
+  if (!hasMsg) {
+    const now = new Date()
+    const seededMessages: ChatMessage[] = [
+      {
+        id: 'msg-demo-1',
+        sender_id: 'friend-fah-local',
+        receiver_id: userId,
+        content: 'วันนี้เราอ่านแคลคูลัสจบไป 80% แล้ว สู้ๆ นะ!',
+        is_read: true,
+        created_at: new Date(now.getTime() - 45 * 60000).toISOString(),
+      },
+      {
+        id: 'msg-demo-2',
+        sender_id: userId,
+        receiver_id: 'friend-fah-local',
+        content: 'เก่งมากเลย! เดี๋ยวเรากำลังจะเคลียร์ภาษาอังกฤษต่อเหมือนกัน',
+        is_read: true,
+        created_at: new Date(now.getTime() - 32 * 60000).toISOString(),
+      },
+      {
+        id: 'msg-demo-3',
+        sender_id: 'friend-fah-local',
+        receiver_id: userId,
+        content: 'คืนนี้อ่านจบแล้วทักมาบอกด้วยนะ จะได้เก็บไฟต่อเนื่องไปด้วยกัน 🔥',
+        is_read: false,
+        created_at: new Date(now.getTime() - 8 * 60000).toISOString(),
+      },
+    ]
+    writeJson(LOCAL_MESSAGES_KEY, [...seededMessages, ...messages])
+  }
+}
+
+// BroadcastChannel for cross-tab real-time feel in Local Preview Mode
+const previewBroadcast =
+  typeof window !== 'undefined' && 'BroadcastChannel' in window
+    ? new window.BroadcastChannel('study_planner_social_preview_v1')
+    : null
+
+// ---------------------------------------------------------------------------
+// Public Social API (Supabase first-class + Local Preview fallback)
+// ---------------------------------------------------------------------------
+export async function fetchFriendRelations(
+  userId: string,
+): Promise<FriendRelation[]> {
+  if (isSupabaseConfigured && supabase) {
+    const { data: rows, error } = await supabase
+      .from('friendships')
+      .select('id, requester_id, addressee_id, status, created_at')
+      .or(`requester_id.eq.${userId},addressee_id.eq.${userId}`)
+      .neq('status', 'rejected')
+      .order('created_at', { ascending: false })
+
+    if (error) {
+      throw new Error(translateErrorMessage(error.message))
+    }
+
+    const list = rows ?? []
+    if (list.length === 0) return []
+
+    const peerIds = Array.from(
+      new Set(
+        list.map((r) =>
+          r.requester_id === userId ? r.addressee_id : r.requester_id,
+        ),
+      ),
+    )
+
+    const [{ data: profiles, error: profError }, { data: recentMsgs }] =
+      await Promise.all([
+        supabase
+          .from('profiles')
+          .select('id, display_name, friend_code, streak_count, study_progress')
+          .in('id', peerIds),
+        supabase
+          .from('messages')
+          .select('id, sender_id, receiver_id, content, is_read, created_at')
+          .or(`sender_id.eq.${userId},receiver_id.eq.${userId}`)
+          .order('created_at', { ascending: false })
+          .limit(250),
+      ])
+
+    if (profError) {
+      throw new Error(translateErrorMessage(profError.message))
+    }
+
+    const profileMap = new Map<string, FriendProfile>()
+    for (const p of profiles ?? []) {
+      profileMap.set(p.id, {
+        id: p.id,
+        display_name: p.display_name || 'ผู้เรียน',
+        friend_code: p.friend_code || 'STU-0000',
+        streak_count: p.streak_count ?? 1,
+        study_progress: p.study_progress ?? 0,
+      })
+    }
+
+    const unreadByPeer = new Map<string, number>()
+    const lastMsgByPeer = new Map<
+      string,
+      { content: string; created_at: string }
+    >()
+
+    for (const m of recentMsgs ?? []) {
+      const peerId = m.sender_id === userId ? m.receiver_id : m.sender_id
+      if (!lastMsgByPeer.has(peerId)) {
+        lastMsgByPeer.set(peerId, {
+          content: m.content,
+          created_at: m.created_at,
+        })
+      }
+      if (m.receiver_id === userId && !m.is_read) {
+        unreadByPeer.set(peerId, (unreadByPeer.get(peerId) ?? 0) + 1)
+      }
+    }
+
+    return list.map((row) => {
+      const isOutgoing = row.requester_id === userId
+      const peerId = isOutgoing ? row.addressee_id : row.requester_id
+      const friend = profileMap.get(peerId) ?? {
+        id: peerId,
+        display_name: 'ผู้เรียน',
+        friend_code: 'STU-0000',
+        streak_count: 1,
+        study_progress: 0,
+      }
+      const last = lastMsgByPeer.get(peerId)
+      return {
+        friendship_id: row.id,
+        status: row.status as FriendRelation['status'],
+        direction: isOutgoing ? 'outgoing' : 'incoming',
+        created_at: row.created_at,
+        friend,
+        unread_count: unreadByPeer.get(peerId) ?? 0,
+        last_message: last?.content ?? null,
+        last_message_at: last?.created_at ?? null,
+      }
+    })
+  }
+
+  // Local Preview Mode
+  ensureDemoSocialSeed(userId)
+  const friendships = readJson<LocalFriendshipRow[]>(LOCAL_FRIENDSHIPS_KEY, [])
+    .filter(
+      (f) =>
+        (f.requester_id === userId || f.addressee_id === userId) &&
+        f.status !== 'rejected',
+    )
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+
+  const profiles = getLocalAllProfiles()
+  const profileMap = new Map(profiles.map((p) => [p.id, p]))
+  const messages = readJson<ChatMessage[]>(LOCAL_MESSAGES_KEY, []).sort((a, b) =>
+    b.created_at.localeCompare(a.created_at),
+  )
+
+  return friendships.map((row) => {
+    const isOutgoing = row.requester_id === userId
+    const peerId = isOutgoing ? row.addressee_id : row.requester_id
+    const peer = profileMap.get(peerId)
+    const pairMessages = messages.filter(
+      (m) =>
+        (m.sender_id === userId && m.receiver_id === peerId) ||
+        (m.sender_id === peerId && m.receiver_id === userId),
+    )
+    const unread = pairMessages.filter(
+      (m) => m.receiver_id === userId && !m.is_read,
+    ).length
+    const latest = pairMessages[0]
+
+    return {
+      friendship_id: row.id,
+      status: row.status,
+      direction: isOutgoing ? 'outgoing' : 'incoming',
+      created_at: row.created_at,
+      friend: {
+        id: peerId,
+        display_name: peer?.display_name ?? 'ผู้เรียน',
+        friend_code: peer?.friend_code ?? generateLocalFriendCode(peerId),
+        streak_count: peer?.streak_count ?? 1,
+        study_progress: peer?.study_progress ?? 0,
+      },
+      unread_count: unread,
+      last_message: latest?.content ?? null,
+      last_message_at: latest?.created_at ?? null,
+    }
+  })
+}
+
+export async function searchFriendByQuery(
+  currentUserId: string,
+  query: string,
+): Promise<FriendProfile | null> {
+  const clean = query.trim()
+  if (!clean) return null
+
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.rpc('find_user_by_friend_query', {
+      search_query: clean,
+    })
+
+    if (error) {
+      throw new Error(translateErrorMessage(error.message))
+    }
+
+    const row = Array.isArray(data) ? data[0] : data
+    if (!row) return null
+
+    return {
+      id: row.id,
+      display_name: row.display_name || 'ผู้เรียน',
+      friend_code: row.friend_code || 'STU-0000',
+      streak_count: row.streak_count ?? 1,
+      study_progress: row.study_progress ?? 0,
+    }
+  }
+
+  const all = getLocalAllProfiles()
+  const lower = clean.toLowerCase()
+  const upper = clean.toUpperCase()
+  const match = all.find(
+    (u) =>
+      u.id !== currentUserId &&
+      ((u.friend_code ?? '').toUpperCase() === upper ||
+        u.email.toLowerCase() === lower),
+  )
+
+  if (!match) return null
+  return {
+    id: match.id,
+    display_name: match.display_name,
+    friend_code: match.friend_code || generateLocalFriendCode(match.id),
+    streak_count: match.streak_count,
+    study_progress: match.study_progress ?? 0,
+  }
+}
+
+export async function sendFriendRequest(
+  requesterId: string,
+  addresseeId: string,
+): Promise<void> {
+  if (requesterId === addresseeId) {
+    throw new Error('ไม่สามารถเพิ่มบัญชีของตัวเองเป็นเพื่อนได้')
+  }
+
+  if (isSupabaseConfigured && supabase) {
+    const { data: existing } = await supabase
+      .from('friendships')
+      .select('id, status, requester_id')
+      .or(
+        `and(requester_id.eq.${requesterId},addressee_id.eq.${addresseeId}),and(requester_id.eq.${addresseeId},addressee_id.eq.${requesterId})`,
+      )
+      .maybeSingle()
+
+    if (existing) {
+      if (existing.status === 'accepted') return
+      if (existing.status === 'rejected') {
+        const { error: delError } = await supabase
+          .from('friendships')
+          .delete()
+          .eq('id', existing.id)
+        if (delError) throw new Error(translateErrorMessage(delError.message))
+      } else {
+        return
+      }
+    }
+
+    const { error } = await supabase.from('friendships').insert({
+      requester_id: requesterId,
+      addressee_id: addresseeId,
+      status: 'pending',
+    })
+    if (error) {
+      throw new Error(translateErrorMessage(error.message))
+    }
+    return
+  }
+
+  const friendships = readJson<LocalFriendshipRow[]>(LOCAL_FRIENDSHIPS_KEY, [])
+  const existingIdx = friendships.findIndex(
+    (f) =>
+      (f.requester_id === requesterId && f.addressee_id === addresseeId) ||
+      (f.requester_id === addresseeId && f.addressee_id === requesterId),
+  )
+
+  const now = new Date().toISOString()
+  if (existingIdx !== -1) {
+    if (friendships[existingIdx].status === 'rejected') {
+      friendships[existingIdx] = {
+        ...friendships[existingIdx],
+        requester_id: requesterId,
+        addressee_id: addresseeId,
+        status: 'pending',
+        updated_at: now,
+      }
+      writeJson(LOCAL_FRIENDSHIPS_KEY, friendships)
+    }
+    return
+  }
+
+  friendships.unshift({
+    id: createUuid(),
+    requester_id: requesterId,
+    addressee_id: addresseeId,
+    status: 'pending',
+    created_at: now,
+    updated_at: now,
+  })
+  writeJson(LOCAL_FRIENDSHIPS_KEY, friendships)
+  previewBroadcast?.postMessage({ type: 'friendships_changed' })
+}
+
+export async function respondToFriendRequest(
+  friendshipId: string,
+  decision: 'accepted' | 'rejected',
+): Promise<void> {
+  if (isSupabaseConfigured && supabase) {
+    if (decision === 'rejected') {
+      const { error } = await supabase
+        .from('friendships')
+        .delete()
+        .eq('id', friendshipId)
+      if (error) throw new Error(translateErrorMessage(error.message))
+      return
+    }
+
+    const { error } = await supabase
+      .from('friendships')
+      .update({ status: 'accepted' })
+      .eq('id', friendshipId)
+    if (error) {
+      throw new Error(translateErrorMessage(error.message))
+    }
+    return
+  }
+
+  const friendships = readJson<LocalFriendshipRow[]>(LOCAL_FRIENDSHIPS_KEY, [])
+  if (decision === 'rejected') {
+    writeJson(
+      LOCAL_FRIENDSHIPS_KEY,
+      friendships.filter((f) => f.id !== friendshipId),
+    )
+  } else {
+    const next = friendships.map((f) =>
+      f.id === friendshipId
+        ? { ...f, status: 'accepted' as const, updated_at: new Date().toISOString() }
+        : f,
+    )
+    writeJson(LOCAL_FRIENDSHIPS_KEY, next)
+  }
+  previewBroadcast?.postMessage({ type: 'friendships_changed' })
+}
+
+export async function removeFriendship(friendshipId: string): Promise<void> {
+  if (isSupabaseConfigured && supabase) {
+    const { error } = await supabase
+      .from('friendships')
+      .delete()
+      .eq('id', friendshipId)
+    if (error) {
+      throw new Error(translateErrorMessage(error.message))
+    }
+    return
+  }
+
+  const friendships = readJson<LocalFriendshipRow[]>(LOCAL_FRIENDSHIPS_KEY, [])
+  writeJson(
+    LOCAL_FRIENDSHIPS_KEY,
+    friendships.filter((f) => f.id !== friendshipId),
+  )
+  previewBroadcast?.postMessage({ type: 'friendships_changed' })
+}
+
+// ---------------------------------------------------------------------------
+// Chat Messages CRUD + Real-time Subscriptions
+// ---------------------------------------------------------------------------
+export async function fetchConversationMessages(
+  userId: string,
+  friendId: string,
+): Promise<ChatMessage[]> {
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase
+      .from('messages')
+      .select('id, sender_id, receiver_id, content, is_read, created_at')
+      .or(
+        `and(sender_id.eq.${userId},receiver_id.eq.${friendId}),and(sender_id.eq.${friendId},receiver_id.eq.${userId})`,
+      )
+      .order('created_at', { ascending: true })
+      .limit(200)
+
+    if (error) {
+      throw new Error(translateErrorMessage(error.message))
+    }
+
+    return (data ?? []).map((row) => ({
+      id: row.id,
+      sender_id: row.sender_id,
+      receiver_id: row.receiver_id,
+      content: row.content,
+      is_read: Boolean(row.is_read),
+      created_at: row.created_at,
+    }))
+  }
+
+  const all = readJson<ChatMessage[]>(LOCAL_MESSAGES_KEY, [])
+  return all
+    .filter(
+      (m) =>
+        (m.sender_id === userId && m.receiver_id === friendId) ||
+        (m.sender_id === friendId && m.receiver_id === userId),
+    )
+    .sort((a, b) => a.created_at.localeCompare(b.created_at))
+}
+
+export async function sendChatMessage(
+  senderId: string,
+  receiverId: string,
+  content: string,
+): Promise<ChatMessage> {
+  const clean = content.trim()
+  if (!clean) {
+    throw new Error('กรุณาพิมพ์ข้อความ')
+  }
+
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase
+      .from('messages')
+      .insert({
+        sender_id: senderId,
+        receiver_id: receiverId,
+        content: clean,
+      })
+      .select('id, sender_id, receiver_id, content, is_read, created_at')
+      .single()
+
+    if (error) {
+      throw new Error(translateErrorMessage(error.message))
+    }
+
+    return {
+      id: data.id,
+      sender_id: data.sender_id,
+      receiver_id: data.receiver_id,
+      content: data.content,
+      is_read: Boolean(data.is_read),
+      created_at: data.created_at,
+    }
+  }
+
+  const msg: ChatMessage = {
+    id: createUuid(),
+    sender_id: senderId,
+    receiver_id: receiverId,
+    content: clean,
+    is_read: false,
+    created_at: new Date().toISOString(),
+  }
+  const all = readJson<ChatMessage[]>(LOCAL_MESSAGES_KEY, [])
+  writeJson(LOCAL_MESSAGES_KEY, [...all, msg])
+  previewBroadcast?.postMessage({ type: 'message_inserted', message: msg })
+  return msg
+}
+
+export async function markConversationAsRead(
+  userId: string,
+  friendId: string,
+): Promise<void> {
+  if (isSupabaseConfigured && supabase) {
+    await supabase
+      .from('messages')
+      .update({ is_read: true })
+      .eq('sender_id', friendId)
+      .eq('receiver_id', userId)
+      .eq('is_read', false)
+    return
+  }
+
+  const all = readJson<ChatMessage[]>(LOCAL_MESSAGES_KEY, [])
+  let changed = false
+  const next = all.map((m) => {
+    if (m.sender_id === friendId && m.receiver_id === userId && !m.is_read) {
+      changed = true
+      return { ...m, is_read: true }
+    }
+    return m
+  })
+  if (changed) {
+    writeJson(LOCAL_MESSAGES_KEY, next)
+    previewBroadcast?.postMessage({ type: 'messages_read' })
+  }
+}
+
+/**
+ * Subscribes to live Supabase Realtime events on `messages` & `friendships`
+ * (and BroadcastChannel in Local Preview Mode) for instant 2-way updates.
+ */
+export function subscribeToSocialRealtime(
+  userId: string,
+  handlers: {
+    onMessageInsert: (message: ChatMessage) => void
+    onMessageUpdate: (message: ChatMessage) => void
+    onFriendshipChange: () => void
+  },
+): () => void {
+  if (isSupabaseConfigured && supabase) {
+    const channel: RealtimeChannel = supabase
+      .channel(`social-realtime-${userId}`)
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'messages' },
+        (payload) => {
+          const row = payload.new as Partial<ChatMessage> | null
+          if (!row?.id || !row.sender_id || !row.receiver_id) return
+          if (row.sender_id === userId || row.receiver_id === userId) {
+            handlers.onMessageInsert({
+              id: row.id,
+              sender_id: row.sender_id,
+              receiver_id: row.receiver_id,
+              content: row.content ?? '',
+              is_read: Boolean(row.is_read),
+              created_at: row.created_at ?? new Date().toISOString(),
+            })
+          }
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'messages' },
+        (payload) => {
+          const row = payload.new as Partial<ChatMessage> | null
+          if (!row?.id || !row.sender_id || !row.receiver_id) return
+          if (row.sender_id === userId || row.receiver_id === userId) {
+            handlers.onMessageUpdate({
+              id: row.id,
+              sender_id: row.sender_id,
+              receiver_id: row.receiver_id,
+              content: row.content ?? '',
+              is_read: Boolean(row.is_read),
+              created_at: row.created_at ?? new Date().toISOString(),
+            })
+          }
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'friendships' },
+        () => {
+          handlers.onFriendshipChange()
+        },
+      )
+      .subscribe()
+
+    return () => {
+      void supabase?.removeChannel(channel)
+    }
+  }
+
+  // Local Preview cross-tab listener
+  if (!previewBroadcast) return () => {}
+  const onMsg = (event: MessageEvent) => {
+    const payload = event.data as
+      | { type: 'message_inserted'; message: ChatMessage }
+      | { type: 'friendships_changed' }
+      | { type: 'messages_read' }
+      | undefined
+    if (!payload) return
+    if (
+      payload.type === 'message_inserted' &&
+      (payload.message.sender_id === userId ||
+        payload.message.receiver_id === userId)
+    ) {
+      handlers.onMessageInsert(payload.message)
+    } else if (
+      payload.type === 'friendships_changed' ||
+      payload.type === 'messages_read'
+    ) {
+      handlers.onFriendshipChange()
+    }
+  }
+  previewBroadcast.addEventListener('message', onMsg)
+  return () => previewBroadcast.removeEventListener('message', onMsg)
+}

@@ -5,6 +5,7 @@ import {
   Eye,
   Languages,
   LogOut,
+  MessageCircle,
   Moon,
   Pencil,
   Sun,
@@ -20,6 +21,8 @@ interface HeaderProps {
   profile: UserProfile
   surfaceMode: SurfaceMode
   canInstallPwa: boolean
+  socialBadgeCount: number
+  onOpenFriendsDrawer: () => void
   onInstallPwa: () => void
   onToggleSurfaceMode: () => void
   onOpenProfileModal: () => void
@@ -30,6 +33,8 @@ export function Header({
   profile,
   surfaceMode,
   canInstallPwa,
+  socialBadgeCount,
+  onOpenFriendsDrawer,
   onInstallPwa,
   onToggleSurfaceMode,
   onOpenProfileModal,
@@ -63,24 +68,45 @@ export function Header({
 
   return (
     <header className="glass-header sticky top-0 z-30 safe-top">
-      <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-2 px-3 sm:px-6">
+      <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-1.5 px-3 sm:gap-2 sm:px-6">
         {/* Left: Minimalist Notion-style Workspace Brand */}
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
           <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#2e483b] text-[#faf8f5] dark:bg-[#3f6f58] sm:h-8 sm:w-8">
             <BookOpen className="h-4 w-4 stroke-[2]" />
           </div>
           <div className="flex min-w-0 items-baseline gap-2.5">
-            <span className="whitespace-nowrap text-[13px] font-semibold tracking-tight text-[#2f3437] dark:text-[#eceeed] sm:text-base">
+            <span className="truncate text-[13px] font-semibold tracking-tight text-[#2f3437] dark:text-[#eceeed] sm:text-base">
               {t.appName}
             </span>
-            <span className="hidden text-xs text-[#6b6f76] dark:text-[#989f9c] lg:inline">
+            <span className="hidden text-xs text-[#6b6f76] dark:text-[#989f9c] xl:inline">
               {formatFullDate(lang)}
             </span>
           </div>
         </div>
 
-        {/* Right: Streak Pill, Language Switcher, Dark Mode Toggle, PWA Install, Account Menu */}
+        {/* Right: Friends & Chat, Streak Pill, Language, Dark Mode, PWA Install, Profile Menu */}
         <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+          {/* Friends & LINE-style Chat Button */}
+          <button
+            id="header-friends-btn"
+            type="button"
+            onClick={onOpenFriendsDrawer}
+            title={t.friendsNavLabel}
+            aria-label={t.friendsNavLabel}
+            className="relative inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#2e483b]/18 bg-[#eef3f0]/95 px-2.5 text-xs font-medium text-[#2e483b] transition hover:bg-[#e1ebe5] dark:border-[#4d9a76]/30 dark:bg-[#4d9a76]/15 dark:text-[#86d1ab] dark:hover:bg-[#4d9a76]/25 sm:px-3 cursor-pointer"
+          >
+            <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden sm:inline">{t.friendsNavLabel}</span>
+            {socialBadgeCount > 0 && (
+              <span
+                id="header-friends-badge"
+                className="flex h-4 min-w-4 items-center justify-center rounded-full bg-[#06C755] px-1 text-[10px] font-bold text-white tabular-nums"
+              >
+                {socialBadgeCount > 9 ? '9+' : socialBadgeCount}
+              </span>
+            )}
+          </button>
+
           {/* Login Streak Badge */}
           <button
             id="header-streak-badge"
@@ -104,7 +130,7 @@ export function Header({
             aria-label={t.switchLanguage}
             className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#2f3437]/12 bg-white/85 px-2 text-xs font-semibold text-[#2f3437] transition hover:bg-white dark:border-white/12 dark:bg-white/[0.07] dark:text-[#eceeed] dark:hover:bg-white/[0.13] sm:px-2.5 cursor-pointer"
           >
-            <Languages className="h-3.5 w-3.5 text-[#6b6f76] dark:text-[#a4aaa7] hidden sm:block" />
+            <Languages className="h-3.5 w-3.5 text-[#6b6f76] dark:text-[#a4aaa7] hidden md:block" />
             <span>{lang === 'th' ? 'TH' : 'EN'}</span>
           </button>
 
@@ -177,6 +203,14 @@ export function Header({
                     {profile.email}
                   </p>
                   <div className="mt-2 flex items-center justify-between border-t border-[#2f3437]/8 pt-2 text-xs dark:border-white/10">
+                    <span className="text-[#6b6f76] dark:text-[#a4aaa7]">
+                      Friend ID
+                    </span>
+                    <span className="font-mono font-semibold text-[#2e483b] dark:text-[#7ccba4]">
+                      {profile.friend_code}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between text-xs">
                     <span className="text-[#6b6f76] dark:text-[#a4aaa7]">
                       {t.menuStreakLabel}
                     </span>

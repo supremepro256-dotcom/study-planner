@@ -2,8 +2,10 @@ export interface UserProfile {
   id: string
   email: string
   display_name: string
+  friend_code: string
   streak_count: number
   longest_streak: number
+  study_progress: number
   last_login_date: string | null
   created_at?: string
   updated_at?: string
@@ -42,6 +44,36 @@ export interface DailyHabit {
 export interface HabitInput {
   title: string
   icon?: string
+}
+
+export type FriendshipStatus = 'pending' | 'accepted' | 'rejected'
+
+export interface FriendProfile {
+  id: string
+  display_name: string
+  friend_code: string
+  streak_count: number
+  study_progress: number
+}
+
+export interface FriendRelation {
+  friendship_id: string
+  status: FriendshipStatus
+  direction: 'incoming' | 'outgoing'
+  created_at: string
+  friend: FriendProfile
+  unread_count: number
+  last_message?: string | null
+  last_message_at?: string | null
+}
+
+export interface ChatMessage {
+  id: string
+  sender_id: string
+  receiver_id: string
+  content: string
+  is_read: boolean
+  created_at: string
 }
 
 export type TaskFilterStatus = 'all' | 'pending' | 'completed'

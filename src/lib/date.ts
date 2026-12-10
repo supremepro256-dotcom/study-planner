@@ -247,3 +247,23 @@ export function getLastNDays(
   }
   return days
 }
+
+export function formatChatTime(isoString: string): string {
+  const d = new Date(isoString)
+  if (Number.isNaN(d.getTime())) return ''
+  const hours = String(d.getHours()).padStart(2, '0')
+  const minutes = String(d.getMinutes()).padStart(2, '0')
+  return `${hours}:${minutes}`
+}
+
+export function formatChatDayDivider(isoString: string, lang: Language): string {
+  const d = new Date(isoString)
+  if (Number.isNaN(d.getTime())) return ''
+  const dateStr = getLocalDateString(d)
+  const today = getLocalDateString()
+  const yesterday = getYesterdayDateString()
+
+  if (dateStr === today) return lang === 'en' ? 'Today' : 'วันนี้'
+  if (dateStr === yesterday) return lang === 'en' ? 'Yesterday' : 'เมื่อวาน'
+  return formatShortDate(dateStr, lang)
+}

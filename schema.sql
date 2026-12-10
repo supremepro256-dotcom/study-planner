@@ -217,3 +217,303 @@ CREATE POLICY "Users can delete their own daily habits"
   ON public.daily_habits
   FOR DELETE
   USING (auth.uid() = user_id);
+
+-- ----------------------------------------------------------------------------
+-- 7. ระบบเพื่อน (Friends) และแชทเรียลไทม์สไตล์ LINE (Real-time Chat)
+--    - เพิ่มคอลัมน์ friend_code และ study_progress ในตาราง profiles
+--    - ตาราง friendships และ messages พร้อม RLS และเปิด Supabase Realtime
+-- ----------------------------------------------------------------------------
+
+-- ฟังก์ชันสุ่ม Friend ID สั้นๆ ไม่ซ้ำกัน รูปแบบ STU-XXXX
+CREATE OR REPLACE FUNCTION public.generate_friend_code()
+RETURNS text
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  candidate text;
+BEGIN
+  LOOP
+    candidate := 'STU-' || lpad(floor(random() * 10000)::int::text, 4, '0');
+    EXIT WHEN NOT EXISTS (
+      SELECT 1 FROM public.profiles WHERE friend_code = candidate
+    );
+  END LOOP;
+  RETURN candidate;
+END;
+$$;
+
+-- เพิ่มคอลัมน์ friend_code, study_progress ในตาราง profiles อย่างปลอดภัย
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS friend_code text;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS study_progress integer NOT NULL DEFAULT 0;
+
+-- กำหนด Friend ID อัตโนมัติให้กับผู้ใช้เดิมที่ยังไม่มี friend_code
+UPDATE public.profiles
+SET friend_code = public.generate_friend_code()
+WHERE friend_code IS NULL OR trim(friend_code) = '';
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_friend_code_unique
+  ON public.profiles (upper(friend_code));
+
+-- อัปเดตฟังก์ชัน handle_new_user ให้สร้าง friend_code อัตโนมัติเมื่อสมัครใหม่
+CREATE OR REPLACE FUNCTION public.handle_new_user()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  INSERT INTO public.profiles (
+    id,
+    display_name,
+    friend_code,
+    streak_count,
+    longest_streak,
+    study_progress,
+    last_login_date
+  )
+  VALUES (
+    NEW.id,
+    COALESCE(
+      NULLIF(trim(NEW.raw_user_meta_data ->> 'display_name'), ''),
+      NULLIF(trim(NEW.raw_user_meta_data ->> 'full_name'), ''),
+      NULLIF(trim(NEW.raw_user_meta_data ->> 'name'), ''),
+      split_part(NEW.email, '@', 1)
+    ),
+    public.generate_friend_code(),
+    1,
+    1,
+    0,
+    CURRENT_DATE
+  )
+  ON CONFLICT (id) DO NOTHING;
+  RETURN NEW;
+END;
+$$;
+
+-- ฟังก์ชันและ Trigger ซิงก์ % ความสำเร็จการอ่านหนังสือลง profiles.study_progress อัตโนมัติ
+-- เพื่อให้เพื่อนเห็นเฉพาะ % ความคืบหน้าโดยไม่ต้องเปิดสิทธิ์อ่านรายการ tasks ส่วนตัว
+CREATE OR REPLACE FUNCTION public.sync_profile_study_progress()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  target_user_id uuid;
+  total_count integer;
+  done_count integer;
+  pct integer;
+BEGIN
+  target_user_id := COALESCE(NEW.user_id, OLD.user_id);
+
+  SELECT
+    count(*),
+    count(*) FILTER (WHERE is_completed = true)
+  INTO total_count, done_count
+  FROM public.tasks
+  WHERE user_id = target_user_id;
+
+  IF total_count > 0 THEN
+    pct := round((done_count::numeric / total_count::numeric) * 100)::integer;
+  ELSE
+    pct := 0;
+  END IF;
+
+  UPDATE public.profiles
+  SET study_progress = pct
+  WHERE id = target_user_id;
+
+  RETURN COALESCE(NEW, OLD);
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_tasks_sync_study_progress ON public.tasks;
+CREATE TRIGGER trg_tasks_sync_study_progress
+  AFTER INSERT OR UPDATE OR DELETE ON public.tasks
+  FOR EACH ROW
+  EXECUTE FUNCTION public.sync_profile_study_progress();
+
+-- คำนวณ study_progress ย้อนหลังให้กับผู้ใช้ที่มีงานอยู่แล้ว
+UPDATE public.profiles p
+SET study_progress = COALESCE((
+  SELECT CASE
+    WHEN count(*) > 0 THEN round((count(*) FILTER (WHERE t.is_completed)::numeric / count(*)::numeric) * 100)::integer
+    ELSE 0
+  END
+  FROM public.tasks t
+  WHERE t.user_id = p.id
+), 0);
+
+-- ตาราง friendships (คำขอเป็นเพื่อนและสถานะเพื่อน)
+CREATE TABLE IF NOT EXISTS public.friendships (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  requester_id uuid NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+  addressee_id uuid NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'rejected')),
+  created_at timestamptz NOT NULL DEFAULT timezone('utc', now()),
+  updated_at timestamptz NOT NULL DEFAULT timezone('utc', now()),
+  CONSTRAINT friendships_no_self CHECK (requester_id <> addressee_id)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_friendships_unique_pair
+  ON public.friendships (LEAST(requester_id, addressee_id), GREATEST(requester_id, addressee_id));
+CREATE INDEX IF NOT EXISTS idx_friendships_requester ON public.friendships (requester_id);
+CREATE INDEX IF NOT EXISTS idx_friendships_addressee ON public.friendships (addressee_id);
+
+DROP TRIGGER IF EXISTS trg_friendships_updated_at ON public.friendships;
+CREATE TRIGGER trg_friendships_updated_at
+  BEFORE UPDATE ON public.friendships
+  FOR EACH ROW
+  EXECUTE FUNCTION public.set_updated_at();
+
+ALTER TABLE public.friendships ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Users can view their own friendships" ON public.friendships;
+CREATE POLICY "Users can view their own friendships"
+  ON public.friendships
+  FOR SELECT
+  USING (auth.uid() = requester_id OR auth.uid() = addressee_id);
+
+DROP POLICY IF EXISTS "Users can send friend requests" ON public.friendships;
+CREATE POLICY "Users can send friend requests"
+  ON public.friendships
+  FOR INSERT
+  WITH CHECK (auth.uid() = requester_id AND requester_id <> addressee_id);
+
+DROP POLICY IF EXISTS "Users can update their friendships" ON public.friendships;
+CREATE POLICY "Users can update their friendships"
+  ON public.friendships
+  FOR UPDATE
+  USING (auth.uid() = addressee_id OR auth.uid() = requester_id)
+  WITH CHECK (auth.uid() = addressee_id OR auth.uid() = requester_id);
+
+DROP POLICY IF EXISTS "Users can delete their friendships" ON public.friendships;
+CREATE POLICY "Users can delete their friendships"
+  ON public.friendships
+  FOR DELETE
+  USING (auth.uid() = requester_id OR auth.uid() = addressee_id);
+
+-- อัปเดต RLS ของ profiles ให้สามารถดูข้อมูลชื่อ, friend_code, streak และ % ของเพื่อน/ผู้ส่งคำขอได้
+DROP POLICY IF EXISTS "Users can view their own profile" ON public.profiles;
+CREATE POLICY "Users can view their own profile"
+  ON public.profiles
+  FOR SELECT
+  USING (
+    auth.uid() = id
+    OR EXISTS (
+      SELECT 1
+      FROM public.friendships f
+      WHERE (f.requester_id = auth.uid() AND f.addressee_id = public.profiles.id)
+         OR (f.addressee_id = auth.uid() AND f.requester_id = public.profiles.id)
+    )
+  );
+
+-- ฟังก์ชันค้นหาเพื่อนด้วย Friend ID (เช่น STU-1234) หรืออีเมล อย่างปลอดภัย (Exact match)
+CREATE OR REPLACE FUNCTION public.find_user_by_friend_query(search_query text)
+RETURNS TABLE (
+  id uuid,
+  display_name text,
+  friend_code text,
+  streak_count integer,
+  study_progress integer
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+DECLARE
+  clean_query text := trim(COALESCE(search_query, ''));
+BEGIN
+  IF auth.uid() IS NULL OR clean_query = '' THEN
+    RETURN;
+  END IF;
+
+  RETURN QUERY
+  SELECT
+    p.id,
+    p.display_name,
+    p.friend_code,
+    p.streak_count,
+    p.study_progress
+  FROM public.profiles p
+  JOIN auth.users u ON u.id = p.id
+  WHERE p.id <> auth.uid()
+    AND (
+      upper(COALESCE(p.friend_code, '')) = upper(clean_query)
+      OR lower(COALESCE(u.email, '')) = lower(clean_query)
+    )
+  LIMIT 1;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.find_user_by_friend_query(text) TO authenticated;
+
+-- ตาราง messages (ข้อความแชท 1-ต่อ-1 ระหว่างเพื่อน)
+CREATE TABLE IF NOT EXISTS public.messages (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  sender_id uuid NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+  receiver_id uuid NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+  content text NOT NULL CHECK (char_length(trim(content)) > 0),
+  is_read boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT timezone('utc', now())
+);
+
+CREATE INDEX IF NOT EXISTS idx_messages_pair_created
+  ON public.messages (LEAST(sender_id, receiver_id), GREATEST(sender_id, receiver_id), created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_messages_receiver_unread
+  ON public.messages (receiver_id, is_read) WHERE is_read = false;
+
+ALTER TABLE public.messages ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Users can view their own messages" ON public.messages;
+CREATE POLICY "Users can view their own messages"
+  ON public.messages
+  FOR SELECT
+  USING (auth.uid() = sender_id OR auth.uid() = receiver_id);
+
+DROP POLICY IF EXISTS "Accepted friends can send messages" ON public.messages;
+CREATE POLICY "Accepted friends can send messages"
+  ON public.messages
+  FOR INSERT
+  WITH CHECK (
+    auth.uid() = sender_id
+    AND EXISTS (
+      SELECT 1
+      FROM public.friendships f
+      WHERE f.status = 'accepted'
+        AND (
+          (f.requester_id = auth.uid() AND f.addressee_id = receiver_id)
+          OR (f.addressee_id = auth.uid() AND f.requester_id = receiver_id)
+        )
+    )
+  );
+
+DROP POLICY IF EXISTS "Receivers can mark messages as read" ON public.messages;
+CREATE POLICY "Receivers can mark messages as read"
+  ON public.messages
+  FOR UPDATE
+  USING (auth.uid() = receiver_id)
+  WITH CHECK (auth.uid() = receiver_id);
+
+-- เปิดใช้งาน Supabase Realtime สำหรับตาราง messages และ friendships (ปลอดภัยเมื่อรันซ้ำ)
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_publication_tables
+    WHERE pubname = 'supabase_realtime'
+      AND schemaname = 'public'
+      AND tablename = 'messages'
+  ) THEN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.messages;
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_publication_tables
+    WHERE pubname = 'supabase_realtime'
+      AND schemaname = 'public'
+      AND tablename = 'friendships'
+  ) THEN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.friendships;
+  END IF;
+END;
+$$;

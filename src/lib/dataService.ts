@@ -14,6 +14,7 @@ import {
   getTomorrowDateString,
 } from './date'
 import { calculateNextStreak } from './streak'
+import { generateLocalFriendCode } from './socialService'
 import { isSupabaseConfigured, supabase } from './supabase'
 
 export interface AuthResult {
@@ -35,8 +36,10 @@ interface LocalStoredUser {
   email: string
   password: string
   display_name: string
+  friend_code?: string
   streak_count: number
   longest_streak: number
+  study_progress?: number
   last_login_date: string | null
   created_at: string
 }
@@ -165,8 +168,10 @@ function toUserProfile(u: LocalStoredUser): UserProfile {
     id: u.id,
     email: u.email,
     display_name: u.display_name,
+    friend_code: u.friend_code || generateLocalFriendCode(u.id),
     streak_count: u.streak_count,
     longest_streak: u.longest_streak,
+    study_progress: u.study_progress ?? 0,
     last_login_date: u.last_login_date,
     created_at: u.created_at,
   }
@@ -192,12 +197,11 @@ export async function syncSupabaseProfile(user: User): Promise<{
 
   const fallbackName =
     metaName || (user.email ? user.email.split('@')[0] : 'ผู้เรียน')
+  const fallbackFriendCode = generateLocalFriendCode(user.id)
 
   const { data: existing, error: fetchError } = await supabase
     .from('profiles')
-    .select(
-      'id, display_name, streak_count, longest_streak, last_login_date, created_at, updated_at',
-    )
+    .select('*')
     .eq('id', user.id)
     .maybeSingle()
 
@@ -218,9 +222,7 @@ export async function syncSupabaseProfile(user: User): Promise<{
     const { data: inserted, error: insertError } = await supabase
       .from('profiles')
       .upsert(newRow, { onConflict: 'id' })
-      .select(
-        'id, display_name, streak_count, longest_streak, last_login_date, created_at, updated_at',
-      )
+      .select('*')
       .single()
 
     if (insertError) {
@@ -232,8 +234,10 @@ export async function syncSupabaseProfile(user: User): Promise<{
         id: inserted.id,
         email: user.email ?? '',
         display_name: inserted.display_name || fallbackName,
+        friend_code: inserted.friend_code || fallbackFriendCode,
         streak_count: inserted.streak_count ?? 1,
         longest_streak: inserted.longest_streak ?? 1,
+        study_progress: inserted.study_progress ?? 0,
         last_login_date: inserted.last_login_date,
         created_at: inserted.created_at,
         updated_at: inserted.updated_at,
@@ -265,9 +269,7 @@ export async function syncSupabaseProfile(user: User): Promise<{
         last_login_date: calc.last_login_date,
       })
       .eq('id', user.id)
-      .select(
-        'id, display_name, streak_count, longest_streak, last_login_date, created_at, updated_at',
-      )
+      .select('*')
       .single()
 
     if (updateError) {
@@ -288,8 +290,10 @@ export async function syncSupabaseProfile(user: User): Promise<{
       id: finalRow.id,
       email: user.email ?? '',
       display_name: finalRow.display_name || fallbackName,
+      friend_code: finalRow.friend_code || fallbackFriendCode,
       streak_count: finalRow.streak_count ?? 1,
       longest_streak: finalRow.longest_streak ?? finalRow.streak_count ?? 1,
+      study_progress: finalRow.study_progress ?? 0,
       last_login_date: finalRow.last_login_date,
       created_at: finalRow.created_at,
       updated_at: finalRow.updated_at,
@@ -379,13 +383,16 @@ export async function signUpWithEmail(
   }
 
   const today = getLocalDateString()
+  const newUserId = createUuid()
   const newUser: LocalStoredUser = {
-    id: createUuid(),
+    id: newUserId,
     email: cleanEmail,
     password,
     display_name: cleanName,
+    friend_code: generateLocalFriendCode(newUserId),
     streak_count: 1,
     longest_streak: 1,
+    study_progress: 0,
     last_login_date: today,
     created_at: new Date().toISOString(),
   }
@@ -435,6 +442,7 @@ export async function signInWithEmail(
 
   users[idx] = {
     ...users[idx],
+    friend_code: users[idx].friend_code || generateLocalFriendCode(users[idx].id),
     streak_count: calc.streak_count,
     longest_streak: calc.longest_streak,
     last_login_date: calc.last_login_date,
@@ -477,12 +485,17 @@ export async function enterPreviewDemoAccount(): Promise<AuthResult> {
       email: demoEmail,
       password: 'demopassword',
       display_name: 'นักอ่านตัวอย่าง',
+      friend_code: 'STU-1024',
       streak_count: 3,
       longest_streak: 5,
+      study_progress: 50,
       last_login_date: today,
       created_at: new Date().toISOString(),
     }
     users.push(demoUser)
+    writeJson(LOCAL_USERS_KEY, users)
+  } else if (!demoUser.friend_code) {
+    demoUser.friend_code = 'STU-1024'
     writeJson(LOCAL_USERS_KEY, users)
   }
 

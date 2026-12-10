@@ -1,9 +1,10 @@
 import { Download, Loader2 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AuthScreen } from './components/AuthScreen'
 import { DailyHabitsCard } from './components/DailyHabitsCard'
 import { EditProfileModal } from './components/EditProfileModal'
 import { EditTaskModal } from './components/EditTaskModal'
+import { FriendsChatDrawer } from './components/FriendsChatDrawer'
 import { Header } from './components/Header'
 import {
   NATURE_BACKGROUNDS,
@@ -35,9 +36,23 @@ import {
 import { formatFullDate, getGreeting } from './lib/date'
 import { getSubjectDisplayName } from './lib/i18n'
 import { getDailyBackgroundIndex } from './lib/natureBackgrounds'
+import {
+  fetchConversationMessages,
+  fetchFriendRelations,
+  markConversationAsRead,
+  removeFriendship,
+  respondToFriendRequest,
+  searchFriendByQuery,
+  sendChatMessage,
+  sendFriendRequest,
+  subscribeToSocialRealtime,
+} from './lib/socialService'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
 import type {
+  ChatMessage,
   DailyHabit,
+  FriendProfile,
+  FriendRelation,
   HabitInput,
   StudyTask,
   SurfaceMode,
@@ -62,6 +77,22 @@ export function App() {
   const [editingTask, setEditingTask] = useState<StudyTask | null>(null)
   const [profileModalOpen, setProfileModalOpen] = useState(false)
   const [toasts, setToasts] = useState<ToastMessage[]>([])
+
+  // Friends & Real-time LINE-style Chat state
+  const [friendsDrawerOpen, setFriendsDrawerOpen] = useState(false)
+  const [relations, setRelations] = useState<FriendRelation[]>([])
+  const [isLoadingRelations, setIsLoadingRelations] = useState(false)
+  const [activeChatFriend, setActiveChatFriend] =
+    useState<FriendProfile | null>(null)
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([])
+  const [isLoadingMessages, setIsLoadingMessages] = useState(false)
+
+  // Refs for Realtime callback freshness without resubscribing
+  const activeChatFriendRef = useRef<FriendProfile | null>(null)
+  useEffect(() => {
+    activeChatFriendRef.current = activeChatFriend
+  }, [activeChatFriend])
+
   const [surfaceMode, setSurfaceMode] = useState<SurfaceMode>(() => {
     try {
       const saved = window.localStorage.getItem(SURFACE_MODE_KEY)
@@ -110,10 +141,26 @@ export function App() {
     [lang],
   )
 
+  const refreshFriendRelations = useCallback(
+    async (userId: string, silent = false) => {
+      if (!silent) setIsLoadingRelations(true)
+      try {
+        const list = await fetchFriendRelations(userId)
+        setRelations(list)
+      } catch {
+        // Keep UI graceful even if social SQL tables haven't been run yet
+      } finally {
+        if (!silent) setIsLoadingRelations(false)
+      }
+    },
+    [],
+  )
+
   const loadWorkspaceDataForUser = useCallback(
     async (userId: string) => {
       setIsLoadingTasks(true)
       setIsLoadingHabits(true)
+      setIsLoadingRelations(true)
       try {
         const [taskList, habitList] = await Promise.all([
           fetchUserTasks(userId),
@@ -121,6 +168,7 @@ export function App() {
         ])
         setTasks(taskList)
         setHabits(habitList)
+        await refreshFriendRelations(userId, true)
       } catch (err) {
         addToast(
           err instanceof Error
@@ -133,9 +181,10 @@ export function App() {
       } finally {
         setIsLoadingTasks(false)
         setIsLoadingHabits(false)
+        setIsLoadingRelations(false)
       }
     },
-    [addToast, lang],
+    [addToast, lang, refreshFriendRelations],
   )
 
   // Initial session + streak check & OAuth callback sync
@@ -177,9 +226,12 @@ export function App() {
           setProfile(null)
           setTasks([])
           setHabits([])
+          setRelations([])
+          setActiveChatFriend(null)
+          setChatMessages([])
+          setFriendsDrawerOpen(false)
           setSelectedSubject('ทั้งหมด')
         } else if (event === 'SIGNED_IN' && session?.user) {
-          // Handles returning from Google OAuth redirect cleanly
           void syncSupabaseProfile(session.user)
             .then(({ profile: synced }) => {
               if (!active) return
@@ -204,6 +256,44 @@ export function App() {
       active = false
     }
   }, [addToast, formatStreakNotice, loadWorkspaceDataForUser])
+
+  // Real-time Supabase Subscription for Chat Messages & Friendships
+  useEffect(() => {
+    if (!profile) return
+
+    const userId = profile.id
+    const unsubscribe = subscribeToSocialRealtime(userId, {
+      onMessageInsert: (incoming) => {
+        const currentFriend = activeChatFriendRef.current
+        const belongsToActiveChat =
+          currentFriend &&
+          ((incoming.sender_id === userId &&
+            incoming.receiver_id === currentFriend.id) ||
+            (incoming.sender_id === currentFriend.id &&
+              incoming.receiver_id === userId))
+
+        if (belongsToActiveChat) {
+          setChatMessages((prev) =>
+            prev.some((m) => m.id === incoming.id) ? prev : [...prev, incoming],
+          )
+          if (incoming.sender_id === currentFriend.id) {
+            void markConversationAsRead(userId, currentFriend.id)
+          }
+        }
+        void refreshFriendRelations(userId, true)
+      },
+      onMessageUpdate: (updated) => {
+        setChatMessages((prev) =>
+          prev.map((m) => (m.id === updated.id ? updated : m)),
+        )
+      },
+      onFriendshipChange: () => {
+        void refreshFriendRelations(userId, true)
+      },
+    })
+
+    return unsubscribe
+  }, [profile, refreshFriendRelations])
 
   const handleToggleSurfaceMode = () => {
     setSurfaceMode((prev) => {
@@ -234,6 +324,10 @@ export function App() {
       setProfile(null)
       setTasks([])
       setHabits([])
+      setRelations([])
+      setActiveChatFriend(null)
+      setChatMessages([])
+      setFriendsDrawerOpen(false)
       setSelectedSubject('ทั้งหมด')
       addToast(t.toastSignedOut, 'info')
     } catch (err) {
@@ -353,7 +447,6 @@ export function App() {
       ? habit.completed_dates.filter((d) => d !== dateStr)
       : [...habit.completed_dates, dateStr]
 
-    // Optimistic update so overlaid chart & progress update instantaneously
     setHabits((prev) =>
       prev.map((item) =>
         item.id === habit.id
@@ -412,6 +505,122 @@ export function App() {
     }
   }
 
+  // Friends & LINE-style Chat Handlers
+  const handleOpenFriendsDrawer = () => {
+    setFriendsDrawerOpen(true)
+    if (profile) {
+      void refreshFriendRelations(profile.id, false)
+    }
+  }
+
+  const handleSearchFriend = async (query: string) => {
+    if (!profile) return null
+    return searchFriendByQuery(profile.id, query)
+  }
+
+  const handleSendFriendRequest = async (friend: FriendProfile) => {
+    if (!profile) return
+    try {
+      await sendFriendRequest(profile.id, friend.id)
+      addToast(t.toastFriendRequestSent(friend.display_name))
+      await refreshFriendRelations(profile.id, true)
+    } catch (err) {
+      addToast(
+        err instanceof Error ? err.message : 'ไม่สามารถส่งคำขอเป็นเพื่อนได้',
+        'error',
+      )
+    }
+  }
+
+  const handleRespondFriendRequest = async (
+    relation: FriendRelation,
+    decision: 'accepted' | 'rejected',
+  ) => {
+    if (!profile) return
+    try {
+      await respondToFriendRequest(relation.friendship_id, decision)
+      if (decision === 'accepted') {
+        addToast(t.toastFriendAccepted(relation.friend.display_name))
+      } else {
+        addToast(t.toastFriendRejected, 'info')
+      }
+      await refreshFriendRelations(profile.id, true)
+    } catch (err) {
+      addToast(
+        err instanceof Error ? err.message : 'ไม่สามารถดำเนินการคำขอได้',
+        'error',
+      )
+    }
+  }
+
+  const handleCancelFriendRequest = async (relation: FriendRelation) => {
+    if (!profile) return
+    try {
+      await removeFriendship(relation.friendship_id)
+      addToast(t.toastFriendRequestCanceled, 'info')
+      await refreshFriendRelations(profile.id, true)
+    } catch (err) {
+      addToast(
+        err instanceof Error ? err.message : 'ไม่สามารถยกเลิกคำขอได้',
+        'error',
+      )
+    }
+  }
+
+  const handleOpenChatWithFriend = async (friend: FriendProfile) => {
+    if (!profile) return
+    setActiveChatFriend(friend)
+    setIsLoadingMessages(true)
+    try {
+      const msgs = await fetchConversationMessages(profile.id, friend.id)
+      setChatMessages(msgs)
+      await markConversationAsRead(profile.id, friend.id)
+      setRelations((prev) =>
+        prev.map((r) =>
+          r.friend.id === friend.id ? { ...r, unread_count: 0 } : r,
+        ),
+      )
+    } catch (err) {
+      addToast(
+        err instanceof Error ? err.message : 'ไม่สามารถโหลดข้อความแชทได้',
+        'error',
+      )
+    } finally {
+      setIsLoadingMessages(false)
+    }
+  }
+
+  const handleSendChatMessage = async (content: string) => {
+    if (!profile || !activeChatFriend) return
+    try {
+      const sent = await sendChatMessage(
+        profile.id,
+        activeChatFriend.id,
+        content,
+      )
+      setChatMessages((prev) =>
+        prev.some((m) => m.id === sent.id) ? prev : [...prev, sent],
+      )
+      setRelations((prev) =>
+        prev.map((r) =>
+          r.friend.id === activeChatFriend.id
+            ? {
+                ...r,
+                last_message: sent.content,
+                last_message_at: sent.created_at,
+              }
+            : r,
+        ),
+      )
+    } catch (err) {
+      addToast(
+        err instanceof Error ? err.message : 'ไม่สามารถส่งข้อความได้',
+        'error',
+      )
+      throw err
+    }
+  }
+
   const handleSaveDisplayName = async (nextName: string) => {
     if (!profile) return
     const saved = await updateProfileDisplayName(profile.id, nextName)
@@ -430,6 +639,19 @@ export function App() {
     () => Array.from(new Set(tasks.map((task) => task.subject).filter(Boolean))),
     [tasks],
   )
+
+  const socialBadgeCount = useMemo(() => {
+    let count = 0
+    for (const rel of relations) {
+      if (rel.status === 'pending' && rel.direction === 'incoming') {
+        count += 1
+      }
+      if (rel.status === 'accepted') {
+        count += rel.unread_count
+      }
+    }
+    return count
+  }, [relations])
 
   return (
     <div className="relative min-h-dvh">
@@ -450,6 +672,8 @@ export function App() {
             profile={profile}
             surfaceMode={surfaceMode}
             canInstallPwa={canInstall}
+            socialBadgeCount={socialBadgeCount}
+            onOpenFriendsDrawer={handleOpenFriendsDrawer}
             onInstallPwa={handleInstallPwa}
             onToggleSurfaceMode={handleToggleSurfaceMode}
             onOpenProfileModal={() => setProfileModalOpen(true)}
@@ -460,7 +684,7 @@ export function App() {
             {/* Notion-style Minimalist Page Title Strip */}
             <div className="animate-fade-up flex flex-col justify-between gap-2 px-1 sm:flex-row sm:items-end">
               <div>
-                <p className="text-xs font-medium text-white/85 drop-shadow-xs lg:hidden">
+                <p className="text-xs font-medium text-white/85 drop-shadow-xs xl:hidden">
                   {formatFullDate(lang)}
                 </p>
                 <h1 className="text-2xl font-semibold tracking-tight text-white drop-shadow-sm sm:text-3xl">
@@ -555,6 +779,31 @@ export function App() {
             />
           </main>
         </div>
+      )}
+
+      {/* Friends & Real-time LINE-style Chat Drawer */}
+      {profile && (
+        <FriendsChatDrawer
+          isOpen={friendsDrawerOpen}
+          profile={profile}
+          relations={relations}
+          isLoadingRelations={isLoadingRelations}
+          activeChatFriend={activeChatFriend}
+          chatMessages={chatMessages}
+          isLoadingMessages={isLoadingMessages}
+          onClose={() => {
+            setFriendsDrawerOpen(false)
+            setActiveChatFriend(null)
+          }}
+          onCopyFriendCode={(code) => addToast(t.toastFriendIdCopied(code))}
+          onSearchFriend={handleSearchFriend}
+          onSendFriendRequest={handleSendFriendRequest}
+          onRespondRequest={handleRespondFriendRequest}
+          onCancelRequest={handleCancelFriendRequest}
+          onOpenChat={handleOpenChatWithFriend}
+          onBackToFriends={() => setActiveChatFriend(null)}
+          onSendMessage={handleSendChatMessage}
+        />
       )}
 
       {/* Modals */}
