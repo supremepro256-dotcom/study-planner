@@ -1148,7 +1148,7 @@ export function MiniGameView({
             </div>
           </div>
 
-          {/* Live Turn Status + 20-Second Countdown Bar */}
+          {/* Live Turn Status + 10-Second Countdown Bar */}
           {game.status === 'playing' && (
             <div className="mx-auto max-w-md space-y-2 rounded-2xl border border-[#2f3437]/10 bg-white/60 p-3.5 dark:border-white/10 dark:bg-white/[0.05]">
               <div className="flex items-center justify-between gap-2 text-xs sm:text-sm">
@@ -1167,9 +1167,9 @@ export function MiniGameView({
                 <span
                   id="xo-turn-timer"
                   className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums ${
-                    remainingSeconds <= 5
+                    remainingSeconds <= 3
                       ? 'animate-pulse bg-red-500/18 text-red-700 dark:bg-red-500/25 dark:text-red-300'
-                      : remainingSeconds <= 10
+                      : remainingSeconds <= 5
                         ? 'bg-amber-500/18 text-amber-800 dark:bg-amber-400/20 dark:text-amber-200'
                         : 'bg-[#2e483b]/12 text-[#2e483b] dark:bg-[#4d9a76]/20 dark:text-[#86d1ab]'
                   }`}
@@ -1182,9 +1182,9 @@ export function MiniGameView({
               <div className="h-2 w-full overflow-hidden rounded-full bg-[#2f3437]/10 dark:bg-white/12">
                 <div
                   className={`h-full rounded-full transition-all duration-200 ${
-                    remainingSeconds <= 5
+                    remainingSeconds <= 3
                       ? 'bg-red-500'
-                      : remainingSeconds <= 10
+                      : remainingSeconds <= 5
                         ? 'bg-amber-500'
                         : 'bg-[#2e483b] dark:bg-[#4d9a76]'
                   }`}
@@ -1192,7 +1192,7 @@ export function MiniGameView({
                 />
               </div>
 
-              {remainingSeconds <= 5 && (
+              {remainingSeconds <= 3 && (
                 <p className="text-center text-[11px] font-medium text-red-600 dark:text-red-300">
                   {t.xoTurnTimeoutWarning}
                 </p>

@@ -69,7 +69,7 @@ export const XO_MULTIPLIER_TIERS: XoMultiplierTier[] = [
   },
 ]
 
-export const XO_TURN_TIMEOUT_SECONDS = 20
+export const XO_TURN_TIMEOUT_SECONDS = 10
 
 export const XO_WIN_LINES: ReadonlyArray<[number, number, number]> = [
   [0, 1, 2],

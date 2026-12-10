@@ -23,11 +23,8 @@ import { usePreferences } from '../context/preferencesStore'
 import {
   LOCAL_SCIENCE_BOT_OPPONENT,
   SCIENCE_DIFFICULTY_OPTIONS,
-  SCIENCE_ENTRY_STAKE,
-  SCIENCE_QUESTION_TIMEOUT_SECONDS,
   SCIENCE_SUBJECT_OPTIONS,
   SCIENCE_TOTAL_QUESTIONS,
-  SCIENCE_WIN_PAYOUT,
   type ScienceRoomConnection,
   advanceScienceQuestion,
   cancelScienceMatchmaking,
@@ -36,6 +33,7 @@ import {
   fetchScienceQuestionsByIds,
   findOrCreateScienceMatch,
   forfeitScienceGame,
+  getScienceDifficultyConfig,
   isScienceGameStateNewerOrEqual,
   submitScienceAnswer,
 } from '../lib/scienceGameService'
@@ -63,7 +61,8 @@ interface ScienceBattleArenaProps {
   onWaitingGameChange?: (waitingGameId: string | null) => void
 }
 
-const OPTION_LETTERS = ['A', 'B', 'C', 'D'] as const
+const OPTION_LABELS_TH = ['ก', 'ข', 'ค', 'ง', 'จ'] as const
+const OPTION_LABELS_EN = ['A', 'B', 'C', 'D', 'E'] as const
 
 function formatSeconds(ms: number): string {
   return (Math.max(0, ms) / 1000).toFixed(1)
@@ -159,7 +158,7 @@ export function ScienceBattleArena({
     if (prevStatus !== incoming.status) {
       prevStatusRef.current = incoming.status
       if (incoming.status === 'playing') {
-        onNotifyRef.current(tRef.current.sciToastMatched, 'success')
+        onNotifyRef.current(tRef.current.sciToastMatched(incoming.stake), 'success')
         void onSyncCreditsRef.current()
       } else if (incoming.status === 'finished') {
         setConfirmForfeit(false)
@@ -269,12 +268,16 @@ export function ScienceBattleArena({
     }
   }, [gameId, gameStatus, profile.id, applyIncomingGameState])
 
-  // 15-second question timer + 2.2s reveal auto-advance
+  // Per-difficulty question timer (Easy 10s / Medium 20s / Hard 30s) + 2.1s reveal auto-advance
+  const selectedDifficultyCfg = useMemo(
+    () => getScienceDifficultyConfig(selectedDifficulty),
+    [selectedDifficulty],
+  )
   const currentQIndex = game?.current_question_index ?? 0
   const questionStartedAt = game?.question_started_at ?? null
   const roundCompletedAt = game?.round_completed_at ?? null
   const questionTimeoutSeconds =
-    game?.question_timeout_seconds ?? SCIENCE_QUESTION_TIMEOUT_SECONDS
+    game?.question_timeout_seconds ?? selectedDifficultyCfg.timeoutSeconds
 
   useEffect(() => {
     if (!gameId || gameStatus !== 'playing' || !questionStartedAt) return
@@ -344,7 +347,7 @@ export function ScienceBattleArena({
     )
   }, [gameId, gameStatus, questionStartedAt, questionTimeoutSeconds, clockNowMs])
 
-  const canAfford = profile.credits >= SCIENCE_ENTRY_STAKE
+  const canAfford = profile.credits >= selectedDifficultyCfg.stake
 
   const handleFindMatch = async () => {
     if (!canAfford || isMatchingAction) return
@@ -363,7 +366,7 @@ export function ScienceBattleArena({
       setClockNowMs(Date.now())
       prevStatusRef.current = matchedOrWaiting.status
       if (matchedOrWaiting.status === 'playing') {
-        onNotify(t.sciToastMatched, 'success')
+        onNotify(t.sciToastMatched(matchedOrWaiting.stake), 'success')
         await onSyncCredits()
       }
     } catch (err) {
@@ -537,7 +540,7 @@ export function ScienceBattleArena({
     if (game.end_reason === 'draw' || !game.winner_id) {
       return {
         tone: 'draw' as const,
-        title: t.sciResultDrawTitle,
+        title: t.sciResultDrawTitle(game.stake),
         creditText: t.xoCreditRefundTag(game.stake),
       }
     }
@@ -595,9 +598,19 @@ export function ScienceBattleArena({
                 {t.sciLobbySubtitle}
               </p>
             </div>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/75 bg-amber-50/90 px-3 py-1 text-[11px] font-semibold text-amber-900 dark:border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-200">
-              <Coins className="h-3.5 w-3.5" />
-              <span>{t.sciEntrySummary}</span>
+            <span
+              id="science-selected-tier-summary"
+              className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/75 bg-amber-50/90 px-3 py-1 text-[11px] font-semibold text-amber-900 dark:border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-200 tabular-nums"
+            >
+              <Coins className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                {t.sciEntrySummary(
+                  selectedDifficultyCfg.stake,
+                  selectedDifficultyCfg.payout,
+                  selectedDifficultyCfg.timeoutSeconds,
+                  selectedDifficultyCfg.optionCount,
+                )}
+              </span>
             </span>
           </div>
 
@@ -638,35 +651,56 @@ export function ScienceBattleArena({
             </div>
           </div>
 
-          {/* 2. Difficulty Picker (Easy / Medium / Hard) */}
+          {/* 2. Difficulty Picker (Easy 5->10 10s 3-opt | Medium 10->15 20s 4-opt | Hard 15->30 30s 5-opt) */}
           <div className="mt-5">
             <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[#4b5258] dark:text-neutral-300">
               {t.sciChooseDifficultyLabel}
             </p>
-            <div className="grid grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
               {SCIENCE_DIFFICULTY_OPTIONS.map((diff) => {
                 const isSelected = selectedDifficulty === diff.id
+                const affordable = profile.credits >= diff.stake
                 return (
                   <button
                     key={diff.id}
                     id={`science-difficulty-${diff.id}`}
                     type="button"
                     onClick={() => setSelectedDifficulty(diff.id)}
-                    className={`flex flex-col items-center justify-center gap-1 rounded-2xl border px-3 py-3 text-center transition cursor-pointer ${
+                    className={`flex flex-col items-start rounded-2xl border p-3.5 text-left transition cursor-pointer ${
                       isSelected
                         ? 'border-[#2e483b] bg-[#2e483b]/12 ring-2 ring-[#2e483b]/25 dark:border-[#68b58f] dark:bg-[#4d9a76]/20 dark:ring-[#68b58f]/30'
                         : 'border-[#2f3437]/12 bg-white/65 hover:border-[#2e483b]/40 hover:bg-white/85 dark:border-white/12 dark:bg-white/[0.04] dark:hover:border-white/25 dark:hover:bg-white/[0.08]'
-                    }`}
+                    } ${!affordable ? 'opacity-70' : ''}`}
                   >
-                    <span className="text-base" aria-hidden="true">
-                      {diff.emoji}
-                    </span>
-                    <span className="text-sm font-bold text-[#1e2326] dark:text-neutral-100">
-                      {lang === 'en' ? diff.labelEn : diff.labelTh}
-                    </span>
-                    <span className="text-[10px] font-medium text-[#52565c] dark:text-neutral-400">
-                      {lang === 'en' ? diff.badgeEn : diff.badgeTh}
-                    </span>
+                    <div className="flex w-full items-center justify-between gap-1.5">
+                      <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#1e2326] dark:text-neutral-100">
+                        <span aria-hidden="true">{diff.emoji}</span>
+                        <span>{lang === 'en' ? diff.labelEn : diff.labelTh}</span>
+                      </span>
+                      {!affordable ? (
+                        <span className="rounded-full bg-red-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-red-700 dark:bg-red-500/20 dark:text-red-300">
+                          {t.xoInsufficientBadge}
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-[#2f3437]/8 px-2 py-0.5 text-[10px] font-semibold text-[#4b5258] dark:bg-white/10 dark:text-neutral-300">
+                          {lang === 'en' ? diff.badgeEn : diff.badgeTh}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="mt-2.5 w-full space-y-1 border-t border-[#2f3437]/8 pt-2 text-xs dark:border-white/10 tabular-nums">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[#4b5258] dark:text-neutral-300">
+                          🪙 {t.xoEntryCostLabel(diff.stake)}
+                        </span>
+                        <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                          🏆 {t.xoWinRewardLabel(diff.payout)}
+                        </span>
+                      </div>
+                      <p className="text-[11px] font-medium text-[#52565c] dark:text-neutral-400">
+                        {t.sciDifficultyMetaLine(diff.timeoutSeconds, diff.optionCount)}
+                      </p>
+                    </div>
                   </button>
                 )
               })}
@@ -682,14 +716,14 @@ export function ScienceBattleArena({
             >
               <AlertTriangle className="h-4 w-4 shrink-0" />
               <span>
-                {t.xoInsufficientWarning(SCIENCE_ENTRY_STAKE, profile.credits)}
+                {t.xoInsufficientWarning(selectedDifficultyCfg.stake, profile.credits)}
               </span>
             </div>
           )}
 
           {/* Find Science Match CTA */}
           <div className="mt-5 flex flex-col items-stretch justify-between gap-3 border-t border-[#2f3437]/8 pt-4 dark:border-white/10 sm:flex-row sm:items-center">
-            <div className="text-xs text-[#4b5258] dark:text-neutral-300">
+            <div className="text-xs text-[#4b5258] dark:text-neutral-300 tabular-nums">
               <span className="font-semibold text-[#1e2326] dark:text-neutral-100">
                 {activeSubjectMeta.emoji}{' '}
                 {lang === 'en'
@@ -700,10 +734,14 @@ export function ScienceBattleArena({
                   ? activeDifficultyMeta.labelEn
                   : activeDifficultyMeta.labelTh}
               </span>{' '}
-              — {t.xoEntryCostLabel(SCIENCE_ENTRY_STAKE)} →{' '}
+              — {t.xoEntryCostLabel(selectedDifficultyCfg.stake)} →{' '}
               <span className="font-semibold text-emerald-700 dark:text-emerald-300">
-                {t.xoWinRewardLabel(SCIENCE_WIN_PAYOUT)}
-              </span>
+                {t.xoWinRewardLabel(selectedDifficultyCfg.payout)}
+              </span>{' '}
+              ({t.sciDifficultyMetaLine(
+                selectedDifficultyCfg.timeoutSeconds,
+                selectedDifficultyCfg.optionCount,
+              )})
             </div>
 
             <button
@@ -775,7 +813,7 @@ export function ScienceBattleArena({
           {t.sciSearchingTitle}
         </h2>
         <p className="mt-1.5 max-w-md text-xs leading-relaxed text-[#4b5258] dark:text-neutral-300 sm:text-sm">
-          {t.sciSearchingSub(subjName, diffName)}
+          {t.sciSearchingSub(subjName, diffName, game.stake)}
         </p>
 
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
@@ -783,8 +821,12 @@ export function ScienceBattleArena({
             {activeSubjectMeta.emoji} {subjName} • {activeDifficultyMeta.emoji}{' '}
             {diffName}
           </span>
-          <span className="rounded-full border border-amber-300/70 bg-amber-50/90 px-3 py-1 text-xs font-semibold text-amber-900 dark:border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-200">
-            🪙 10 → 20
+          <span className="rounded-full border border-amber-300/70 bg-amber-50/90 px-3 py-1 text-xs font-semibold text-amber-900 dark:border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-200 tabular-nums">
+            🪙 {game.stake} → {game.payout} •{' '}
+            {t.sciDifficultyMetaLine(
+              game.question_timeout_seconds,
+              activeDifficultyMeta.optionCount,
+            )}
           </span>
         </div>
 
@@ -1091,41 +1133,53 @@ export function ScienceBattleArena({
       ) : (
         /* Active Question Arena */
         <div className="space-y-4">
-          {/* 15-Second Countdown Bar */}
-          <div className="space-y-1.5 rounded-2xl border border-[#2f3437]/10 bg-white/60 p-3 dark:border-white/10 dark:bg-white/[0.05]">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-[#1e2326] dark:text-neutral-100">
-                {t.sciQuestionProgress(game.current_question_index + 1, totalQ)}
-              </span>
-              <span
-                id="science-question-timer"
-                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-bold tabular-nums ${
-                  remainingSeconds <= 4
-                    ? 'animate-pulse bg-red-500/18 text-red-700 dark:bg-red-500/25 dark:text-red-300'
-                    : remainingSeconds <= 8
-                      ? 'bg-amber-500/18 text-amber-800 dark:bg-amber-400/20 dark:text-amber-200'
-                      : 'bg-[#2e483b]/12 text-[#2e483b] dark:bg-[#4d9a76]/20 dark:text-[#86d1ab]'
-                }`}
-              >
-                <Clock className="h-3.5 w-3.5" />
-                <span>{t.xoTurnTimerLabel(remainingSeconds)}</span>
-              </span>
-            </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-[#2f3437]/10 dark:bg-white/12">
-              <div
-                className={`h-full rounded-full transition-all duration-200 ${
-                  remainingSeconds <= 4
-                    ? 'bg-red-500'
-                    : remainingSeconds <= 8
-                      ? 'bg-amber-500'
-                      : 'bg-[#2e483b] dark:bg-[#4d9a76]'
-                }`}
-                style={{ width: `${timerPct}%` }}
-              />
-            </div>
-          </div>
+          {/* Per-Difficulty Countdown Bar (Easy 10s / Medium 20s / Hard 30s) */}
+          {(() => {
+            const urgentThreshold = Math.min(
+              5,
+              Math.max(3, Math.ceil(questionTimeoutSeconds * 0.28)),
+            )
+            const warnThreshold = Math.ceil(questionTimeoutSeconds * 0.5)
+            const isUrgent = remainingSeconds <= urgentThreshold
+            const isWarn = !isUrgent && remainingSeconds <= warnThreshold
 
-          {/* Question Stem & 4 Options */}
+            return (
+              <div className="space-y-1.5 rounded-2xl border border-[#2f3437]/10 bg-white/60 p-3 dark:border-white/10 dark:bg-white/[0.05]">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-[#1e2326] dark:text-neutral-100">
+                    {t.sciQuestionProgress(game.current_question_index + 1, totalQ)}
+                  </span>
+                  <span
+                    id="science-question-timer"
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-bold tabular-nums ${
+                      isUrgent
+                        ? 'animate-pulse bg-red-500/18 text-red-700 dark:bg-red-500/25 dark:text-red-300'
+                        : isWarn
+                          ? 'bg-amber-500/18 text-amber-800 dark:bg-amber-400/20 dark:text-amber-200'
+                          : 'bg-[#2e483b]/12 text-[#2e483b] dark:bg-[#4d9a76]/20 dark:text-[#86d1ab]'
+                    }`}
+                  >
+                    <Clock className="h-3.5 w-3.5" />
+                    <span>{t.xoTurnTimerLabel(remainingSeconds)}</span>
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-[#2f3437]/10 dark:bg-white/12">
+                  <div
+                    className={`h-full rounded-full transition-all duration-200 ${
+                      isUrgent
+                        ? 'bg-red-500'
+                        : isWarn
+                          ? 'bg-amber-500'
+                          : 'bg-[#2e483b] dark:bg-[#4d9a76]'
+                    }`}
+                    style={{ width: `${timerPct}%` }}
+                  />
+                </div>
+              </div>
+            )
+          })()}
+
+          {/* Question Stem & Dynamic 3 / 4 / 5 Options */}
           {!currentQuestion ? (
             <div className="flex items-center justify-center gap-2 py-10 text-sm text-[#4b5258] dark:text-neutral-300">
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -1142,12 +1196,25 @@ export function ScienceBattleArena({
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div
+                id="science-options-grid"
+                className={`grid grid-cols-1 gap-2.5 ${
+                  currentQuestion.options.length === 3
+                    ? 'sm:grid-cols-1'
+                    : 'sm:grid-cols-2'
+                }`}
+              >
                 {currentQuestion.options.map((optText, idx) => {
                   const answered = Boolean(myCurrentAnswer)
                   const isMyChoice = myCurrentAnswer?.choice_index === idx
                   const isCorrectOption = currentQuestion.correct_index === idx
                   const revealCorrect = answered || remainingSeconds === 0
+                  const optionLabel =
+                    lang === 'en'
+                      ? OPTION_LABELS_EN[idx] ?? String(idx + 1)
+                      : OPTION_LABELS_TH[idx] ?? String(idx + 1)
+                  const isFifthOddItem =
+                    currentQuestion.options.length === 5 && idx === 4
 
                   let optionStyle =
                     'border-[#2f3437]/15 bg-white/80 text-[#1e2326] hover:border-[#2e483b] hover:bg-white dark:border-white/14 dark:bg-neutral-800/80 dark:text-neutral-100 dark:hover:border-[#68b58f] dark:hover:bg-neutral-800 cursor-pointer'
@@ -1172,7 +1239,9 @@ export function ScienceBattleArena({
                       type="button"
                       disabled={answered || isSubmittingAnswer || remainingSeconds === 0}
                       onClick={() => void handleSelectOption(idx)}
-                      className={`flex items-center gap-3 rounded-2xl border-2 px-4 py-3.5 text-left text-sm font-medium transition ${optionStyle}`}
+                      className={`flex items-center gap-3 rounded-2xl border-2 px-4 py-3.5 text-left text-sm font-medium transition ${optionStyle} ${
+                        isFifthOddItem ? 'sm:col-span-2' : ''
+                      }`}
                     >
                       <span
                         className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-bold ${
@@ -1183,7 +1252,7 @@ export function ScienceBattleArena({
                               : 'bg-[#2f3437]/10 text-[#1e2326] dark:bg-white/12 dark:text-neutral-100'
                         }`}
                       >
-                        {OPTION_LETTERS[idx]}
+                        {optionLabel}
                       </span>
                       <span className="flex-1 leading-snug">{optText}</span>
                       {revealCorrect && isCorrectOption && (

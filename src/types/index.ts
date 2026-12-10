@@ -143,7 +143,7 @@ export interface ScienceQuestion {
   subject: ScienceSubject
   difficulty: ScienceDifficulty
   question: string
-  options: [string, string, string, string]
+  options: string[]
   correct_index: number
   explanation: string
 }

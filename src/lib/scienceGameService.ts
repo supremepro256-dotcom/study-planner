@@ -13,10 +13,7 @@ import { translateErrorMessage } from './authErrors'
 import { fetchUserCredits, updateLocalPreviewUserCredits } from './dataService'
 import { isSupabaseConfigured, supabase } from './supabase'
 
-export const SCIENCE_ENTRY_STAKE = 10
-export const SCIENCE_WIN_PAYOUT = 20
 export const SCIENCE_TOTAL_QUESTIONS = 10
-export const SCIENCE_QUESTION_TIMEOUT_SECONDS = 15
 
 export interface ScienceSubjectOption {
   id: ScienceSubject
@@ -61,6 +58,10 @@ export interface ScienceDifficultyOption {
   labelEn: string
   badgeTh: string
   badgeEn: string
+  stake: number
+  payout: number
+  timeoutSeconds: number
+  optionCount: 3 | 4 | 5
 }
 
 export const SCIENCE_DIFFICULTY_OPTIONS: ScienceDifficultyOption[] = [
@@ -71,6 +72,10 @@ export const SCIENCE_DIFFICULTY_OPTIONS: ScienceDifficultyOption[] = [
     labelEn: 'Easy',
     badgeTh: 'พื้นฐาน',
     badgeEn: 'Fundamentals',
+    stake: 5,
+    payout: 10,
+    timeoutSeconds: 10,
+    optionCount: 3,
   },
   {
     id: 'medium',
@@ -79,6 +84,10 @@ export const SCIENCE_DIFFICULTY_OPTIONS: ScienceDifficultyOption[] = [
     labelEn: 'Medium',
     badgeTh: 'คำนวณ/วิเคราะห์',
     badgeEn: 'Analytical',
+    stake: 10,
+    payout: 15,
+    timeoutSeconds: 20,
+    optionCount: 4,
   },
   {
     id: 'hard',
@@ -87,8 +96,21 @@ export const SCIENCE_DIFFICULTY_OPTIONS: ScienceDifficultyOption[] = [
     labelEn: 'Hard',
     badgeTh: 'ระดับสอบเข้า',
     badgeEn: 'Exam Challenge',
+    stake: 15,
+    payout: 30,
+    timeoutSeconds: 30,
+    optionCount: 5,
   },
 ]
+
+export function getScienceDifficultyConfig(
+  difficulty: ScienceDifficulty,
+): ScienceDifficultyOption {
+  return (
+    SCIENCE_DIFFICULTY_OPTIONS.find((item) => item.id === difficulty) ??
+    SCIENCE_DIFFICULTY_OPTIONS[0]
+  )
+}
 
 function parseAnswerArray(raw: unknown): ScienceAnswerEntry[] {
   if (!Array.isArray(raw)) return []
@@ -111,6 +133,7 @@ export function normalizeScienceGameRow(raw: Record<string, unknown>): ScienceGa
     raw.difficulty === 'medium' || raw.difficulty === 'hard'
       ? raw.difficulty
       : 'easy'
+  const diffCfg = getScienceDifficultyConfig(difficulty)
   const status: ScienceGame['status'] =
     raw.status === 'playing' ||
     raw.status === 'finished' ||
@@ -131,14 +154,14 @@ export function normalizeScienceGameRow(raw: Record<string, unknown>): ScienceGa
     difficulty,
     player_a_id: String(raw.player_a_id),
     player_b_id: raw.player_b_id ? String(raw.player_b_id) : null,
-    stake: Number(raw.stake ?? SCIENCE_ENTRY_STAKE),
-    payout: Number(raw.payout ?? SCIENCE_WIN_PAYOUT),
+    stake: Number(raw.stake ?? diffCfg.stake),
+    payout: Number(raw.payout ?? diffCfg.payout),
     question_ids: Array.isArray(raw.question_ids)
       ? raw.question_ids.map((id) => String(id))
       : [],
     current_question_index: Number(raw.current_question_index ?? 0),
     question_timeout_seconds: Number(
-      raw.question_timeout_seconds ?? SCIENCE_QUESTION_TIMEOUT_SECONDS,
+      raw.question_timeout_seconds ?? diffCfg.timeoutSeconds,
     ),
     question_started_at: raw.question_started_at
       ? String(raw.question_started_at)
@@ -238,7 +261,7 @@ function clearLocalScienceTimers(): void {
   }
 }
 
-function shuffleArray<T>(items: T[]): T[] {
+export function fisherYatesShuffle<T>(items: T[]): T[] {
   const copy = [...items]
   for (let i = copy.length - 1; i > 0; i -= 1) {
     const j = Math.floor(Math.random() * (i + 1))
@@ -257,7 +280,10 @@ function scheduleLocalBotAnswer(game: ScienceGame): void {
   const botAlreadyAnswered = game.player_b_answers.some((a) => a.q_index === qIndex)
   if (botAlreadyAnswered) return
 
-  const delayMs = 2400 + Math.floor(Math.random() * 4400)
+  const minDelay = game.difficulty === 'easy' ? 1800 : game.difficulty === 'medium' ? 2400 : 2800
+  const jitter = game.difficulty === 'easy' ? 2600 : game.difficulty === 'medium' ? 4200 : 5000
+  const delayMs = minDelay + Math.floor(Math.random() * jitter)
+
   localScienceBotAnswerTimer = window.setTimeout(() => {
     localScienceBotAnswerTimer = null
     if (
@@ -274,6 +300,7 @@ function scheduleLocalBotAnswer(game: ScienceGame): void {
 
     const qId = localScienceGame.question_ids[qIndex]
     const question = SCIENCE_QUESTION_BANK.find((q) => q.id === qId)
+    const optionCount = question?.options.length ?? 4
     const accuracy =
       localScienceGame.difficulty === 'easy'
         ? 0.72
@@ -283,13 +310,16 @@ function scheduleLocalBotAnswer(game: ScienceGame): void {
     const willBeCorrect = Math.random() < accuracy
     let chosen = question?.correct_index ?? 0
     if (!willBeCorrect) {
-      const wrongChoices = [0, 1, 2, 3].filter((c) => c !== chosen)
-      chosen = wrongChoices[Math.floor(Math.random() * wrongChoices.length)]
+      const wrongChoices = Array.from({ length: optionCount }, (_, i) => i).filter(
+        (c) => c !== chosen,
+      )
+      chosen = wrongChoices[Math.floor(Math.random() * wrongChoices.length)] ?? 0
     }
 
-    const startedMs = Date.parse(localScienceGame.question_started_at ?? '') || Date.now()
+    const startedMs =
+      Date.parse(localScienceGame.question_started_at ?? '') || Date.now()
     const elapsedMs = Math.min(
-      SCIENCE_QUESTION_TIMEOUT_SECONDS * 1000,
+      localScienceGame.question_timeout_seconds * 1000,
       Math.max(400, Date.now() - startedMs),
     )
     const isCorrect = question ? chosen === question.correct_index : false
@@ -385,12 +415,10 @@ export async function fetchScienceQuestionsByIds(
     const byId = new Map<string, ScienceQuestion>()
     for (const row of data) {
       const rawOpts = Array.isArray(row.options) ? row.options : []
-      const options: [string, string, string, string] = [
-        String(rawOpts[0] ?? ''),
-        String(rawOpts[1] ?? ''),
-        String(rawOpts[2] ?? ''),
-        String(rawOpts[3] ?? ''),
-      ]
+      // Preserve dynamic 3, 4, or 5 answer choices directly from JSONB array
+      const options = rawOpts
+        .map((opt) => String(opt ?? '').trim())
+        .filter((opt) => opt.length > 0)
       byId.set(String(row.id), {
         id: String(row.id),
         subject:
@@ -436,18 +464,20 @@ export async function findOrCreateScienceMatch(
     return normalizeScienceGameRow(data as Record<string, unknown>)
   }
 
-  // Local Preview Mode matchmaking
+  // Local Preview Mode matchmaking with per-difficulty stake, payout, timeout & Fisher-Yates shuffle
+  const diffCfg = getScienceDifficultyConfig(difficulty)
   const credits = await fetchUserCredits(userId)
-  if (credits < SCIENCE_ENTRY_STAKE) {
+  if (credits < diffCfg.stake) {
     throw new Error('INSUFFICIENT_CREDITS')
   }
 
-  const pool = SCIENCE_QUESTION_BANK.filter(
+  const allPoolIds = SCIENCE_QUESTION_BANK.filter(
     (q) => q.subject === subject && q.difficulty === difficulty,
+  ).map((q) => q.id)
+  const pickedIds = fisherYatesShuffle(allPoolIds).slice(
+    0,
+    SCIENCE_TOTAL_QUESTIONS,
   )
-  const pickedIds = shuffleArray(pool)
-    .slice(0, SCIENCE_TOTAL_QUESTIONS)
-    .map((q) => q.id)
 
   clearLocalScienceTimers()
   const nowIso = new Date().toISOString()
@@ -457,11 +487,11 @@ export async function findOrCreateScienceMatch(
     difficulty,
     player_a_id: userId,
     player_b_id: null,
-    stake: SCIENCE_ENTRY_STAKE,
-    payout: SCIENCE_WIN_PAYOUT,
+    stake: diffCfg.stake,
+    payout: diffCfg.payout,
     question_ids: [],
     current_question_index: 0,
-    question_timeout_seconds: SCIENCE_QUESTION_TIMEOUT_SECONDS,
+    question_timeout_seconds: diffCfg.timeoutSeconds,
     question_started_at: null,
     round_completed_at: null,
     player_a_score: 0,
@@ -490,7 +520,7 @@ export async function findOrCreateScienceMatch(
     ) {
       return
     }
-    updateLocalPreviewUserCredits(userId, -SCIENCE_ENTRY_STAKE)
+    updateLocalPreviewUserCredits(userId, -diffCfg.stake)
     const startIso = new Date().toISOString()
     const matched: ScienceGame = {
       ...localScienceGame,
@@ -578,7 +608,7 @@ export async function submitScienceAnswer(
   const startedMs =
     Date.parse(localScienceGame.question_started_at ?? '') || Date.now()
   const elapsedMs = Math.min(
-    SCIENCE_QUESTION_TIMEOUT_SECONDS * 1000,
+    localScienceGame.question_timeout_seconds * 1000,
     Math.max(150, Date.now() - startedMs),
   )
 

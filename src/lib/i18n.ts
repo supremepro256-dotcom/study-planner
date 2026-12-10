@@ -497,7 +497,7 @@ export const translations = {
       'จับคู่เฉพาะผู้เล่นออนไลน์ที่เลือกตัวคูณระดับเดียวกันแบบเรียลไทม์',
       'หักเครดิตทั้งสองฝั่งทันทีเมื่อจับคู่สำเร็จและเริ่มเกม',
       'ฝ่ายชนะได้รับเครดิตรางวัลเต็มจำนวน (2 เท่าของที่ลง) หากเสมอคืนเครดิตให้ทั้งสองฝั่งเต็มจำนวน',
-      'แต่ละตามีเวลาเดิน 20 วินาที หากหมดเวลาจะถูกปรับแพ้บายเพื่อป้องกันการทิ้งเกม',
+      'แต่ละตามีเวลาเดิน 10 วินาที หากหมดเวลาจะถูกปรับแพ้บายเพื่อป้องกันการทิ้งเกม',
     ],
     xoSearchingTitle: 'กำลังค้นหาคู่แข่งออนไลน์...',
     xoSearchingSub: (multLabel: string, stake: number) =>
@@ -521,7 +521,7 @@ export const translations = {
     xoResultWinTimeoutTitle: 'คุณชนะบาย! คู่แข่งหมดเวลาเดิน ⏱️',
     xoResultWinForfeitTitle: 'คุณชนะ! คู่แข่งขอยอมแพ้ 🏳️',
     xoResultLoseTitle: 'เสียดายด้วย รอบนี้คู่แข่งชนะ',
-    xoResultLoseTimeoutTitle: 'หมดเวลาเดิน (20 วินาที) คุณแพ้บาย ⏱️',
+    xoResultLoseTimeoutTitle: 'หมดเวลาเดิน (10 วินาที) คุณแพ้บาย ⏱️',
     xoResultLoseForfeitTitle: 'คุณขอยอมแพ้ในรอบนี้',
     xoResultDrawTitle: 'เสมอกัน! คืนเครดิตเต็มจำนวน 🤝',
     xoCreditRewardTag: (payout: number) => `ได้รับรางวัล +${payout} เครดิต`,
@@ -533,7 +533,7 @@ export const translations = {
     xoToastMatched: (stake: number) =>
       `จับคู่สำเร็จ! หัก ${stake} เครดิตและเริ่มเกม XO แล้ว`,
     xoToastSearchCancelled: 'ยกเลิกการค้นหาคู่แข่งแล้ว',
-    xoErrorInsufficient: 'เครดิตของคุณไม่เพียงพอสำหรับระดับตัวคูณนี้',
+    xoErrorInsufficient: 'เครดิตของคุณไม่เพียงพอสำหรับระดับนี้',
     xoErrorNotYourTurn: 'ยังไม่ถึงตาของคุณ กรุณารอคู่แข่งเดินก่อน',
     xoErrorCellOccupied: 'ช่องนี้มีหมากวางอยู่แล้ว',
     xoErrorSchemaNotReady:
@@ -552,33 +552,37 @@ export const translations = {
     miniGameHubSubtitle:
       'พักสมองด้วยเกมแข่งขันออนไลน์แบบเรียลไทม์ สะสมเครดิตและท้าทายความรู้วิทยาศาสตร์',
     miniGameTabXoTitle: 'เกม XO ออนไลน์',
-    miniGameTabXoDesc: 'เลือกตัวคูณ 1x–10x จับคู่สด',
+    miniGameTabXoDesc: 'ตัวคูณ 1x–10x • จับเวลา 10 วิ/ตา',
     miniGameTabScienceTitle: 'แข่งวิทยาศาสตร์ (Science Battle)',
-    miniGameTabScienceDesc: 'ดวล 10 ข้อ ฟิสิกส์ / เคมี / ชีวะ • ลง 10 ชนะ 20',
+    miniGameTabScienceDesc: 'ดวล 10 ข้อ ฟิสิกส์ / เคมี / ชีวะ • 3–5 ตัวเลือก',
     rtStatusConnected: 'เรียลไทม์สด',
     rtStatusConnecting: 'กำลังเชื่อมต่อ...',
     rtStatusReconnecting: 'กำลังเชื่อมต่อใหม่...',
     // Science Battle (Real-time 10-Question Science Quiz)
     sciLobbyTitle: 'Science Battle — แข่งตอบคำถามวิทยาศาสตร์',
     sciLobbySubtitle:
-      'เลือกวิชาและระดับความยากเพื่อจับคู่ดวล 10 ข้อแบบเรียลไทม์ (ข้อละ 15 วินาที)',
+      'เลือกวิชาและระดับความยากเพื่อจับคู่ดวล 10 ข้อแบบเรียลไทม์ (กติกา เวลา และจำนวนตัวเลือกตามระดับ)',
     sciChooseSubjectLabel: '1. เลือกวิชาที่ต้องการแข่ง',
-    sciChooseDifficultyLabel: '2. เลือกระดับความยาก',
-    sciEntrySummary: 'ค่าเข้าเล่น 10 เครดิต • ชนะได้ 20 เครดิต • เสมอคืน 10 เครดิตทั้งสองฝั่ง',
+    sciChooseDifficultyLabel: '2. เลือกระดับความยาก (เครดิต / เวลา / ตัวเลือก)',
+    sciEntrySummary: (stake: number, payout: number, sec: number, choices: number) =>
+      `ลง ${stake} ชนะ ${payout} 🪙 • เสมอคืน ${stake} • ${sec} วิ/ข้อ • ${choices} ตัวเลือก`,
+    sciDifficultyMetaLine: (sec: number, choices: number) =>
+      `⏱ ${sec} วิ/ข้อ • ${choices} ตัวเลือก`,
     sciFindMatchBtn: 'ค้นหาคู่แข่งวิทย์',
     sciRulesTitle: 'กติกาการแข่ง Science Battle',
     sciRulesList: [
-      'จับคู่เฉพาะผู้เล่นที่เลือกวิชาเดียวกันและระดับความยากเดียวกันเท่านั้น',
-      'ค่าเข้าเล่น 10 เครดิต หักเมื่อจับคู่สำเร็จ • ชนะรับ 20 เครดิต • เสมอคืน 10 เครดิตเต็มจำนวน',
-      'สุ่มข้อสอบชุดเดียวกัน 10 ข้อจากคลังข้อสอบ มีเวลาคิดข้อละ 15 วินาที',
+      'ง่าย: ลง 5 ชนะ 10 (เสมอคืน 5) • 10 วิ/ข้อ • 3 ตัวเลือก | ปานกลาง: ลง 10 ชนะ 15 (เสมอคืน 10) • 20 วิ/ข้อ • 4 ตัวเลือก',
+      'ยาก: ลง 15 ชนะ 30 (เสมอคืน 15) • 30 วิ/ข้อ • 5 ตัวเลือก (จับคู่เฉพาะวิชาและระดับเดียวกันเท่านั้น)',
+      'สุ่มข้อสอบชุดเดียวกัน 10 ข้อไม่ซ้ำกันด้วย Fisher-Yates Shuffle จากคลังข้อสอบทั้งหมด',
       'ตัดสินจากจำนวนข้อที่ตอบถูกมากที่สุด หากคะแนนเท่ากันผู้ที่ใช้เวลารวมน้อยกว่าจะชนะ',
     ],
     sciSearchingTitle: 'กำลังค้นหาคู่แข่งสายวิทย์...',
-    sciSearchingSub: (subject: string, diff: string) =>
-      `จับคู่ห้องวิชา${subject} (ระดับ${diff}) • ยังไม่หัก 10 เครดิตจนกว่าจะพบคู่แข่ง`,
+    sciSearchingSub: (subject: string, diff: string, stake: number) =>
+      `จับคู่ห้องวิชา${subject} (ระดับ${diff}) • ยังไม่หัก ${stake} เครดิตจนกว่าจะพบคู่แข่ง`,
     sciPreviewBotHint:
       'โหมดทดลองบนเครื่อง: ระบบจะจำลองคู่แข่งสายวิทย์เข้าร่วมใน 1.5 วินาที',
-    sciToastMatched: 'จับคู่ Science Battle สำเร็จ! หัก 10 เครดิตและเริ่มข้อที่ 1 แล้ว',
+    sciToastMatched: (stake: number) =>
+      `จับคู่ Science Battle สำเร็จ! หัก ${stake} เครดิตและเริ่มข้อที่ 1 แล้ว`,
     sciToastSearchCancelled: 'ยกเลิกการค้นหาคู่แข่ง Science Battle แล้ว',
     sciQuestionProgress: (curr: number, total: number) => `ข้อที่ ${curr} / ${total}`,
     sciThinkingStatus: 'กำลังคิด...',
@@ -598,12 +602,13 @@ export const translations = {
     sciResultLoseScoreTitle: 'รอบนี้คู่แข่งตอบถูกมากกว่า สู้ใหม่รอบหน้า!',
     sciResultLoseSpeedTitle: 'คะแนนเท่ากัน แต่คู่แข่งตอบเร็วกว่าเล็กน้อย ⏱️',
     sciResultLoseForfeitTitle: 'คุณขอยอมแพ้ในรอบนี้',
-    sciResultDrawTitle: 'เสมอกันทั้งคะแนนและเวลา! คืน 10 เครดิตเต็มจำนวน 🤝',
+    sciResultDrawTitle: (stake: number) =>
+      `เสมอกันทั้งคะแนนและเวลา! คืน ${stake} เครดิตเต็มจำนวน 🤝`,
     sciTiebreakerNote: 'ตัดสินจากจำนวนข้อที่ถูกก่อน หากเท่ากันดูเวลารวมที่ใช้น้อยกว่า',
     sciErrorQuestionsNotReady:
       'ยังไม่มีข้อสอบครบ 10 ข้อในวิชานี้ กรุณารันคำสั่ง SQL เพิ่มคลังข้อสอบใน Supabase ก่อน',
     sciErrorSchemaNotReady:
-      'ยังไม่ได้รันคำสั่ง SQL สร้างตาราง science_questions และ science_games ใน Supabase',
+      'ยังไม่ได้รันคำสั่ง SQL อัปเกรดตาราง science_questions และ science_games ใน Supabase',
     sciBackToLobby: 'กลับหน้าเลือกวิชา',
   },
   en: {
@@ -1085,7 +1090,7 @@ export const translations = {
       'Matches only online players selecting the exact same multiplier tier in real time.',
       'Entry credits are deducted from both players once matched and the game starts.',
       'Winner earns the full 2x credit payout; on a Draw, both players receive a full refund.',
-      'Each turn has a 20-second timer — running out of time triggers an automatic forfeit.',
+      'Each turn has a 10-second timer — running out of time triggers an automatic forfeit.',
     ],
     xoSearchingTitle: 'Searching for an Opponent...',
     xoSearchingSub: (multLabel: string, stake: number) =>
@@ -1110,7 +1115,7 @@ export const translations = {
     xoResultWinTimeoutTitle: 'Victory by Timeout! ⏱️',
     xoResultWinForfeitTitle: 'Victory! Opponent Forfeited 🏳️',
     xoResultLoseTitle: 'Defeat — Opponent Won',
-    xoResultLoseTimeoutTitle: 'Time Expired (20s) — Auto Forfeit ⏱️',
+    xoResultLoseTimeoutTitle: 'Time Expired (10s) — Auto Forfeit ⏱️',
     xoResultLoseForfeitTitle: 'You Forfeited This Match',
     xoResultDrawTitle: 'It’s a Draw! Full Credit Refund 🤝',
     xoCreditRewardTag: (payout: number) => `Earned +${payout} Credits`,
@@ -1122,7 +1127,7 @@ export const translations = {
     xoToastMatched: (stake: number) =>
       `Match found! Deducted ${stake} credits — game on!`,
     xoToastSearchCancelled: 'Matchmaking cancelled',
-    xoErrorInsufficient: 'Not enough credits for this multiplier tier',
+    xoErrorInsufficient: 'Not enough credits for this tier',
     xoErrorNotYourTurn: 'Not your turn yet — please wait for your opponent',
     xoErrorCellOccupied: 'That square is already occupied',
     xoErrorSchemaNotReady:
@@ -1142,33 +1147,37 @@ export const translations = {
     miniGameHubSubtitle:
       'Take a quick break with live online matches, earn credits, and test your science skills',
     miniGameTabXoTitle: 'XO (Tic-Tac-Toe)',
-    miniGameTabXoDesc: '1x–10x multipliers • live match',
+    miniGameTabXoDesc: '1x–10x multipliers • 10s/turn',
     miniGameTabScienceTitle: 'Science Battle',
-    miniGameTabScienceDesc: '10-Q Physics / Chem / Bio • Entry 10 → Win 20',
+    miniGameTabScienceDesc: '10-Q Physics / Chem / Bio • 3–5 choices',
     rtStatusConnected: 'Live Sync',
     rtStatusConnecting: 'Connecting...',
     rtStatusReconnecting: 'Reconnecting...',
     // Science Battle (Real-time 10-Question Science Quiz)
     sciLobbyTitle: 'Science Battle — Real-time Science Quiz',
     sciLobbySubtitle:
-      'Pick a subject & difficulty for a live 10-question duel (15s per question)',
+      'Pick a subject & difficulty for a live 10-question duel (stakes, timer & choices scale by tier)',
     sciChooseSubjectLabel: '1. Choose Subject',
-    sciChooseDifficultyLabel: '2. Choose Difficulty',
-    sciEntrySummary: 'Entry 10 Credits • Win 20 Credits • Draw Refunds 10 Each',
+    sciChooseDifficultyLabel: '2. Choose Difficulty (Credits / Timer / Choices)',
+    sciEntrySummary: (stake: number, payout: number, sec: number, choices: number) =>
+      `Entry ${stake} → Win ${payout} 🪙 • Draw +${stake} • ${sec}s/Q • ${choices} choices`,
+    sciDifficultyMetaLine: (sec: number, choices: number) =>
+      `⏱ ${sec}s/Q • ${choices} choices`,
     sciFindMatchBtn: 'Find Science Match',
     sciRulesTitle: 'Science Battle Rules',
     sciRulesList: [
-      'Matches only players who selected the exact same subject and difficulty.',
-      'Entry is 10 credits (deducted once matched) • Winner earns 20 • Draw refunds 10 each.',
-      'Both players answer the exact same 10 randomized questions (15s timer each).',
+      'Easy: Entry 5 → Win 10 (Draw 5) • 10s/Q • 3 choices | Medium: Entry 10 → Win 15 (Draw 10) • 20s/Q • 4 choices',
+      'Hard: Entry 15 → Win 30 (Draw 15) • 30s/Q • 5 choices (matches exact same subject & difficulty)',
+      'Draws 10 unique shared questions via Fisher-Yates shuffle across the full question bank.',
       'Most correct answers wins; if tied on score, the faster total response time wins.',
     ],
     sciSearchingTitle: 'Searching for a Science Rival...',
-    sciSearchingSub: (subject: string, diff: string) =>
-      `Matching ${subject} (${diff}) • 10 credits deducted only once matched`,
+    sciSearchingSub: (subject: string, diff: string, stake: number) =>
+      `Matching ${subject} (${diff}) • ${stake} credits deducted only once matched`,
     sciPreviewBotHint:
       'Local Preview Mode: a simulated science rival will join automatically in ~1.5s.',
-    sciToastMatched: 'Science Battle matched! Deducted 10 credits — Question 1 starts now!',
+    sciToastMatched: (stake: number) =>
+      `Science Battle matched! Deducted ${stake} credits — Question 1 starts now!`,
     sciToastSearchCancelled: 'Science Battle matchmaking cancelled',
     sciQuestionProgress: (curr: number, total: number) => `Question ${curr} / ${total}`,
     sciThinkingStatus: 'Thinking...',
@@ -1188,12 +1197,13 @@ export const translations = {
     sciResultLoseScoreTitle: 'Defeat — Opponent Scored Higher',
     sciResultLoseSpeedTitle: 'Tied Score — Opponent Answered Faster ⏱️',
     sciResultLoseForfeitTitle: 'You Forfeited This Match',
-    sciResultDrawTitle: 'Exact Draw! Full 10-Credit Refund 🤝',
+    sciResultDrawTitle: (stake: number) =>
+      `Exact Draw! Full ${stake}-Credit Refund 🤝`,
     sciTiebreakerNote: 'Scored by correct answers first; fastest total time breaks ties.',
     sciErrorQuestionsNotReady:
       'Need at least 10 seeded questions for this category. Please run the SQL seed script in Supabase.',
     sciErrorSchemaNotReady:
-      'Please run the Science Battle SQL schema in Supabase SQL Editor first',
+      'Please run the Science Battle SQL upgrade in Supabase SQL Editor first',
     sciBackToLobby: 'Back to Lobby',
   },
 } as const

@@ -2,19 +2,21 @@ import type { ScienceQuestion } from '../types'
 
 /**
  * Curated 90-question Thai Science Question Bank (3 subjects × 3 difficulties × 10 questions).
- * Mirrors the exact seed set in `minigame_science_upgrade.sql` so both Supabase and Local Preview Mode
- * have 90 verified high-school level questions with concise Thai explanations.
+ * Option counts match each difficulty tier:
+ *   - Easy:   3 options (ก–ค / A–C)
+ *   - Medium: 4 options (ก–ง / A–D)
+ *   - Hard:   5 options (ก–จ / A–E)
  */
 export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
   // ===========================================================================
-  // PHYSICS — EASY (10)
+  // PHYSICS — EASY (10 questions × 3 options)
   // ===========================================================================
   {
     id: 'phy-easy-01',
     subject: 'physics',
     difficulty: 'easy',
     question: 'หน่วยมาตรฐานในระบบ SI ของ "แรง" (Force) คือข้อใด',
-    options: ['จูล (J)', 'นิวตัน (N)', 'วัตต์ (W)', 'ปาสคาล (Pa)'],
+    options: ['จูล (J)', 'นิวตัน (N)', 'วัตต์ (W)'],
     correct_index: 1,
     explanation: 'แรงมีหน่วย SI คือ นิวตัน (N) โดย 1 N = 1 kg·m/s²',
   },
@@ -23,16 +25,16 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'physics',
     difficulty: 'easy',
     question: 'ปริมาณใดต่อไปนี้เป็น "ปริมาณเวกเตอร์" (มีทั้งขนาดและทิศทาง)',
-    options: ['มวล', 'อุณหภูมิ', 'ความเร็ว', 'ระยะทาง'],
+    options: ['มวล', 'อุณหภูมิ', 'ความเร็ว'],
     correct_index: 2,
-    explanation: 'ความเร็ว (Velocity) มีทั้งขนาดและทิศทาง ส่วนมวล อุณหภูมิ และระยะทางเป็นปริมาณสเกลาร์',
+    explanation: 'ความเร็ว (Velocity) มีทั้งขนาดและทิศทาง ส่วนมวลและอุณหภูมิเป็นปริมาณสเกลาร์',
   },
   {
     id: 'phy-easy-03',
     subject: 'physics',
     difficulty: 'easy',
     question: 'วัตถุมวล 4 kg ถูกแรงลัพธ์กระทำจนเคลื่อนที่ด้วยความเร่ง 3 m/s² แรงลัพธ์ที่กระทำมีขนาดกี่นิวตัน',
-    options: ['7 N', '12 N', '1.33 N', '24 N'],
+    options: ['7 N', '12 N', '24 N'],
     correct_index: 1,
     explanation: 'จากกฎข้อที่ 2 ของนิวตัน F = ma = 4 × 3 = 12 N',
   },
@@ -41,7 +43,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'physics',
     difficulty: 'easy',
     question: 'อัตราเร็วของแสงในสุญญากาศมีค่าประมาณเท่าใด',
-    options: ['3 × 10⁵ m/s', '3 × 10⁶ m/s', '3 × 10⁸ m/s', '3 × 10¹⁰ m/s'],
+    options: ['3 × 10⁵ m/s', '3 × 10⁶ m/s', '3 × 10⁸ m/s'],
     correct_index: 2,
     explanation: 'แสงเดินทางในสุญญากาศด้วยอัตราเร็วคงที่ประมาณ 3 × 10⁸ เมตรต่อวินาที',
   },
@@ -50,7 +52,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'physics',
     difficulty: 'easy',
     question: 'ตัวต้านทานขนาด 6 Ω มีกระแสไฟฟ้าไหลผ่าน 2 A ความต่างศักย์คร่อมตัวต้านทานนี้มีค่ากี่โวลต์',
-    options: ['3 V', '8 V', '12 V', '4 V'],
+    options: ['3 V', '8 V', '12 V'],
     correct_index: 2,
     explanation: 'จากกฎของโอห์ม V = IR = 2 × 6 = 12 โวลต์',
   },
@@ -59,8 +61,8 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'physics',
     difficulty: 'easy',
     question: 'คลื่นเสียงไม่สามารถเคลื่อนที่ผ่านตัวกลางใดได้',
-    options: ['ของแข็ง', 'ของเหลว', 'แก๊ส', 'สุญญากาศ'],
-    correct_index: 3,
+    options: ['ของแข็ง', 'แก๊ส', 'สุญญากาศ'],
+    correct_index: 2,
     explanation: 'เสียงเป็นคลื่นกล ต้องอาศัยอนุภาคตัวกลางในการสั่นส่งผ่านพลังงาน จึงเดินทางในสุญญากาศไม่ได้',
   },
   {
@@ -68,7 +70,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'physics',
     difficulty: 'easy',
     question: 'วัตถุมวล 5 kg บนผิวโลก (กำหนด g = 10 m/s²) จะมีน้ำหนักกี่นิวตัน',
-    options: ['5 N', '15 N', '50 N', '500 N'],
+    options: ['5 N', '15 N', '50 N'],
     correct_index: 2,
     explanation: 'น้ำหนักคำนวณจาก W = mg = 5 × 10 = 50 N',
   },
@@ -77,7 +79,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'physics',
     difficulty: 'easy',
     question: 'หน่วยมาตรฐานในระบบ SI ของ "กำลังไฟฟ้า" (Power) คือข้อใด',
-    options: ['โวลต์ (V)', 'แอมแปร์ (A)', 'วัตต์ (W)', 'โอห์ม (Ω)'],
+    options: ['โวลต์ (V)', 'แอมแปร์ (A)', 'วัตต์ (W)'],
     correct_index: 2,
     explanation: 'กำลัง (Power) มีหน่วย SI คือ วัตต์ (W) ซึ่งเท่ากับ 1 จูลต่อวินาที',
   },
@@ -86,7 +88,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'physics',
     difficulty: 'easy',
     question: 'สูตรการคำนวณ "พลังงานจลน์" (Kinetic Energy) ของวัตถุที่กำลังเคลื่อนที่คือข้อใด',
-    options: ['Ek = mgh', 'Ek = ½mv²', 'Ek = mv', 'Ek = Fs'],
+    options: ['Ek = mgh', 'Ek = ½mv²', 'Ek = mv'],
     correct_index: 1,
     explanation: 'พลังงานจลน์ขึ้นอยู่กับมวลและกำลังสองของอัตราเร็ว คือ Ek = ½mv²',
   },
@@ -99,14 +101,13 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
       'เคลื่อนที่ด้วยความเร่งคงที่เสมอ',
       'หยุดนิ่ง หรือเคลื่อนที่ด้วยความเร็วคงที่ในแนวเส้นตรง',
       'ค่อยๆ ช้าลงจนหยุดนิ่งเสมอ',
-      'เคลื่อนที่เป็นวงกลมด้วยอัตราเร็วคงที่',
     ],
     correct_index: 1,
     explanation: 'เมื่อ ΣF = 0 วัตถุจะรักษาสภาพเดิม คืออยู่นิ่ง หรือเคลื่อนที่ด้วยความเร็วคงที่ในแนวตรง',
   },
 
   // ===========================================================================
-  // PHYSICS — MEDIUM (10)
+  // PHYSICS — MEDIUM (10 questions × 4 options)
   // ===========================================================================
   {
     id: 'phy-med-01',
@@ -205,14 +206,14 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
   },
 
   // ===========================================================================
-  // PHYSICS — HARD (10)
+  // PHYSICS — HARD (10 questions × 5 options)
   // ===========================================================================
   {
     id: 'phy-hard-01',
     subject: 'physics',
     difficulty: 'hard',
     question: 'ยิงวัตถุแบบโพรเจกไทล์ด้วยอัตราเร็วต้น 20 m/s ทำมุม 30° กับแนวระดับ (g = 10 m/s²) จุดสูงสุดอยู่สูงจากพื้นกี่เมตร',
-    options: ['5 m', '10 m', '15 m', '20 m'],
+    options: ['5 m', '10 m', '15 m', '20 m', '25 m'],
     correct_index: 0,
     explanation: 'H = u²sin²θ / (2g) = (400 × 0.25) / 20 = 100 / 20 = 5 เมตร',
   },
@@ -221,7 +222,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'physics',
     difficulty: 'hard',
     question: 'ถ้าเพิ่มความยาวเชือกของลูกตุ้มนาฬิกาอย่างง่ายเป็น 4 เท่าของเดิม คาบการแกว่ง (T) จะเปลี่ยนเป็นกี่เท่า',
-    options: ['เท่าเดิม', '2 เท่า', '4 เท่า', '½ เท่า'],
+    options: ['เท่าเดิม', '2 เท่า', '4 เท่า', '½ เท่า', '16 เท่า'],
     correct_index: 1,
     explanation: 'จาก T = 2π√(L/g) คาบแปรผันตรงกับ √L เมื่อ L เพิ่มเป็น 4 เท่า T จึงเพิ่มเป็น √4 = 2 เท่า',
   },
@@ -230,7 +231,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'physics',
     difficulty: 'hard',
     question: 'วางวัตถุห่างจากเลนส์นูนความยาวโฟกัส 10 cm เป็นระยะ 15 cm ภาพจริงที่เกิดขึ้นจะอยู่ห่างจากเลนส์กี่เซนติเมตร',
-    options: ['6 cm', '20 cm', '30 cm', '45 cm'],
+    options: ['6 cm', '20 cm', '30 cm', '45 cm', '60 cm'],
     correct_index: 2,
     explanation: 'จาก 1/f = 1/s + 1/s\' จะได้ 1/s\' = 1/10 - 1/15 = 1/30 ดังนั้น s\' = 30 cm',
   },
@@ -239,7 +240,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'physics',
     difficulty: 'hard',
     question: 'รถวิ่งโค้งแนวราบด้วยอัตราเร็วคงที่ 10 m/s บนทางโค้งรัศมี 25 m ความเร่งสู่ศูนย์กลางมีขนาดกี่ m/s²',
-    options: ['0.4 m/s²', '2.5 m/s²', '4 m/s²', '250 m/s²'],
+    options: ['0.4 m/s²', '2.5 m/s²', '4 m/s²', '25 m/s²', '250 m/s²'],
     correct_index: 2,
     explanation: 'ความเร่งสู่ศูนย์กลาง ac = v²/R = 10² / 25 = 100 / 25 = 4 m/s²',
   },
@@ -248,7 +249,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'physics',
     difficulty: 'hard',
     question: 'ธาตุกัมมันตรังสีมีครึ่งชีวิต 5 วัน ถ้าเริ่มต้นมีมวล 80 g เมื่อเวลาผ่านไป 15 วัน จะเหลือธาตุนี้กี่กรัม',
-    options: ['40 g', '20 g', '10 g', '5 g'],
+    options: ['40 g', '20 g', '10 g', '5 g', '2.5 g'],
     correct_index: 2,
     explanation: 'เวลา 15 วัน เท่ากับ 3 ครึ่งชีวิต มวลที่เหลือ = 80 / 2³ = 80 / 8 = 10 กรัม',
   },
@@ -257,7 +258,13 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'physics',
     difficulty: 'hard',
     question: 'ในปรากฏการณ์โฟโตอิเล็กทริก พลังงานจลน์สูงสุดของโฟโตอิเล็กตรอนที่หลุดออกจากผิวโลหะขึ้นอยู่กับปริมาณใดของแสงตกกระทบโดยตรง',
-    options: ['ความเข้มแสง', 'ความถี่ของแสง', 'เวลาที่ฉายแสง', 'พื้นที่ผิวโลหะ'],
+    options: [
+      'ความเข้มแสง',
+      'ความถี่ของแสง',
+      'เวลาที่ฉายแสง',
+      'พื้นที่ผิวโลหะ',
+      'แอมพลิจูดของคลื่นแสง',
+    ],
     correct_index: 1,
     explanation: 'จากสมการไอน์สไตน์ Ek(max) = hf − W₀ พลังงานจลน์สูงสุดขึ้นอยู่กับความถี่ของแสง (f) ไม่ขึ้นกับความเข้มแสง',
   },
@@ -271,6 +278,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
       'ความถี่ต่ำลง และความยาวคลื่นยาวขึ้น',
       'ความถี่เท่าเดิม แต่อัตราเร็วเสียงเพิ่มขึ้น',
       'ความยาวคลื่นเท่าเดิม แต่ความถี่ลดลง',
+      'ความถี่สูงขึ้น และความยาวคลื่นยาวขึ้น',
     ],
     correct_index: 0,
     explanation: 'หน้าคลื่นด้านหน้าแหล่งกำเนิดถูกบีบอัด ทำให้ความยาวคลื่นสั้นลงและผู้ฟังได้ยินเสียงมีความถี่สูงขึ้น',
@@ -280,8 +288,14 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'physics',
     difficulty: 'hard',
     question: 'แก๊สอุดมคติจำนวนหนึ่งถูกอัดแบบอุณหภูมิคงที่ (Isothermal) จนปริมาตรลดลงเหลือครึ่งหนึ่ง ความดันของแก๊สจะเป็นอย่างไร',
-    options: ['ลดลงครึ่งหนึ่ง', 'คงที่เท่าเดิม', 'เพิ่มขึ้นเป็น 2 เท่า', 'เพิ่มขึ้นเป็น 4 เท่า'],
-    correct_index: 2,
+    options: [
+      'ลดลงเหลือ 1 ใน 4',
+      'ลดลงครึ่งหนึ่ง',
+      'คงที่เท่าเดิม',
+      'เพิ่มขึ้นเป็น 2 เท่า',
+      'เพิ่มขึ้นเป็น 4 เท่า',
+    ],
+    correct_index: 3,
     explanation: 'ตามกฎของบอยล์ (PV = ค่าคงที่ เมื่อ T คงที่) ปริมาตรลดลงครึ่งหนึ่ง ความดันจะเพิ่มเป็น 2 เท่า',
   },
   {
@@ -289,7 +303,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'physics',
     difficulty: 'hard',
     question: 'อนุภาคมีประจุ q เคลื่อนที่ด้วยความเร็ว v ขนานกับทิศของสนามแม่เหล็กสม่ำเสมอ B แรงแม่เหล็กที่กระทำต่ออนุภาคมีค่าเท่าใด',
-    options: ['qvB', '0', 'qvB/2', 'qB/v'],
+    options: ['qvB', '0', 'qvB/2', 'qB/v', 'qv/B'],
     correct_index: 1,
     explanation: 'แรงแม่เหล็ก F = qvB sinθ เมื่อ v ขนานกับ B จะได้ θ = 0° หรือ 180° ซึ่ง sinθ = 0 ดังนั้น F = 0',
   },
@@ -298,20 +312,20 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'physics',
     difficulty: 'hard',
     question: 'หลอดไฟระบุ 220 V, 110 W เมื่อนำไปต่อกับแหล่งจ่ายไฟ 220 V ความต้านทานของไส้หลอดขณะใช้งานมีค่ากี่โอห์ม',
-    options: ['2 Ω', '220 Ω', '440 Ω', '880 Ω'],
-    correct_index: 2,
+    options: ['2 Ω', '110 Ω', '220 Ω', '440 Ω', '880 Ω'],
+    correct_index: 3,
     explanation: 'จาก P = V²/R จะได้ R = V²/P = 220² / 110 = 48,400 / 110 = 440 Ω',
   },
 
   // ===========================================================================
-  // CHEMISTRY — EASY (10)
+  // CHEMISTRY — EASY (10 questions × 3 options)
   // ===========================================================================
   {
     id: 'chem-easy-01',
     subject: 'chemistry',
     difficulty: 'easy',
     question: 'สัญลักษณ์ธาตุของ "โซเดียม" (Sodium) คือข้อใด',
-    options: ['So', 'S', 'Na', 'K'],
+    options: ['So', 'S', 'Na'],
     correct_index: 2,
     explanation: 'โซเดียมใช้สัญลักษณ์ Na มาจากชื่อภาษาละตินว่า Natrium',
   },
@@ -320,7 +334,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'chemistry',
     difficulty: 'easy',
     question: 'สารละลายที่มีค่า pH เท่ากับ 3 ที่อุณหภูมิ 25°C มีสมบัติเป็นอย่างไร',
-    options: ['กรด', 'กลาง', 'เบส', 'เกลือเป็นกลาง'],
+    options: ['กรด', 'กลาง', 'เบส'],
     correct_index: 0,
     explanation: 'ที่ 25°C ค่า pH < 7 เป็นกรด, pH = 7 เป็นกลาง และ pH > 7 เป็นเบส',
   },
@@ -329,7 +343,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'chemistry',
     difficulty: 'easy',
     question: 'อนุภาคมูลฐานใดในอะตอมที่มีประจุไฟฟ้าเป็นบวก (+)',
-    options: ['อิเล็กตรอน', 'นิวตรอน', 'โปรตอน', 'โฟตอน'],
+    options: ['อิเล็กตรอน', 'นิวตรอน', 'โปรตอน'],
     correct_index: 2,
     explanation: 'โปรตอนมีประจุบวก (+) อิเล็กตรอนมีประจุลบ (−) และนิวตรอนเป็นกลางทางไฟฟ้า',
   },
@@ -338,7 +352,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'chemistry',
     difficulty: 'easy',
     question: 'แก๊สที่มีปริมาณมากที่สุดในอากาศรอบตัวเรา (ประมาณ 78%) คือแก๊สใด',
-    options: ['ออกซิเจน (O₂)', 'ไนโตรเจน (N₂)', 'คาร์บอนไดออกไซด์ (CO₂)', 'อาร์กอน (Ar)'],
+    options: ['ออกซิเจน (O₂)', 'ไนโตรเจน (N₂)', 'คาร์บอนไดออกไซด์ (CO₂)'],
     correct_index: 1,
     explanation: 'อากาศแห้งประกอบด้วยไนโตรเจนประมาณ 78% และออกซิเจนประมาณ 21%',
   },
@@ -347,7 +361,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'chemistry',
     difficulty: 'easy',
     question: 'การเปลี่ยนสถานะจาก "ของแข็งกลายเป็นแก๊ส" โดยไม่ผ่านสถานะของเหลว เรียกว่าอะไร',
-    options: ['การหลอมเหลว', 'การควบแน่น', 'การระเหิด', 'การแข็งตัว'],
+    options: ['การหลอมเหลว', 'การควบแน่น', 'การระเหิด'],
     correct_index: 2,
     explanation: 'การระเหิด (Sublimation) คือการเปลี่ยนจากของแข็งเป็นไอโดยตรง เช่น การบูรและน้ำแข็งแห้ง',
   },
@@ -356,7 +370,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'chemistry',
     difficulty: 'easy',
     question: 'ธาตุใดต่อไปนี้อยู่ในหมู่แก๊สเฉื่อย (หมู่ 18 หรือ VIIIA)',
-    options: ['คลอรีน (Cl)', 'นีออน (Ne)', 'ออกซิเจน (O)', 'แคลเซียม (Ca)'],
+    options: ['คลอรีน (Cl)', 'นีออน (Ne)', 'ออกซิเจน (O)'],
     correct_index: 1,
     explanation: 'นีออน (Ne) เป็นแก๊สมีสกุลในหมู่ 18 มีเวเลนซ์อิเล็กตรอนครบ 8 จึงเสถียรมาก',
   },
@@ -365,7 +379,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'chemistry',
     difficulty: 'easy',
     question: 'เลขอะตอม (Atomic Number) ของธาตุบอกจำนวนอนุภาคใดในนิวเคลียส',
-    options: ['จำนวนนิวตรอน', 'จำนวนโปรตอน', 'ผลรวมโปรตอนกับนิวตรอน', 'จำนวนชั้นพลังงาน'],
+    options: ['จำนวนนิวตรอน', 'จำนวนโปรตอน', 'ผลรวมโปรตอนกับนิวตรอน'],
     correct_index: 1,
     explanation: 'เลขอะตอม (Z) คือจำนวนโปรตอนในนิวเคลียส ซึ่งเป็นเอกลักษณ์เฉพาะของแต่ละธาตุ',
   },
@@ -374,7 +388,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'chemistry',
     difficulty: 'easy',
     question: 'สูตรเคมีของ "เกลือแกง" ที่ใช้ปรุงอาหารคือข้อใด',
-    options: ['KCl', 'NaOH', 'NaCl', 'Na₂CO₃'],
+    options: ['KCl', 'NaOH', 'NaCl'],
     correct_index: 2,
     explanation: 'เกลือแกงคือ โซเดียมคลอไรด์ มีสูตรเคมีว่า NaCl',
   },
@@ -383,7 +397,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'chemistry',
     difficulty: 'easy',
     question: 'สัญลักษณ์ธาตุ "Au" หมายถึงธาตุใด',
-    options: ['เงิน (Silver)', 'ทองคำ (Gold)', 'อะลูมิเนียม (Aluminium)', 'ทองแดง (Copper)'],
+    options: ['เงิน (Silver)', 'ทองคำ (Gold)', 'ทองแดง (Copper)'],
     correct_index: 1,
     explanation: 'Au มาจากภาษาละติน Aurum ซึ่งหมายถึง ทองคำ ส่วนเงินคือ Ag',
   },
@@ -392,13 +406,13 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'chemistry',
     difficulty: 'easy',
     question: 'โมเลกุลของน้ำ (H₂O) 1 โมเลกุล ประกอบด้วยอะตอมทั้งหมดกี่อะตอม',
-    options: ['2 อะตอม', '3 อะตอม', '4 อะตอม', '1 อะตอม'],
+    options: ['2 อะตอม', '3 อะตอม', '4 อะตอม'],
     correct_index: 1,
     explanation: 'H₂O ประกอบด้วยไฮโดรเจน 2 อะตอม และออกซิเจน 1 อะตอม รวมเป็น 3 อะตอม',
   },
 
   // ===========================================================================
-  // CHEMISTRY — MEDIUM (10)
+  // CHEMISTRY — MEDIUM (10 questions × 4 options)
   // ===========================================================================
   {
     id: 'chem-med-01',
@@ -497,14 +511,20 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
   },
 
   // ===========================================================================
-  // CHEMISTRY — HARD (10)
+  // CHEMISTRY — HARD (10 questions × 5 options)
   // ===========================================================================
   {
     id: 'chem-hard-01',
     subject: 'chemistry',
     difficulty: 'hard',
     question: 'รูปร่างโมเลกุลของแอมโมเนีย (NH₃) ตามทฤษฎี VSEPR เป็นแบบใด',
-    options: ['สามเหลี่ยมแบนราบ', 'ทรงสี่หน้า', 'พีระมิดฐานสามเหลี่ยม', 'มุมงอ'],
+    options: [
+      'สามเหลี่ยมแบนราบ',
+      'ทรงสี่หน้า',
+      'พีระมิดฐานสามเหลี่ยม',
+      'มุมงอ',
+      'เส้นตรง',
+    ],
     correct_index: 2,
     explanation: 'ไนโตรเจนใน NH₃ มีพันธะ 3 คู่ และอิเล็กตรอนคู่โดดเดี่ยว 1 คู่ (AX₃E) จึงมีรูปร่างพีระมิดฐานสามเหลี่ยม',
   },
@@ -513,7 +533,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'chemistry',
     difficulty: 'hard',
     question: 'อะตอมกลางคาร์บอน (C) ในโมเลกุล CO₂ เกิดไฮบริไดเซชัน (Hybridization) ชนิดใด',
-    options: ['sp', 'sp²', 'sp³', 'sp³d'],
+    options: ['sp', 'sp²', 'sp³', 'sp³d', 'sp³d²'],
     correct_index: 0,
     explanation: 'คาร์บอนใน O=C=O มีพันธะซิกมา 2 พันธะและไม่มีคู่โดดเดี่ยว จึงเป็นไฮบริไดเซชันแบบ sp (เส้นตรง)',
   },
@@ -527,6 +547,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
       'ย้อนกลับ (เกิด N₂ และ H₂ มากขึ้น)',
       'ไม่เปลี่ยนแปลงสมดุล',
       'ปฏิกิริยาหยุดลงทันที',
+      'ค่าคงที่สมดุล K เพิ่มขึ้นทันที',
     ],
     correct_index: 0,
     explanation: 'ตามหลักเลอชาเตอลิเอ การเพิ่มความดันทำให้สมดุลเลื่อนไปด้านที่มีจำนวนโมลแก๊สน้อยกว่า (4 โมล → 2 โมล)',
@@ -536,7 +557,13 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'chemistry',
     difficulty: 'hard',
     question: 'การจัดเรียงอิเล็กตรอนในสถานะพื้นของโครเมียม (Cr, Z = 24) ข้อใดถูกต้อง',
-    options: ['[Ar] 3d⁴ 4s²', '[Ar] 3d⁵ 4s¹', '[Ar] 3d⁶ 4s⁰', '[Ar] 3d³ 4s² 4p¹'],
+    options: [
+      '[Ar] 3d⁴ 4s²',
+      '[Ar] 3d⁵ 4s¹',
+      '[Ar] 3d⁶ 4s⁰',
+      '[Ar] 3d³ 4s² 4p¹',
+      '[Ar] 3d⁵ 4s²',
+    ],
     correct_index: 1,
     explanation: 'โครเมียมจัดเรียงเป็น [Ar] 3d⁵ 4s¹ เพื่อให้ระดับย่อย 3d บรรจุครึ่ง (Half-filled) ซึ่งมีความเสถียรมากกว่า',
   },
@@ -545,7 +572,13 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'chemistry',
     difficulty: 'hard',
     question: 'ในเซลล์ไฟฟ้าเคมี (ทั้งกัลวานิกและอิเล็กโทรไลต์) ปฏิกิริยา "ออกซิเดชัน" (จ่ายอิเล็กตรอน) เกิดขึ้นที่ขั้วใดเสมอ',
-    options: ['ขั้วแคโทด (Cathode)', 'ขั้วแอโนด (Anode)', 'สะพานเกลือ', 'ขั้วบวกเสมอ'],
+    options: [
+      'ขั้วแคโทด (Cathode)',
+      'ขั้วแอโนด (Anode)',
+      'สะพานเกลือ',
+      'ขั้วบวกเสมอ',
+      'ขั้วลบเสมอ',
+    ],
     correct_index: 1,
     explanation: 'ออกซิเดชันเกิดที่ขั้วแอโนด (Anode) เสมอ ส่วนรีดักชันเกิดที่ขั้วแคโทด (Cathode) เสมอ',
   },
@@ -554,7 +587,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'chemistry',
     difficulty: 'hard',
     question: 'ถ้าปฏิกิริยาหนึ่งเมื่อเพิ่มความเข้มข้น [A] เป็น 2 เท่า ทำให้อัตราการเกิดปฏิกิริยาเพิ่มขึ้นเป็น 4 เท่า อันดับของปฏิกิริยาเทียบกับ A คือข้อใด',
-    options: ['อันดับ 0', 'อันดับ 1', 'อันดับ 2', 'อันดับ 4'],
+    options: ['อันดับ 0', 'อันดับ 1', 'อันดับ 2', 'อันดับ 3', 'อันดับ 4'],
     correct_index: 2,
     explanation: 'Rate ∝ [A]ˣ เมื่อ 2ˣ = 4 จะได้ x = 2 จึงเป็นปฏิกิริยาอันดับ 2 เทียบกับสาร A',
   },
@@ -563,7 +596,13 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'chemistry',
     difficulty: 'hard',
     question: 'สารละลายบัฟเฟอร์กรดอ่อนที่ความเข้มข้น [HA] เท่ากับ [A⁻] พอดี จะมีค่า pH เท่ากับข้อใด',
-    options: ['pH = 7', 'pH = pKa', 'pH = 14 − pKa', 'pH = 2 × pKa'],
+    options: [
+      'pH = 7',
+      'pH = pKa',
+      'pH = 14 − pKa',
+      'pH = 2 × pKa',
+      'pH = pKa + 1',
+    ],
     correct_index: 1,
     explanation: 'จากสมการ Henderson–Hasselbalch: pH = pKa + log([A⁻]/[HA]) เมื่อ [A⁻]=[HA] จะได้ log(1) = 0 ดังนั้น pH = pKa',
   },
@@ -572,7 +611,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'chemistry',
     difficulty: 'hard',
     question: 'ปฏิกิริยาเคมีจะเกิดขึ้นได้เอง (Spontaneous) ที่อุณหภูมิและความดันคงที่เมื่อค่าพลังงานอิสระกิบส์ (ΔG) เป็นอย่างไร',
-    options: ['ΔG > 0', 'ΔG = 0', 'ΔG < 0', 'ΔG = ΔH'],
+    options: ['ΔG > 0', 'ΔG = 0', 'ΔG < 0', 'ΔG = ΔH', 'ΔG = TΔS'],
     correct_index: 2,
     explanation: 'จาก ΔG = ΔH − TΔS ปฏิกิริยาเกิดได้เองเมื่อ ΔG < 0 และอยู่ที่สมดุลเมื่อ ΔG = 0',
   },
@@ -581,8 +620,8 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'chemistry',
     difficulty: 'hard',
     question: 'ระดับพลังงานหลักที่ n = 3 สามารถบรรจุอิเล็กตรอนได้สูงสุดกี่ตัว',
-    options: ['8 ตัว', '10 ตัว', '18 ตัว', '32 ตัว'],
-    correct_index: 2,
+    options: ['6 ตัว', '8 ตัว', '10 ตัว', '18 ตัว', '32 ตัว'],
+    correct_index: 3,
     explanation: 'จำนวนอิเล็กตรอนสูงสุดในระดับพลังงานหลัก n คือ 2n² สำหรับ n = 3 จะได้ 2(3²) = 18 ตัว (3s, 3p, 3d)',
   },
   {
@@ -594,6 +633,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
       'จุดเดือดสูงขึ้น และจุดเยือกแข็งต่ำลง',
       'จุดเดือดต่ำลง และจุดเยือกแข็งสูงขึ้น',
       'จุดเดือดและจุดเยือกแข็งสูงขึ้นทั้งคู่',
+      'จุดเดือดและจุดเยือกแข็งต่ำลงทั้งคู่',
       'จุดเดือดและจุดเยือกแข็งไม่เปลี่ยนแปลง',
     ],
     correct_index: 0,
@@ -601,14 +641,14 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
   },
 
   // ===========================================================================
-  // BIOLOGY — EASY (10)
+  // BIOLOGY — EASY (10 questions × 3 options)
   // ===========================================================================
   {
     id: 'bio-easy-01',
     subject: 'biology',
     difficulty: 'easy',
     question: 'ออร์แกเนลล์ใดทำหน้าที่สร้างพลังงาน (ATP) หลักให้กับเซลล์ จนได้รับฉายาว่า "โรงไฟฟ้าของเซลล์"',
-    options: ['ไรโบโซม', 'ไมโทคอนเดรีย', 'กอลจิบอดี', 'ไลโซโซม'],
+    options: ['ไรโบโซม', 'ไมโทคอนเดรีย', 'กอลจิบอดี'],
     correct_index: 1,
     explanation: 'ไมโทคอนเดรีย (Mitochondria) เป็นแหล่งหายใจระดับเซลล์แบบใช้ออกซิเจนเพื่อสร้างพลังงาน ATP',
   },
@@ -617,7 +657,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'biology',
     difficulty: 'easy',
     question: 'กระบวนการสังเคราะห์ด้วยแสงของพืชเกิดขึ้นที่ออร์แกเนลล์ใด',
-    options: ['คลอโรพลาสต์', 'แวคิวโอล', 'นิวเคลียส', 'เซนทริโอล'],
+    options: ['คลอโรพลาสต์', 'แวคิวโอล', 'นิวเคลียส'],
     correct_index: 0,
     explanation: 'คลอโรพลาสต์มีรงควัตถุคลอโรฟิลล์สำหรับดูดกลืนพลังงานแสงมาสร้างอาหาร',
   },
@@ -626,7 +666,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'biology',
     difficulty: 'easy',
     question: 'เซลล์ร่างกายปกติของมนุษย์มีจำนวนโครโมโซมทั้งหมดกี่แท่ง',
-    options: ['23 แท่ง', '44 แท่ง', '46 แท่ง', '48 แท่ง'],
+    options: ['23 แท่ง', '44 แท่ง', '46 แท่ง'],
     correct_index: 2,
     explanation: 'เซลล์ร่างกายมนุษย์มีโครโมโซม 46 แท่ง (23 คู่) ส่วนเซลล์สืบพันธุ์มี 23 แท่ง',
   },
@@ -635,7 +675,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'biology',
     difficulty: 'easy',
     question: 'เนื้อเยื่อลำเลียงใดในพืชทำหน้าที่ลำเลียง "น้ำและแร่ธาตุ" จากรากขึ้นสู่ลำต้นและใบ',
-    options: ['โฟลเอ็ม (Phloem)', 'ไซเล็ม (Xylem)', 'แคมเบียม (Cambium)', 'เอพิเดอร์มิส'],
+    options: ['โฟลเอ็ม (Phloem)', 'ไซเล็ม (Xylem)', 'แคมเบียม (Cambium)'],
     correct_index: 1,
     explanation: 'ไซเล็ม (Xylem) ลำเลียงน้ำและแร่ธาตุ ส่วนโฟลเอ็ม (Phloem) ลำเลียงอาหาร (น้ำตาลซูโครส)',
   },
@@ -644,7 +684,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'biology',
     difficulty: 'easy',
     question: 'โปรตีนสีแดงในเม็ดเลือดแดงที่ทำหน้าที่จับและลำเลียงแก๊สออกซิเจนคือสารใด',
-    options: ['อินซูลิน', 'ฮีโมโกลบิน', 'คอลลาเจน', 'เคราติน'],
+    options: ['อินซูลิน', 'ฮีโมโกลบิน', 'คอลลาเจน'],
     correct_index: 1,
     explanation: 'ฮีโมโกลบิน (Hemoglobin) มีธาตุเหล็ก (Fe) เป็นองค์ประกอบ ช่วยจับออกซิเจนจากปอดส่งไปทั่วร่างกาย',
   },
@@ -653,7 +693,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'biology',
     difficulty: 'easy',
     question: 'หัวใจของมนุษย์แบ่งออกเป็นทั้งหมดกี่ห้อง',
-    options: ['2 ห้อง', '3 ห้อง', '4 ห้อง', '5 ห้อง'],
+    options: ['2 ห้อง', '3 ห้อง', '4 ห้อง'],
     correct_index: 2,
     explanation: 'หัวใจมนุษย์มี 4 ห้อง ได้แก่ ห้องบนซ้าย บนขวา ล่างซ้าย และล่างขวา แยกเลือดดำกับเลือดแดงชัดเจน',
   },
@@ -662,7 +702,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'biology',
     difficulty: 'easy',
     question: 'เอนไซม์ "อะไมเลส" (Amylase) ในน้ำลายทำหน้าที่ย่อยสารอาหารประเภทใดเป็นหลัก',
-    options: ['โปรตีน', 'ไขมัน', 'แป้ง (คาร์โบไฮเดรต)', 'วิตามิน'],
+    options: ['โปรตีน', 'ไขมัน', 'แป้ง (คาร์โบไฮเดรต)'],
     correct_index: 2,
     explanation: 'อะไมเลสในน้ำลายย่อยแป้งให้มีโมเลกุลเล็กลงเป็นน้ำตาลมอลโทสและเดกซ์ทริน',
   },
@@ -671,7 +711,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'biology',
     difficulty: 'easy',
     question: 'โครงสร้างใดพบได้ใน "เซลล์พืช" แต่ไม่พบใน "เซลล์สัตว์"',
-    options: ['เยื่อหุ้มเซลล์', 'ผนังเซลล์ (Cell Wall)', 'ไรโบโซม', 'ไซโทพลาซึม'],
+    options: ['เยื่อหุ้มเซลล์', 'ผนังเซลล์ (Cell Wall)', 'ไรโบโซม'],
     correct_index: 1,
     explanation: 'เซลล์พืชมีผนังเซลล์ที่ทำจากเซลลูโลสช่วยคงรูปร่างและให้ความแข็งแรง ส่วนเซลล์สัตว์ไม่มีผนังเซลล์',
   },
@@ -680,7 +720,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'biology',
     difficulty: 'easy',
     question: 'ออร์แกเนลล์ใดทำหน้าที่สังเคราะห์โปรตีนภายในเซลล์',
-    options: ['ไรโบโซม (Ribosome)', 'ไลโซโซม', 'แวคิวโอล', 'เพอรอกซิโซม'],
+    options: ['ไรโบโซม (Ribosome)', 'ไลโซโซม', 'แวคิวโอล'],
     correct_index: 0,
     explanation: 'ไรโบโซมทำหน้าที่แปลรหัสจาก mRNA เพื่อนำกรดอะมิโนมาต่อกันเป็นสายโปรตีน',
   },
@@ -689,13 +729,13 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'biology',
     difficulty: 'easy',
     question: 'โมเลกุลสารพันธุกรรมหลักที่มีโครงสร้างเป็นเกลียวคู่ (Double Helix) คือข้อใด',
-    options: ['ATP', 'DNA', 'tRNA', 'กลูโคส'],
+    options: ['ATP', 'DNA', 'กลูโคส'],
     correct_index: 1,
     explanation: 'DNA (Deoxyribonucleic acid) มีโครงสร้างเป็นพอลินิวคลีโอไทด์ 2 สายพันกันเป็นเกลียวคู่',
   },
 
   // ===========================================================================
-  // BIOLOGY — MEDIUM (10)
+  // BIOLOGY — MEDIUM (10 questions × 4 options)
   // ===========================================================================
   {
     id: 'bio-med-01',
@@ -794,14 +834,14 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
   },
 
   // ===========================================================================
-  // BIOLOGY — HARD (10)
+  // BIOLOGY — HARD (10 questions × 5 options)
   // ===========================================================================
   {
     id: 'bio-hard-01',
     subject: 'biology',
     difficulty: 'hard',
     question: 'ถ้าสายแม่แบบ DNA (Template Strand) มีลำดับเบส 3′-TAC-5′ ลำดับเบสของ mRNA ที่ถอดรหัสได้คือข้อใด',
-    options: ['5′-ATG-3′', '5′-AUG-3′', '3′-AUG-5′', '5′-UAC-3′'],
+    options: ['5′-ATG-3′', '5′-AUG-3′', '3′-AUG-5′', '5′-UAC-3′', '5′-CAU-3′'],
     correct_index: 1,
     explanation: 'mRNA สังเคราะห์ในทิศ 5′→3′ คู่สมกับแม่แบบ 3′→5′ โดย T↔A, A↔U, C↔G ได้ 5′-AUG-3′ (Start Codon)',
   },
@@ -810,7 +850,13 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'biology',
     difficulty: 'hard',
     question: 'วัฏจักรเครบส์ (Krebs Cycle) ในการหายใจระดับเซลล์ของยูแคริโอตเกิดขึ้นที่บริเวณใด',
-    options: ['ไซโทซอล', 'เมทริกซ์ของไมโทคอนเดรีย', 'ช่องว่างระหว่างเยื่อหุ้มไมโทคอนเดรีย', 'นิวคลีโอลัส'],
+    options: [
+      'ไซโทซอล',
+      'เมทริกซ์ของไมโทคอนเดรีย',
+      'ช่องว่างระหว่างเยื่อหุ้มไมโทคอนเดรีย',
+      'นิวคลีโอลัส',
+      'ร่างแหเอนโดพลาซึม',
+    ],
     correct_index: 1,
     explanation: 'ไกลโคไลซิสเกิดในไซโทซอล ส่วนวัฏจักรเครบส์เกิดในเมทริกซ์ (Matrix) ของไมโทคอนเดรีย',
   },
@@ -819,7 +865,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'biology',
     difficulty: 'hard',
     question: 'เอนไซม์หลักที่ทำหน้าที่ตรึงแก๊ส CO₂ เข้ากับสาร RuBP ในวัฏจักรคัลวิน (Calvin Cycle) คือเอนไซม์ใด',
-    options: ['DNA Polymerase', 'RuBisCO', 'Catalase', 'Ligase'],
+    options: ['DNA Polymerase', 'RuBisCO', 'Catalase', 'Ligase', 'Hexokinase'],
     correct_index: 1,
     explanation: 'RuBisCO (Ribulose-1,5-bisphosphate carboxylase/oxygenase) เป็นเอนไซม์ตรึง CO₂ ในวัฏจักรคัลวิน',
   },
@@ -833,6 +879,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
       'ช่อง K⁺ เปิดออก ทำให้ K⁺ ไหลเข้าสู่เซลล์',
       'ช่อง Cl⁻ เปิดออก ทำให้ศักย์ไฟฟ้าเป็นลบมากขึ้น',
       'ปั๊ม Na⁺/K⁺ หยุดทำงานถาวร',
+      'ช่อง Ca²⁺ ปิดสนิทเพื่อลดศักย์ไฟฟ้า',
     ],
     correct_index: 0,
     explanation: 'เมื่อถูกกระตุ้นถึงระดับ Threshold ช่อง Na⁺ แบบเปิดตามศักย์ไฟฟ้าจะเปิด ทำให้ Na⁺ พุ่งเข้าเซลล์ ศักย์ไฟฟ้ายกระดับเป็นบวก',
@@ -842,7 +889,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'biology',
     difficulty: 'hard',
     question: 'ในประชากรที่อยู่ในสมดุลฮาร์ดี-ไวน์เบิร์ก พบผู้มีลักษณะด้อย (aa) ร้อยละ 4 (q² = 0.04) ความถี่ของพาหะ (2pq) มีค่าเท่าใด',
-    options: ['0.16', '0.20', '0.32', '0.64'],
+    options: ['0.16', '0.20', '0.32', '0.48', '0.64'],
     correct_index: 2,
     explanation: 'จาก q² = 0.04 ได้ q = 0.2 ดังนั้น p = 1 − 0.2 = 0.8 ความถี่พาหะ 2pq = 2(0.8)(0.2) = 0.32',
   },
@@ -851,7 +898,13 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'biology',
     difficulty: 'hard',
     question: 'ปรากฏการณ์ Crossing Over (การแลกเปลี่ยนชิ้นส่วนโครมาทิด) เพื่อเพิ่มความหลากหลายทางพันธุกรรมเกิดในระยะใดของการแบ่งเซลล์',
-    options: ['Prophase ของไมโทซิส', 'Prophase I ของไมโอซิส', 'Metaphase II ของไมโอซิส', 'Anaphase I ของไมโอซิส'],
+    options: [
+      'Prophase ของไมโทซิส',
+      'Prophase I ของไมโอซิส',
+      'Metaphase II ของไมโอซิส',
+      'Anaphase I ของไมโอซิส',
+      'Telophase II ของไมโอซิส',
+    ],
     correct_index: 1,
     explanation: 'Crossing Over เกิดระหว่างโฮโมโลกัสโครโมโซมที่มาเข้าคู่กันในระยะ Prophase I ของการแบ่งแบบไมโอซิส',
   },
@@ -860,7 +913,13 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'biology',
     difficulty: 'hard',
     question: 'ชิ้นส่วนสาย DNA สั้นๆ ที่ถูกสังเคราะห์ไม่ต่อเนื่องบนสายตาม (Lagging Strand) ระหว่างการจำลอง DNA เรียกว่าอะไร',
-    options: ['Intron', 'Okazaki Fragments', 'Telomere', 'Promoter'],
+    options: [
+      'Intron',
+      'Okazaki Fragments',
+      'Telomere',
+      'Promoter',
+      'Exon',
+    ],
     correct_index: 1,
     explanation: 'เนื่องจาก DNA polymerase สังเคราะห์ได้เฉพาะทิศ 5′→3′ สาย Lagging จึงเกิดเป็นท่อนสั้นๆ เรียกว่า Okazaki fragments แล้วเชื่อมด้วย DNA ligase',
   },
@@ -869,7 +928,13 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'biology',
     difficulty: 'hard',
     question: 'พลาสมาเซลล์ (Plasma Cell) ที่ทำหน้าที่หลั่งแอนติบอดีเพื่อกำจัดเชื้อโรค พัฒนามาจากเซลล์เม็ดเลือดขาวชนิดใด',
-    options: ['นิวโทรฟิล (Neutrophil)', 'บี-ลิมโฟไซต์ (B-Lymphocyte)', 'ที-เซลล์ผู้ทำลาย (Cytotoxic T-cell)', 'เบโซฟิล (Basophil)'],
+    options: [
+      'นิวโทรฟิล (Neutrophil)',
+      'บี-ลิมโฟไซต์ (B-Lymphocyte)',
+      'ที-เซลล์ผู้ทำลาย (Cytotoxic T-cell)',
+      'เบโซฟิล (Basophil)',
+      'อีโอซิโนฟิล (Eosinophil)',
+    ],
     correct_index: 1,
     explanation: 'เมื่อ B-cell ถูกกระตุ้นด้วยแอนติเจน จะแบ่งตัวและพัฒนาเป็น Plasma cell เพื่อสร้างแอนติบอดีจำเพาะ',
   },
@@ -878,7 +943,13 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
     subject: 'biology',
     difficulty: 'hard',
     question: 'พืช C₄ (เช่น ข้าวโพด อ้อย) ลดการเกิดโฟโตเรสไพเรชันได้ดีกว่าพืช C₃ เพราะใช้เอนไซม์ใดช่วยตรึง CO₂ ครั้งแรกในเซลล์มีโซฟิลล์',
-    options: ['PEP Carboxylase', 'Hexokinase', 'ATP Synthase', 'Reverse Transcriptase'],
+    options: [
+      'PEP Carboxylase',
+      'Hexokinase',
+      'ATP Synthase',
+      'Reverse Transcriptase',
+      'RNA Polymerase',
+    ],
     correct_index: 0,
     explanation: 'PEP Carboxylase จับ CO₂ ได้ดีมากและไม่จับ O₂ จึงตรึง CO₂ เป็นสาร 4 คาร์บอนแล้วส่งเข้าเซลล์บันเดิลชีทได้อย่างมีประสิทธิภาพ',
   },
@@ -892,6 +963,7 @@ export const SCIENCE_QUESTION_BANK: ScienceQuestion[] = [
       'Allolactose จับกับ Repressor ทำให้หลุดจาก Operator และเกิดการถอดรหัสยีนย่อยแล็กโทส',
       'RNA Polymerase ถูกทำลายทันที',
       'แบคทีเรียหยุดสร้างเอนไซม์ทุกชนิด',
+      'ยีน lacZ เปลี่ยนไปสังเคราะห์กลูโคสโดยตรงแทน',
     ],
     correct_index: 1,
     explanation: 'อนุพันธ์ของแล็กโทส (Allolactose) จะจับกับ Repressor ทำให้เปลี่ยนรูปร่างและหลุดออกจาก Operator เปิดทางให้ RNA Polymerase ถอดรหัสได้',
