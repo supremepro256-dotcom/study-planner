@@ -251,6 +251,15 @@ export const translations = {
     toastNotificationsUnsupported: 'อุปกรณ์หรือเบราว์เซอร์นี้ไม่รองรับ Web Notification',
     soundToggleOn: 'เสียงแจ้งเตือน: เปิด',
     soundToggleOff: 'เสียงแจ้งเตือน: ปิด',
+    // Web Push Notifications (Android PWA / Background)
+    enablePushBtn: 'เปิดแจ้งเตือนมือถือ (Push)',
+    pushSubscribing: 'กำลังเชื่อมต่อ Push...',
+    pushActiveLabel: 'แจ้งเตือนมือถือ (Push) เปิดอยู่',
+    pushDisableBtn: 'ปิด',
+    pushMissingVapidLabel: 'ยังไม่ได้ตั้งค่า VITE_VAPID_PUBLIC_KEY',
+    toastPushSubscribed: 'เปิดแจ้งเตือนมือถือ (Push) เรียบร้อยแล้ว แจ้งเตือนได้แม้ปิดแอป',
+    toastPushUnsubscribed: 'ปิดการแจ้งเตือนมือถือ (Push) สำหรับเครื่องนี้แล้ว',
+    toastPushMissingVapid: 'กรุณาตั้งค่า VITE_VAPID_PUBLIC_KEY ในไฟล์ .env หรือ Vercel ก่อน',
   },
   en: {
     pageTitle: 'Study Planner — Minimalist Study & Daily Habits',
@@ -483,6 +492,15 @@ export const translations = {
     toastNotificationsUnsupported: 'This browser does not support Web Notifications',
     soundToggleOn: 'Sound: On',
     soundToggleOff: 'Sound: Muted',
+    // Web Push Notifications (Android PWA / Background)
+    enablePushBtn: 'Enable Mobile Push',
+    pushSubscribing: 'Subscribing...',
+    pushActiveLabel: 'Mobile Push Active',
+    pushDisableBtn: 'Turn off',
+    pushMissingVapidLabel: 'VITE_VAPID_PUBLIC_KEY not configured',
+    toastPushSubscribed: 'Mobile Push enabled — you will be notified even when closed',
+    toastPushUnsubscribed: 'Mobile Push disabled on this device',
+    toastPushMissingVapid: 'Please configure VITE_VAPID_PUBLIC_KEY in .env or Vercel first',
   },
 } as const
 

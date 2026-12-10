@@ -1,5 +1,5 @@
 import {
-  Bell,
+  BellRing,
   BookOpen,
   ChevronDown,
   Download,
@@ -15,7 +15,7 @@ import {
 import { useEffect, useRef, useState } from 'react'
 import { usePreferences } from '../context/preferencesStore'
 import { formatFullDate } from '../lib/date'
-import type { BrowserNotificationState } from '../lib/notifications'
+import type { WebPushStatus } from '../lib/pushService'
 import { isSupabaseConfigured } from '../lib/supabase'
 import type { SurfaceMode, UserProfile } from '../types'
 
@@ -24,8 +24,8 @@ interface HeaderProps {
   surfaceMode: SurfaceMode
   canInstallPwa: boolean
   socialBadgeCount: number
-  notificationPermission: BrowserNotificationState
-  onRequestNotifications: () => void
+  webPushStatus: WebPushStatus
+  onEnableWebPush: () => void
   onOpenFriendsDrawer: () => void
   onInstallPwa: () => void
   onToggleSurfaceMode: () => void
@@ -38,8 +38,8 @@ export function Header({
   surfaceMode,
   canInstallPwa,
   socialBadgeCount,
-  notificationPermission,
-  onRequestNotifications,
+  webPushStatus,
+  onEnableWebPush,
   onOpenFriendsDrawer,
   onInstallPwa,
   onToggleSurfaceMode,
@@ -262,24 +262,24 @@ export function Header({
                   </button>
 
                   <button
-                    id="menu-enable-notifications-btn"
+                    id="menu-enable-push-btn"
                     type="button"
                     role="menuitem"
                     onClick={() => {
                       setMenuOpen(false)
-                      onRequestNotifications()
+                      onEnableWebPush()
                     }}
                     className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-sm text-[#2f3437] transition hover:bg-[#2f3437]/[0.05] dark:text-[#eceeed] dark:hover:bg-white/[0.07] cursor-pointer"
                   >
                     <span className="flex items-center gap-2.5">
-                      <Bell className="h-4 w-4 text-[#6b6f76] dark:text-[#a4aaa7]" />
+                      <BellRing className="h-4 w-4 text-[#6b6f76] dark:text-[#a4aaa7]" />
                       <span>
-                        {notificationPermission === 'granted'
-                          ? t.notificationsEnabledLabel
-                          : t.enableNotificationsBtn}
+                        {webPushStatus === 'subscribed'
+                          ? t.pushActiveLabel
+                          : t.enablePushBtn}
                       </span>
                     </span>
-                    {notificationPermission === 'granted' && (
+                    {webPushStatus === 'subscribed' && (
                       <span className="h-2 w-2 rounded-full bg-emerald-500" />
                     )}
                   </button>

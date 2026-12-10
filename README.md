@@ -24,10 +24,12 @@ npm install
 ```env
 VITE_SUPABASE_URL=[วาง Project URL ของคุณที่นี่]
 VITE_SUPABASE_ANON_KEY=[วาง Publishable หรือ anon key ของคุณที่นี่]
+VITE_VAPID_PUBLIC_KEY=[วาง VAPID Public Key ของคุณที่นี่]
 ```
 
-### 3. สร้าง/อัปเดตฐานข้อมูลใน Supabase
-เปิด **SQL Editor** ใน Supabase Dashboard แล้วรันคำสั่งจากไฟล์ [`schema.sql`](./schema.sql) เพื่อสร้างตาราง `profiles`, `tasks`, และ `daily_habits` พร้อม Trigger และนโยบาย Row Level Security (RLS)
+### 3. สร้าง/อัปเดตฐานข้อมูลและ Web Push ใน Supabase
+1. เปิด **SQL Editor** ใน Supabase Dashboard แล้วรัน [`schema.sql`](./schema.sql) และ [`push_schema.sql`](./push_schema.sql) เพื่อสร้างตาราง `profiles`, `tasks`, `daily_habits`, `friendships`, `messages`, และ `push_subscriptions` พร้อม RLS
+2. สร้าง Supabase Edge Function ชื่อ `send-push` จาก [`supabase/functions/send-push/index.ts`](./supabase/functions/send-push/index.ts) ตั้งค่า Secrets (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`) และผูก Database Webhook บนตาราง `public.messages` (เหตุการณ์ `INSERT`)
 
 *(สำหรับปุ่มเข้าสู่ระบบด้วย Google ให้เปิดใช้ Google Provider ที่ Supabase Dashboard → Authentication → Providers → Google และตั้งค่า Redirect URL เป็นโดเมนของเว็บ)*
 

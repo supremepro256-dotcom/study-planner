@@ -1,6 +1,6 @@
 import {
-  Bell,
   BellOff,
+  BellRing,
   Check,
   Copy,
   Loader2,
@@ -16,7 +16,7 @@ import {
 import { type FormEvent, useEffect, useMemo, useState } from 'react'
 import { usePreferences } from '../context/preferencesStore'
 import { formatChatTime } from '../lib/date'
-import type { BrowserNotificationState } from '../lib/notifications'
+import type { WebPushStatus } from '../lib/pushService'
 import { isSupabaseConfigured } from '../lib/supabase'
 import type {
   ChatMessage,
@@ -34,9 +34,11 @@ interface FriendsChatDrawerProps {
   activeChatFriend: FriendProfile | null
   chatMessages: ChatMessage[]
   isLoadingMessages: boolean
-  notificationPermission: BrowserNotificationState
+  webPushStatus: WebPushStatus
+  isSubscribingPush: boolean
   soundEnabled: boolean
-  onRequestNotifications: () => void
+  onEnableWebPush: () => void
+  onDisableWebPush: () => void
   onToggleSound: () => void
   onClose: () => void
   onCopyFriendCode: (code: string) => void
@@ -60,9 +62,11 @@ export function FriendsChatDrawer({
   activeChatFriend,
   chatMessages,
   isLoadingMessages,
-  notificationPermission,
+  webPushStatus,
+  isSubscribingPush,
   soundEnabled,
-  onRequestNotifications,
+  onEnableWebPush,
+  onDisableWebPush,
   onToggleSound,
   onClose,
   onCopyFriendCode,
@@ -265,35 +269,61 @@ export function FriendsChatDrawer({
 
             {/* Scrollable Body */}
             <div className="flex-1 space-y-4 overflow-y-auto p-4 safe-bottom">
-              {/* Notification Permission & Sound Control Strip */}
+              {/* Mobile Push Notification & Sound Control Strip */}
               <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#2f3437]/8 bg-white px-3.5 py-2.5 shadow-2xs dark:border-white/10 dark:bg-[#1f2623]">
                 <div className="min-w-0 flex-1">
-                  {notificationPermission === 'granted' ? (
-                    <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                      <Bell className="h-3.5 w-3.5 shrink-0" />
-                      <span className="truncate">{t.notificationsEnabledLabel}</span>
+                  {webPushStatus === 'subscribed' ? (
+                    <div className="flex items-center gap-2">
+                      <span
+                        id="push-active-badge"
+                        className="inline-flex min-w-0 items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300"
+                      >
+                        <BellRing className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">{t.pushActiveLabel}</span>
+                      </span>
+                      <button
+                        id="disable-push-btn"
+                        type="button"
+                        disabled={isSubscribingPush}
+                        onClick={onDisableWebPush}
+                        className="shrink-0 rounded-lg border border-[#2f3437]/12 px-2 py-0.5 text-[11px] text-[#6b6f76] transition hover:bg-black/5 hover:text-[#2f3437] dark:border-white/12 dark:text-[#a4aaa7] dark:hover:bg-white/10 cursor-pointer"
+                      >
+                        {t.pushDisableBtn}
+                      </button>
                     </div>
-                  ) : notificationPermission === 'denied' ? (
+                  ) : webPushStatus === 'denied' ? (
                     <div className="flex items-center gap-1.5 text-xs text-[#6b6f76] dark:text-[#989f9c]">
                       <BellOff className="h-3.5 w-3.5 shrink-0 text-red-500/80" />
                       <span className="truncate">{t.notificationsBlockedLabel}</span>
                     </div>
-                  ) : notificationPermission === 'unsupported' ? (
+                  ) : webPushStatus === 'unsupported' ? (
                     <div className="flex items-center gap-1.5 text-xs text-[#6b6f76] dark:text-[#989f9c]">
                       <BellOff className="h-3.5 w-3.5 shrink-0" />
                       <span className="truncate">
                         {t.notificationsUnsupportedLabel}
                       </span>
                     </div>
+                  ) : webPushStatus === 'missing_vapid' ? (
+                    <div className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-300">
+                      <BellOff className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{t.pushMissingVapidLabel}</span>
+                    </div>
                   ) : (
                     <button
-                      id="enable-notifications-btn"
+                      id="enable-push-btn"
                       type="button"
-                      onClick={onRequestNotifications}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#2e483b] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-[#243a2f] dark:bg-[#3f765b] dark:hover:bg-[#34644d] cursor-pointer"
+                      disabled={isSubscribingPush}
+                      onClick={onEnableWebPush}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#2e483b] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-[#243a2f] disabled:opacity-60 dark:bg-[#3f765b] dark:hover:bg-[#34644d] cursor-pointer"
                     >
-                      <Bell className="h-3.5 w-3.5 shrink-0" />
-                      <span>{t.enableNotificationsBtn}</span>
+                      {isSubscribingPush ? (
+                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                      ) : (
+                        <BellRing className="h-3.5 w-3.5 shrink-0" />
+                      )}
+                      <span>
+                        {isSubscribingPush ? t.pushSubscribing : t.enablePushBtn}
+                      </span>
                     </button>
                   )}
                 </div>

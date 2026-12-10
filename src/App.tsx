@@ -41,13 +41,17 @@ import { formatFullDate, getGreeting } from './lib/date'
 import { getSubjectDisplayName } from './lib/i18n'
 import { getDailyBackgroundIndex } from './lib/natureBackgrounds'
 import {
-  type BrowserNotificationState,
   getBrowserNotificationPermission,
   playChatNotificationSound,
-  requestBrowserNotificationPermission,
   showBrowserChatNotification,
   unlockNotificationAudio,
 } from './lib/notifications'
+import {
+  type WebPushStatus,
+  getWebPushStatus,
+  subscribeDeviceToWebPush,
+  unsubscribeDeviceFromWebPush,
+} from './lib/pushService'
 import {
   fetchConversationMessages,
   fetchFriendRelations,
@@ -91,7 +95,7 @@ export function App() {
   const [profileModalOpen, setProfileModalOpen] = useState(false)
   const [toasts, setToasts] = useState<ToastMessage[]>([])
 
-  // Friends, LINE-style Chat & Chat Notifications state
+  // Friends, LINE-style Chat & Web Push Notifications state
   const [friendsDrawerOpen, setFriendsDrawerOpen] = useState(false)
   const [relations, setRelations] = useState<FriendRelation[]>([])
   const [isLoadingRelations, setIsLoadingRelations] = useState(false)
@@ -100,8 +104,9 @@ export function App() {
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([])
   const [isLoadingMessages, setIsLoadingMessages] = useState(false)
   const [chatToasts, setChatToasts] = useState<ChatToastItem[]>([])
-  const [notificationPermission, setNotificationPermission] =
-    useState<BrowserNotificationState>(getBrowserNotificationPermission)
+  const [webPushStatus, setWebPushStatus] =
+    useState<WebPushStatus>('unsubscribed')
+  const [isSubscribingPush, setIsSubscribingPush] = useState(false)
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
     try {
       const saved = window.localStorage.getItem(SOUND_ENABLED_KEY)
@@ -509,27 +514,87 @@ export function App() {
     })
   }
 
-  const handleRequestNotifications = async () => {
-    unlockNotificationAudio()
-    const current = getBrowserNotificationPermission()
-    if (current === 'unsupported') {
-      setNotificationPermission('unsupported')
-      addToast(t.toastNotificationsUnsupported, 'info')
-      return
-    }
-    if (current === 'granted') {
-      setNotificationPermission('granted')
-      addToast(t.toastNotificationsEnabled, 'info')
-      return
-    }
+  // Probe current Web Push subscription status & listen for SW notificationclick messages
+  useEffect(() => {
+    void getWebPushStatus().then((status) => setWebPushStatus(status))
 
-    const result = await requestBrowserNotificationPermission()
-    setNotificationPermission(result)
-    if (result === 'granted') {
-      if (soundEnabled) playChatNotificationSound()
-      addToast(t.toastNotificationsEnabled, 'success')
-    } else if (result === 'denied') {
-      addToast(t.toastNotificationsDenied, 'info')
+    if (!('serviceWorker' in navigator)) return
+    const onSwMessage = (event: MessageEvent) => {
+      const payload = event.data as { type?: string; friendId?: string } | undefined
+      if (payload?.type === 'OPEN_FRIEND_CHAT' && payload.friendId) {
+        handleOpenChatByFriendId(payload.friendId)
+      }
+    }
+    navigator.serviceWorker.addEventListener('message', onSwMessage)
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', onSwMessage)
+    }
+  }, [handleOpenChatByFriendId])
+
+  // Open chat automatically if launched from an Android Push Notification (/?chat=<friendId>)
+  useEffect(() => {
+    if (!profile || relations.length === 0) return
+    const params = new URLSearchParams(window.location.search)
+    const targetFriendId = params.get('chat')
+    if (!targetFriendId) return
+
+    const matched = relations.find((r) => r.friend.id === targetFriendId)
+    if (!matched) return
+
+    params.delete('chat')
+    const cleanUrl = `${window.location.pathname}${
+      params.toString() ? `?${params.toString()}` : ''
+    }`
+    window.history.replaceState({}, '', cleanUrl)
+    const timer = window.setTimeout(() => {
+      void handleOpenChatWithFriend(matched.friend)
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [profile, relations, handleOpenChatWithFriend])
+
+  const handleEnableWebPush = async () => {
+    if (!profile || isSubscribingPush) return
+    unlockNotificationAudio()
+    setIsSubscribingPush(true)
+    try {
+      const result = await subscribeDeviceToWebPush(profile.id)
+      setWebPushStatus(result.status)
+      if (result.status === 'subscribed') {
+        if (soundEnabled) playChatNotificationSound()
+        addToast(t.toastPushSubscribed, 'success')
+      } else if (result.status === 'denied') {
+        addToast(t.toastNotificationsDenied, 'info')
+      } else if (result.status === 'unsupported') {
+        addToast(t.toastNotificationsUnsupported, 'info')
+      } else if (result.status === 'missing_vapid') {
+        addToast(t.toastPushMissingVapid, 'error')
+      }
+    } catch (err) {
+      addToast(
+        err instanceof Error
+          ? err.message
+          : 'ไม่สามารถเปิดแจ้งเตือนมือถือ (Push) ได้',
+        'error',
+      )
+    } finally {
+      setIsSubscribingPush(false)
+    }
+  }
+
+  const handleDisableWebPush = async () => {
+    if (!profile || isSubscribingPush) return
+    setIsSubscribingPush(true)
+    try {
+      const nextStatus = await unsubscribeDeviceFromWebPush(profile.id)
+      setWebPushStatus(nextStatus)
+      addToast(t.toastPushUnsubscribed, 'info')
+    } catch (err) {
+      addToast(
+        err instanceof Error ? err.message : 'ไม่สามารถปิดการแจ้งเตือนได้',
+        'error',
+      )
+    } finally {
+      setIsSubscribingPush(false)
     }
   }
 
@@ -877,8 +942,8 @@ export function App() {
             surfaceMode={surfaceMode}
             canInstallPwa={canInstall}
             socialBadgeCount={socialBadgeCount}
-            notificationPermission={notificationPermission}
-            onRequestNotifications={handleRequestNotifications}
+            webPushStatus={webPushStatus}
+            onEnableWebPush={handleEnableWebPush}
             onOpenFriendsDrawer={handleOpenFriendsDrawer}
             onInstallPwa={handleInstallPwa}
             onToggleSurfaceMode={handleToggleSurfaceMode}
@@ -997,9 +1062,11 @@ export function App() {
           activeChatFriend={activeChatFriend}
           chatMessages={chatMessages}
           isLoadingMessages={isLoadingMessages}
-          notificationPermission={notificationPermission}
+          webPushStatus={webPushStatus}
+          isSubscribingPush={isSubscribingPush}
           soundEnabled={soundEnabled}
-          onRequestNotifications={handleRequestNotifications}
+          onEnableWebPush={handleEnableWebPush}
+          onDisableWebPush={handleDisableWebPush}
           onToggleSound={handleToggleSound}
           onClose={() => {
             setFriendsDrawerOpen(false)

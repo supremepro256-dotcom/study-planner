@@ -9,6 +9,9 @@ export default defineConfig({
     react(),
     tailwindcss(),
     VitePWA({
+      strategies: 'injectManifest',
+      srcDir: 'src',
+      filename: 'sw.ts',
       registerType: 'autoUpdate',
       includeAssets: [
         'favicon.svg',
@@ -22,7 +25,7 @@ export default defineConfig({
         name: 'Study Planner — แผนการอ่านหนังสือ',
         short_name: 'Study Planner',
         description:
-          'เว็บแอปวางแผนการอ่านหนังสือสไตล์มินิมอลคล้าย Notion พร้อมระบบนับวันต่อเนื่องและกราฟความก้าวหน้า',
+          'เว็บแอปวางแผนการอ่านหนังสือสไตล์มินิมอลคล้าย Notion พร้อมระบบนับวันต่อเนื่อง กราฟความก้าวหน้า และแชทแจ้งเตือนเรียลไทม์',
         theme_color: '#2e483b',
         background_color: '#f7f6f3',
         display: 'standalone',
@@ -54,41 +57,8 @@ export default defineConfig({
           },
         ],
       },
-      workbox: {
+      injectManifest: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
-        cleanupOutdatedCaches: true,
-        clientsClaim: true,
-        skipWaiting: true,
-        runtimeCaching: [
-          {
-            urlPattern: /^https:\/\/images\.unsplash\.com\/.*/i,
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'unsplash-nature-backgrounds',
-              expiration: {
-                maxEntries: 35,
-                maxAgeSeconds: 60 * 60 * 24 * 30,
-              },
-              cacheableResponse: {
-                statuses: [0, 200],
-              },
-            },
-          },
-          {
-            urlPattern: /^https:\/\/fonts\.(googleapis|gstatic)\.com\/.*/i,
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'google-fonts-cache',
-              expiration: {
-                maxEntries: 20,
-                maxAgeSeconds: 60 * 60 * 24 * 365,
-              },
-              cacheableResponse: {
-                statuses: [0, 200],
-              },
-            },
-          },
-        ],
       },
     }),
   ],
