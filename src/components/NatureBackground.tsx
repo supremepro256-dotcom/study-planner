@@ -1,5 +1,6 @@
 import { Eye, Image as ImageIcon, RotateCcw, Sparkles } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { usePreferences } from '../context/preferencesStore'
 import {
   NATURE_BACKGROUNDS,
   type NatureBackground as NatureBgData,
@@ -11,6 +12,7 @@ interface NatureBackgroundProps {
 }
 
 export function NatureBackground({ background }: NatureBackgroundProps) {
+  const { isDark, lang } = usePreferences()
   const [loadedUrl, setLoadedUrl] = useState<string>('')
   const [failedUrl, setFailedUrl] = useState<string>('')
 
@@ -31,21 +33,22 @@ export function NatureBackground({ background }: NatureBackgroundProps) {
     >
       <img
         src={background.url}
-        alt={background.titleTh}
+        alt={lang === 'en' ? background.titleEn : background.titleTh}
         loading="eager"
         decoding="async"
         onLoad={() => setLoadedUrl(background.url)}
         onError={() => setFailedUrl(background.url)}
-        className={`h-full w-full object-cover object-center transition-opacity duration-700 ease-out ${
+        className={`h-full w-full object-cover object-center transition-all duration-700 ease-out ${
           isLoaded ? 'opacity-100 scale-100' : 'opacity-0 scale-[1.01]'
-        }`}
+        } ${isDark ? 'brightness-[0.68] saturate-[0.9]' : 'brightness-100'}`}
       />
-      {/* Soft readability veil so Notion cards remain calm & legible on any photo */}
+      {/* Adaptive readability veil for Light & Dark modes */}
       <div
-        className="absolute inset-0"
+        className="absolute inset-0 transition-colors duration-300"
         style={{
-          background:
-            'linear-gradient(180deg, rgba(16, 24, 20, 0.24) 0%, rgba(16, 24, 20, 0.14) 45%, rgba(16, 24, 20, 0.34) 100%)',
+          background: isDark
+            ? 'linear-gradient(180deg, rgba(10, 14, 13, 0.52) 0%, rgba(10, 14, 13, 0.42) 45%, rgba(10, 14, 13, 0.65) 100%)'
+            : 'linear-gradient(180deg, rgba(16, 24, 20, 0.24) 0%, rgba(16, 24, 20, 0.14) 45%, rgba(16, 24, 20, 0.34) 100%)',
         }}
       />
     </div>
@@ -69,45 +72,45 @@ export function NatureSceneFooter({
   onResetDaily,
   onToggleSurfaceMode,
 }: NatureSceneFooterProps) {
+  const { lang, t } = usePreferences()
+  const title = lang === 'en' ? background.titleEn : background.titleTh
+
   return (
     <footer className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs text-white/85">
-      <div className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/30 px-3 py-1.5 backdrop-blur-md">
+      <div className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/35 px-3 py-1.5 backdrop-blur-md">
         <ImageIcon className="h-3.5 w-3.5 shrink-0 text-white/75" />
         <span className="truncate">
-          {isDaily ? 'ภาพธรรมชาติประจำวันนี้ • ' : 'ภาพธรรมชาติ • '}
-          {background.titleTh}
+          {isDaily ? t.dailyNaturePrefix : t.naturePrefix}
+          {title}
         </span>
       </div>
 
-      <div className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-black/30 p-1 backdrop-blur-md">
+      <div className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-black/35 p-1 backdrop-blur-md">
         <button
           type="button"
           onClick={onNextScene}
-          title="เปลี่ยนดูภาพธรรมชาติอื่น"
           className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-white/90 transition hover:bg-white/15 cursor-pointer"
         >
           <Sparkles className="h-3 w-3" />
-          <span>เปลี่ยนภาพ</span>
+          <span>{t.changeScene}</span>
         </button>
         {!isDaily && (
           <button
             type="button"
             onClick={onResetDaily}
-            title="กลับไปภาพประจำวันนี้"
             className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-white/90 transition hover:bg-white/15 cursor-pointer"
           >
             <RotateCcw className="h-3 w-3" />
-            <span>ภาพวันนี้</span>
+            <span>{t.todayScene}</span>
           </button>
         )}
         <button
           type="button"
           onClick={onToggleSurfaceMode}
-          title="สลับความโปร่งแสงของกล่องเนื้อหา"
           className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] text-white/90 transition hover:bg-white/15 cursor-pointer"
         >
           <Eye className="h-3 w-3" />
-          <span>{surfaceMode === 'glass' ? 'สีขาวทึบ' : 'โปร่งแสง'}</span>
+          <span>{surfaceMode === 'glass' ? t.solidSurface : t.glassSurface}</span>
         </button>
       </div>
     </footer>

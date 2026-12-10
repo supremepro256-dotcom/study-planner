@@ -1,7 +1,18 @@
 import type { User } from '@supabase/supabase-js'
-import type { StudyTask, TaskInput, UserProfile } from '../types'
+import type {
+  DailyHabit,
+  HabitInput,
+  Language,
+  StudyTask,
+  TaskInput,
+  UserProfile,
+} from '../types'
 import { translateErrorMessage } from './authErrors'
-import { getLocalDateString, getTomorrowDateString } from './date'
+import {
+  getLocalDateString,
+  getOffsetDateString,
+  getTomorrowDateString,
+} from './date'
 import { calculateNextStreak } from './streak'
 import { isSupabaseConfigured, supabase } from './supabase'
 
@@ -17,6 +28,7 @@ export interface AuthResult {
 const LOCAL_USERS_KEY = 'study_planner_preview_users_v1'
 const LOCAL_SESSION_KEY = 'study_planner_preview_session_v1'
 const LOCAL_TASKS_KEY = 'study_planner_preview_tasks_v1'
+const LOCAL_HABITS_KEY = 'study_planner_preview_habits_v1'
 
 interface LocalStoredUser {
   id: string
@@ -46,13 +58,16 @@ function createUuid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID()
   }
-  return `task-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  return `id-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 }
 
 function createSampleTasks(userId: string): StudyTask[] {
-  const now = new Date().toISOString()
-  const today = getLocalDateString()
-  const tomorrow = getTomorrowDateString()
+  const now = new Date()
+  const nowIso = now.toISOString()
+  const today = getLocalDateString(now)
+  const tomorrow = getTomorrowDateString(now)
+  const twoDaysAgoIso = new Date(now.getTime() - 2 * 86400000).toISOString()
+  const oneDayAgoIso = new Date(now.getTime() - 1 * 86400000).toISOString()
 
   return [
     {
@@ -63,9 +78,9 @@ function createSampleTasks(userId: string): StudyTask[] {
       notes: 'เน้นข้อสอบท้ายบท 10 ข้อ',
       due_date: today,
       is_completed: true,
-      completed_at: now,
-      created_at: now,
-      updated_at: now,
+      completed_at: oneDayAgoIso,
+      created_at: twoDaysAgoIso,
+      updated_at: oneDayAgoIso,
     },
     {
       id: createUuid(),
@@ -76,8 +91,8 @@ function createSampleTasks(userId: string): StudyTask[] {
       due_date: today,
       is_completed: false,
       completed_at: null,
-      created_at: now,
-      updated_at: now,
+      created_at: twoDaysAgoIso,
+      updated_at: nowIso,
     },
     {
       id: createUuid(),
@@ -88,8 +103,8 @@ function createSampleTasks(userId: string): StudyTask[] {
       due_date: tomorrow,
       is_completed: false,
       completed_at: null,
-      created_at: now,
-      updated_at: now,
+      created_at: oneDayAgoIso,
+      updated_at: nowIso,
     },
     {
       id: createUuid(),
@@ -99,9 +114,48 @@ function createSampleTasks(userId: string): StudyTask[] {
       notes: 'ทำโจทย์ 3 ข้อบนสมุดบันทึก',
       due_date: tomorrow,
       is_completed: true,
-      completed_at: now,
-      created_at: now,
-      updated_at: now,
+      completed_at: nowIso,
+      created_at: twoDaysAgoIso,
+      updated_at: nowIso,
+    },
+  ]
+}
+
+function createSampleHabits(userId: string): DailyHabit[] {
+  const nowIso = new Date().toISOString()
+  const d0 = getLocalDateString()
+  const d1 = getOffsetDateString(-1)
+  const d2 = getOffsetDateString(-2)
+  const d3 = getOffsetDateString(-3)
+  const d4 = getOffsetDateString(-4)
+
+  return [
+    {
+      id: createUuid(),
+      user_id: userId,
+      title: 'ดื่มน้ำครบ 8 ขวด',
+      icon: 'droplets',
+      completed_dates: [d4, d3, d2, d1, d0],
+      created_at: nowIso,
+      updated_at: nowIso,
+    },
+    {
+      id: createUuid(),
+      user_id: userId,
+      title: 'ออกกำลังกาย 30 นาที',
+      icon: 'dumbbell',
+      completed_dates: [d3, d1, d0],
+      created_at: nowIso,
+      updated_at: nowIso,
+    },
+    {
+      id: createUuid(),
+      user_id: userId,
+      title: 'นอนก่อน 4 ทุ่ม',
+      icon: 'moon',
+      completed_dates: [d4, d2, d1],
+      created_at: nowIso,
+      updated_at: nowIso,
     },
   ]
 }
@@ -119,9 +173,9 @@ function toUserProfile(u: LocalStoredUser): UserProfile {
 }
 
 // ---------------------------------------------------------------------------
-// Supabase Profile & Streak Synchronization
+// Supabase Profile & Streak Synchronization (supports Email & Google OAuth)
 // ---------------------------------------------------------------------------
-async function syncSupabaseProfile(user: User): Promise<{
+export async function syncSupabaseProfile(user: User): Promise<{
   profile: UserProfile
   streakNotice: string | null
 }> {
@@ -129,14 +183,21 @@ async function syncSupabaseProfile(user: User): Promise<{
     throw new Error('Supabase ยังไม่ได้ตั้งค่า')
   }
 
+  const meta = user.user_metadata ?? {}
+  const metaName =
+    (typeof meta.display_name === 'string' && meta.display_name.trim()) ||
+    (typeof meta.full_name === 'string' && meta.full_name.trim()) ||
+    (typeof meta.name === 'string' && meta.name.trim()) ||
+    ''
+
   const fallbackName =
-    (typeof user.user_metadata?.display_name === 'string' &&
-      user.user_metadata.display_name.trim()) ||
-    (user.email ? user.email.split('@')[0] : 'ผู้เรียน')
+    metaName || (user.email ? user.email.split('@')[0] : 'ผู้เรียน')
 
   const { data: existing, error: fetchError } = await supabase
     .from('profiles')
-    .select('id, display_name, streak_count, longest_streak, last_login_date, created_at, updated_at')
+    .select(
+      'id, display_name, streak_count, longest_streak, last_login_date, created_at, updated_at',
+    )
     .eq('id', user.id)
     .maybeSingle()
 
@@ -157,7 +218,9 @@ async function syncSupabaseProfile(user: User): Promise<{
     const { data: inserted, error: insertError } = await supabase
       .from('profiles')
       .upsert(newRow, { onConflict: 'id' })
-      .select('id, display_name, streak_count, longest_streak, last_login_date, created_at, updated_at')
+      .select(
+        'id, display_name, streak_count, longest_streak, last_login_date, created_at, updated_at',
+      )
       .single()
 
     if (insertError) {
@@ -202,7 +265,9 @@ async function syncSupabaseProfile(user: User): Promise<{
         last_login_date: calc.last_login_date,
       })
       .eq('id', user.id)
-      .select('id, display_name, streak_count, longest_streak, last_login_date, created_at, updated_at')
+      .select(
+        'id, display_name, streak_count, longest_streak, last_login_date, created_at, updated_at',
+      )
       .single()
 
     if (updateError) {
@@ -213,9 +278,9 @@ async function syncSupabaseProfile(user: User): Promise<{
 
   const streakNotice =
     calc.status === 'incremented'
-      ? `ยอดเยี่ยม! เข้าใช้งานต่อเนื่อง ${calc.streak_count} วันติดแล้ว`
+      ? `🔥 ${calc.streak_count}`
       : calc.status === 'reset'
-        ? 'เริ่มต้นนับสถิติใหม่อีกครั้ง — วันนี้วันที่ 1 ติดต่อกัน'
+        ? 'RESET_1'
         : null
 
   return {
@@ -234,7 +299,7 @@ async function syncSupabaseProfile(user: User): Promise<{
 }
 
 // ---------------------------------------------------------------------------
-// Public API used by React components
+// Auth API
 // ---------------------------------------------------------------------------
 export async function getInitialSessionProfile(): Promise<AuthResult> {
   if (isSupabaseConfigured && supabase) {
@@ -273,10 +338,7 @@ export async function getInitialSessionProfile(): Promise<AuthResult> {
 
   return {
     profile: toUserProfile(users[idx]),
-    streakNotice:
-      calc.status === 'incremented'
-        ? `ยอดเยี่ยม! เข้าใช้งานต่อเนื่อง ${calc.streak_count} วันติดแล้ว`
-        : null,
+    streakNotice: calc.status === 'incremented' ? `🔥 ${calc.streak_count}` : null,
   }
 }
 
@@ -311,7 +373,6 @@ export async function signUpWithEmail(
     return { profile, needsEmailConfirmation: false }
   }
 
-  // Local Preview Mode
   const users = readJson<LocalStoredUser[]>(LOCAL_USERS_KEY, [])
   if (users.some((u) => u.email === cleanEmail)) {
     throw new Error('อีเมลนี้ถูกสมัครใช้งานแล้ว กรุณาเข้าสู่ระบบแทน')
@@ -360,7 +421,6 @@ export async function signInWithEmail(
     return { profile, streakNotice }
   }
 
-  // Local Preview Mode
   const users = readJson<LocalStoredUser[]>(LOCAL_USERS_KEY, [])
   const idx = users.findIndex((u) => u.email === cleanEmail && u.password === password)
   if (idx === -1) {
@@ -384,10 +444,24 @@ export async function signInWithEmail(
 
   return {
     profile: toUserProfile(users[idx]),
-    streakNotice:
-      calc.status === 'incremented'
-        ? `ยอดเยี่ยม! เข้าใช้งานต่อเนื่อง ${calc.streak_count} วันติดแล้ว`
-        : null,
+    streakNotice: calc.status === 'incremented' ? `🔥 ${calc.streak_count}` : null,
+  }
+}
+
+export async function signInWithGoogle(): Promise<void> {
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error('GOOGLE_OAUTH_REQUIRES_SUPABASE')
+  }
+
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider: 'google',
+    options: {
+      redirectTo: window.location.origin,
+    },
+  })
+
+  if (error) {
+    throw new Error(translateErrorMessage(error.message))
   }
 }
 
@@ -410,11 +484,16 @@ export async function enterPreviewDemoAccount(): Promise<AuthResult> {
     }
     users.push(demoUser)
     writeJson(LOCAL_USERS_KEY, users)
+  }
 
-    const allTasks = readJson<StudyTask[]>(LOCAL_TASKS_KEY, [])
-    if (!allTasks.some((t) => t.user_id === demoUser!.id)) {
-      writeJson(LOCAL_TASKS_KEY, [...createSampleTasks(demoUser.id), ...allTasks])
-    }
+  const allTasks = readJson<StudyTask[]>(LOCAL_TASKS_KEY, [])
+  if (!allTasks.some((t) => t.user_id === demoUser.id)) {
+    writeJson(LOCAL_TASKS_KEY, [...createSampleTasks(demoUser.id), ...allTasks])
+  }
+
+  const allHabits = readJson<DailyHabit[]>(LOCAL_HABITS_KEY, [])
+  if (!allHabits.some((h) => h.user_id === demoUser.id)) {
+    writeJson(LOCAL_HABITS_KEY, [...createSampleHabits(demoUser.id), ...allHabits])
   }
 
   window.localStorage.setItem(LOCAL_SESSION_KEY, demoUser.id)
@@ -464,11 +543,16 @@ export async function updateProfileDisplayName(
   return trimmed
 }
 
+// ---------------------------------------------------------------------------
+// Study Tasks CRUD (public.tasks)
+// ---------------------------------------------------------------------------
 export async function fetchUserTasks(userId: string): Promise<StudyTask[]> {
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase
       .from('tasks')
-      .select('id, user_id, title, subject, notes, due_date, is_completed, completed_at, created_at, updated_at')
+      .select(
+        'id, user_id, title, subject, notes, due_date, is_completed, completed_at, created_at, updated_at',
+      )
       .eq('user_id', userId)
       .order('created_at', { ascending: false })
 
@@ -520,7 +604,9 @@ export async function createUserTask(
         due_date: dueDate,
         is_completed: false,
       })
-      .select('id, user_id, title, subject, notes, due_date, is_completed, completed_at, created_at, updated_at')
+      .select(
+        'id, user_id, title, subject, notes, due_date, is_completed, completed_at, created_at, updated_at',
+      )
       .single()
 
     if (error) {
@@ -584,7 +670,9 @@ export async function updateUserTask(
       })
       .eq('id', taskId)
       .eq('user_id', userId)
-      .select('id, user_id, title, subject, notes, due_date, is_completed, completed_at, created_at, updated_at')
+      .select(
+        'id, user_id, title, subject, notes, due_date, is_completed, completed_at, created_at, updated_at',
+      )
       .single()
 
     if (error) {
@@ -640,7 +728,9 @@ export async function toggleUserTask(
       })
       .eq('id', taskId)
       .eq('user_id', userId)
-      .select('id, user_id, title, subject, notes, due_date, is_completed, completed_at, created_at, updated_at')
+      .select(
+        'id, user_id, title, subject, notes, due_date, is_completed, completed_at, created_at, updated_at',
+      )
       .single()
 
     if (error) {
@@ -725,6 +815,189 @@ export async function seedStarterTasksForUser(userId: string): Promise<StudyTask
   for (const item of templates) {
     const task = await createUserTask(userId, item)
     created.push(task)
+  }
+  return created
+}
+
+// ---------------------------------------------------------------------------
+// Daily Habits CRUD (public.daily_habits)
+// ---------------------------------------------------------------------------
+export async function fetchUserDailyHabits(userId: string): Promise<DailyHabit[]> {
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase
+      .from('daily_habits')
+      .select('id, user_id, title, icon, completed_dates, created_at, updated_at')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: true })
+
+    if (error) {
+      throw new Error(translateErrorMessage(error.message))
+    }
+
+    return (data ?? []).map((row) => ({
+      id: row.id,
+      user_id: row.user_id,
+      title: row.title,
+      icon: row.icon || 'sparkles',
+      completed_dates: Array.isArray(row.completed_dates) ? row.completed_dates : [],
+      created_at: row.created_at,
+      updated_at: row.updated_at ?? row.created_at,
+    }))
+  }
+
+  const allHabits = readJson<DailyHabit[]>(LOCAL_HABITS_KEY, [])
+  return allHabits
+    .filter((h) => h.user_id === userId)
+    .sort((a, b) => a.created_at.localeCompare(b.created_at))
+}
+
+export async function createUserDailyHabit(
+  userId: string,
+  input: HabitInput,
+): Promise<DailyHabit> {
+  const title = input.title.trim()
+  const icon = input.icon?.trim() || 'sparkles'
+
+  if (!title) {
+    throw new Error('กรุณากรอกชื่อกิจวัตรประจำวัน')
+  }
+
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase
+      .from('daily_habits')
+      .insert({
+        user_id: userId,
+        title,
+        icon,
+        completed_dates: [],
+      })
+      .select('id, user_id, title, icon, completed_dates, created_at, updated_at')
+      .single()
+
+    if (error) {
+      throw new Error(translateErrorMessage(error.message))
+    }
+
+    return {
+      id: data.id,
+      user_id: data.user_id,
+      title: data.title,
+      icon: data.icon || 'sparkles',
+      completed_dates: Array.isArray(data.completed_dates) ? data.completed_dates : [],
+      created_at: data.created_at,
+      updated_at: data.updated_at ?? data.created_at,
+    }
+  }
+
+  const now = new Date().toISOString()
+  const newHabit: DailyHabit = {
+    id: createUuid(),
+    user_id: userId,
+    title,
+    icon,
+    completed_dates: [],
+    created_at: now,
+    updated_at: now,
+  }
+  const allHabits = readJson<DailyHabit[]>(LOCAL_HABITS_KEY, [])
+  writeJson(LOCAL_HABITS_KEY, [...allHabits, newHabit])
+  return newHabit
+}
+
+export async function toggleUserDailyHabitDate(
+  userId: string,
+  habitId: string,
+  nextCompletedDates: string[],
+): Promise<DailyHabit> {
+  const uniqueDates = Array.from(new Set(nextCompletedDates)).sort()
+
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase
+      .from('daily_habits')
+      .update({
+        completed_dates: uniqueDates,
+      })
+      .eq('id', habitId)
+      .eq('user_id', userId)
+      .select('id, user_id, title, icon, completed_dates, created_at, updated_at')
+      .single()
+
+    if (error) {
+      throw new Error(translateErrorMessage(error.message))
+    }
+
+    return {
+      id: data.id,
+      user_id: data.user_id,
+      title: data.title,
+      icon: data.icon || 'sparkles',
+      completed_dates: Array.isArray(data.completed_dates) ? data.completed_dates : [],
+      created_at: data.created_at,
+      updated_at: data.updated_at ?? data.created_at,
+    }
+  }
+
+  const allHabits = readJson<DailyHabit[]>(LOCAL_HABITS_KEY, [])
+  const idx = allHabits.findIndex((h) => h.id === habitId && h.user_id === userId)
+  if (idx === -1) {
+    throw new Error('ไม่พบกิจวัตรที่ต้องการอัปเดต')
+  }
+
+  const updated: DailyHabit = {
+    ...allHabits[idx],
+    completed_dates: uniqueDates,
+    updated_at: new Date().toISOString(),
+  }
+  allHabits[idx] = updated
+  writeJson(LOCAL_HABITS_KEY, allHabits)
+  return updated
+}
+
+export async function deleteUserDailyHabit(
+  userId: string,
+  habitId: string,
+): Promise<void> {
+  if (isSupabaseConfigured && supabase) {
+    const { error } = await supabase
+      .from('daily_habits')
+      .delete()
+      .eq('id', habitId)
+      .eq('user_id', userId)
+
+    if (error) {
+      throw new Error(translateErrorMessage(error.message))
+    }
+    return
+  }
+
+  const allHabits = readJson<DailyHabit[]>(LOCAL_HABITS_KEY, [])
+  writeJson(
+    LOCAL_HABITS_KEY,
+    allHabits.filter((h) => !(h.id === habitId && h.user_id === userId)),
+  )
+}
+
+export async function seedStarterDailyHabits(
+  userId: string,
+  lang: Language,
+): Promise<DailyHabit[]> {
+  const templates: HabitInput[] =
+    lang === 'en'
+      ? [
+          { title: 'Drink 8 glasses of water', icon: 'droplets' },
+          { title: 'Exercise for 30 minutes', icon: 'dumbbell' },
+          { title: 'Sleep before 10 PM', icon: 'moon' },
+        ]
+      : [
+          { title: 'ดื่มน้ำครบ 8 ขวด', icon: 'droplets' },
+          { title: 'ออกกำลังกาย 30 นาที', icon: 'dumbbell' },
+          { title: 'นอนก่อน 4 ทุ่ม', icon: 'moon' },
+        ]
+
+  const created: DailyHabit[] = []
+  for (const item of templates) {
+    const habit = await createUserDailyHabit(userId, item)
+    created.push(habit)
   }
   return created
 }

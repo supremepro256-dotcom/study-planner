@@ -3,12 +3,16 @@ import {
   ChevronDown,
   Download,
   Eye,
+  Languages,
   LogOut,
+  Moon,
   Pencil,
+  Sun,
   User as UserIcon,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { formatThaiFullDate } from '../lib/date'
+import { usePreferences } from '../context/preferencesStore'
+import { formatFullDate } from '../lib/date'
 import { isSupabaseConfigured } from '../lib/supabase'
 import type { SurfaceMode, UserProfile } from '../types'
 
@@ -31,6 +35,7 @@ export function Header({
   onOpenProfileModal,
   onSignOut,
 }: HeaderProps) {
+  const { isDark, toggleTheme, lang, toggleLang, t } = usePreferences()
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
 
@@ -51,38 +56,72 @@ export function Header({
     }
   }, [])
 
-  const initial = (profile.display_name || profile.email || 'ผ').trim().charAt(0).toUpperCase()
+  const initial = (profile.display_name || profile.email || 'U')
+    .trim()
+    .charAt(0)
+    .toUpperCase()
 
   return (
     <header className="glass-header sticky top-0 z-30 safe-top">
-      <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
+      <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-2 px-3 sm:px-6">
         {/* Left: Minimalist Notion-style Workspace Brand */}
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#2e483b] text-[#faf8f5]">
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#2e483b] text-[#faf8f5] dark:bg-[#3f6f58] sm:h-8 sm:w-8">
             <BookOpen className="h-4 w-4 stroke-[2]" />
           </div>
           <div className="flex min-w-0 items-baseline gap-2.5">
-            <span className="truncate text-sm font-semibold tracking-tight text-[#2f3437] sm:text-base">
-              Study Planner
+            <span className="whitespace-nowrap text-[13px] font-semibold tracking-tight text-[#2f3437] dark:text-[#eceeed] sm:text-base">
+              {t.appName}
             </span>
-            <span className="hidden text-xs text-[#6b6f76] md:inline">
-              {formatThaiFullDate()}
+            <span className="hidden text-xs text-[#6b6f76] dark:text-[#989f9c] lg:inline">
+              {formatFullDate(lang)}
             </span>
           </div>
         </div>
 
-        {/* Right: Streak Pill, Optional PWA Install, Account Menu */}
-        <div className="flex items-center gap-2">
+        {/* Right: Streak Pill, Language Switcher, Dark Mode Toggle, PWA Install, Account Menu */}
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
           {/* Login Streak Badge */}
           <button
             id="header-streak-badge"
             type="button"
             onClick={onOpenProfileModal}
-            title={`เข้าใช้งานต่อเนื่อง ${profile.streak_count} วันติด • สถิติสูงสุด ${profile.longest_streak} วัน`}
-            className="flex items-center gap-1 rounded-full border border-amber-200/90 bg-amber-50/90 px-3 py-1 text-xs font-semibold text-amber-800 shadow-2xs transition hover:bg-amber-100/90 sm:text-sm cursor-pointer tabular-nums"
+            title={t.streakTitle(profile.streak_count, profile.longest_streak)}
+            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-amber-200/90 bg-amber-50/90 px-2 py-1 text-[11px] font-semibold text-amber-800 shadow-2xs transition hover:bg-amber-100/90 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25 sm:px-3 sm:text-sm cursor-pointer tabular-nums"
           >
             <span aria-hidden="true">🔥</span>
-            <span>{profile.streak_count} วันติด</span>
+            <span>
+              {profile.streak_count} {t.streakDaysSuffix}
+            </span>
+          </button>
+
+          {/* Language Toggle (TH / EN) */}
+          <button
+            id="header-lang-toggle"
+            type="button"
+            onClick={toggleLang}
+            title={t.switchLanguage}
+            aria-label={t.switchLanguage}
+            className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#2f3437]/12 bg-white/85 px-2 text-xs font-semibold text-[#2f3437] transition hover:bg-white dark:border-white/12 dark:bg-white/[0.07] dark:text-[#eceeed] dark:hover:bg-white/[0.13] sm:px-2.5 cursor-pointer"
+          >
+            <Languages className="h-3.5 w-3.5 text-[#6b6f76] dark:text-[#a4aaa7] hidden sm:block" />
+            <span>{lang === 'th' ? 'TH' : 'EN'}</span>
+          </button>
+
+          {/* Dark Mode / Light Mode Toggle */}
+          <button
+            id="header-theme-toggle"
+            type="button"
+            onClick={toggleTheme}
+            title={isDark ? t.switchToLight : t.switchToDark}
+            aria-label={isDark ? t.switchToLight : t.switchToDark}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#2f3437]/12 bg-white/85 text-[#2f3437] transition hover:bg-white dark:border-white/12 dark:bg-white/[0.07] dark:text-amber-300 dark:hover:bg-white/[0.13] cursor-pointer"
+          >
+            {isDark ? (
+              <Sun className="h-4 w-4" />
+            ) : (
+              <Moon className="h-4 w-4 text-[#52565c]" />
+            )}
           </button>
 
           {/* Android / Chrome PWA Install Button (shown when installable) */}
@@ -91,10 +130,10 @@ export function Header({
               id="header-install-pwa-btn"
               type="button"
               onClick={onInstallPwa}
-              className="hidden items-center gap-1.5 rounded-full border border-[#2e483b]/20 bg-[#eef3f0] px-3 py-1 text-xs font-medium text-[#2e483b] transition hover:bg-[#e1ebe5] sm:flex cursor-pointer"
+              className="hidden items-center gap-1.5 rounded-full border border-[#2e483b]/20 bg-[#eef3f0] px-3 py-1 text-xs font-medium text-[#2e483b] transition hover:bg-[#e1ebe5] dark:border-[#4d9a76]/30 dark:bg-[#4d9a76]/15 dark:text-[#86d1ab] sm:flex cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" />
-              <span>ติดตั้งแอป</span>
+              <span>{t.installApp}</span>
             </button>
           )}
 
@@ -106,16 +145,16 @@ export function Header({
               aria-expanded={menuOpen}
               aria-haspopup="menu"
               onClick={() => setMenuOpen((prev) => !prev)}
-              className="flex items-center gap-2 rounded-full border border-[#2f3437]/10 bg-white/80 py-1 pl-1.5 pr-2.5 text-sm text-[#2f3437] transition hover:bg-white cursor-pointer"
+              className="flex items-center gap-1.5 rounded-full border border-[#2f3437]/12 bg-white/85 py-1 pl-1 pr-2 text-sm text-[#2f3437] transition hover:bg-white dark:border-white/12 dark:bg-white/[0.07] dark:text-[#eceeed] dark:hover:bg-white/[0.13] cursor-pointer"
             >
-              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#2e483b]/12 text-xs font-semibold text-[#2e483b]">
+              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#2e483b]/12 text-xs font-semibold text-[#2e483b] dark:bg-[#4d9a76]/25 dark:text-[#8ed6b2]">
                 {initial}
               </span>
-              <span className="hidden max-w-[120px] truncate text-xs font-medium sm:inline">
+              <span className="hidden max-w-[110px] truncate text-xs font-medium md:inline">
                 {profile.display_name}
               </span>
               <ChevronDown
-                className={`h-3.5 w-3.5 text-[#6b6f76] transition-transform ${
+                className={`h-3.5 w-3.5 text-[#6b6f76] dark:text-[#a4aaa7] transition-transform ${
                   menuOpen ? 'rotate-180' : ''
                 }`}
               />
@@ -124,23 +163,26 @@ export function Header({
             {menuOpen && (
               <div
                 role="menu"
-                className="animate-modal-in absolute right-0 mt-2 w-64 origin-top-right rounded-2xl border border-[#2f3437]/10 bg-white/96 p-2 shadow-xl backdrop-blur-xl"
+                className="animate-modal-in absolute right-0 mt-2 w-64 origin-top-right rounded-2xl border border-[#2f3437]/10 bg-white/96 p-2 shadow-xl backdrop-blur-xl dark:border-white/12 dark:bg-[#1a1f1e]/98"
               >
                 {/* User Summary */}
-                <div className="rounded-xl bg-[#f7f6f3] px-3 py-2.5">
+                <div className="rounded-xl bg-[#f7f6f3] px-3 py-2.5 dark:bg-white/[0.05]">
                   <div className="flex items-center gap-2">
-                    <UserIcon className="h-4 w-4 text-[#6b6f76] shrink-0" />
-                    <p className="truncate text-sm font-semibold text-[#2f3437]">
+                    <UserIcon className="h-4 w-4 text-[#6b6f76] dark:text-[#a4aaa7] shrink-0" />
+                    <p className="truncate text-sm font-semibold text-[#2f3437] dark:text-[#eceeed]">
                       {profile.display_name}
                     </p>
                   </div>
-                  <p className="mt-0.5 truncate pl-6 text-xs text-[#6b6f76]">
+                  <p className="mt-0.5 truncate pl-6 text-xs text-[#6b6f76] dark:text-[#989f9c]">
                     {profile.email}
                   </p>
-                  <div className="mt-2 flex items-center justify-between border-t border-[#2f3437]/8 pt-2 text-xs">
-                    <span className="text-[#6b6f76]">สถิติต่อเนื่อง</span>
-                    <span className="font-semibold text-amber-800 tabular-nums">
-                      🔥 {profile.streak_count} วันติด (สูงสุด {profile.longest_streak})
+                  <div className="mt-2 flex items-center justify-between border-t border-[#2f3437]/8 pt-2 text-xs dark:border-white/10">
+                    <span className="text-[#6b6f76] dark:text-[#a4aaa7]">
+                      {t.menuStreakLabel}
+                    </span>
+                    <span className="font-semibold text-amber-800 dark:text-amber-300 tabular-nums">
+                      🔥 {profile.streak_count} ({t.menuLongestPrefix}{' '}
+                      {profile.longest_streak})
                     </span>
                   </div>
                 </div>
@@ -155,10 +197,10 @@ export function Header({
                       setMenuOpen(false)
                       onOpenProfileModal()
                     }}
-                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-[#2f3437] transition hover:bg-[#2f3437]/[0.05] cursor-pointer"
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-[#2f3437] transition hover:bg-[#2f3437]/[0.05] dark:text-[#eceeed] dark:hover:bg-white/[0.07] cursor-pointer"
                   >
-                    <Pencil className="h-4 w-4 text-[#6b6f76]" />
-                    <span>แก้ไขชื่อแสดงผล</span>
+                    <Pencil className="h-4 w-4 text-[#6b6f76] dark:text-[#a4aaa7]" />
+                    <span>{t.menuEditProfile}</span>
                   </button>
 
                   <button
@@ -169,13 +211,13 @@ export function Header({
                       onToggleSurfaceMode()
                       setMenuOpen(false)
                     }}
-                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-[#2f3437] transition hover:bg-[#2f3437]/[0.05] cursor-pointer"
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-[#2f3437] transition hover:bg-[#2f3437]/[0.05] dark:text-[#eceeed] dark:hover:bg-white/[0.07] cursor-pointer"
                   >
-                    <Eye className="h-4 w-4 text-[#6b6f76]" />
+                    <Eye className="h-4 w-4 text-[#6b6f76] dark:text-[#a4aaa7]" />
                     <span>
                       {surfaceMode === 'glass'
-                        ? 'พื้นผิวสีขาวสะอาด (Notion)'
-                        : 'พื้นผิวโปร่งแสง (Glass)'}
+                        ? t.menuSwitchSolid
+                        : t.menuSwitchGlass}
                     </span>
                   </button>
 
@@ -187,25 +229,25 @@ export function Header({
                         setMenuOpen(false)
                         onInstallPwa()
                       }}
-                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-[#2e483b] transition hover:bg-[#eef3f0] sm:hidden cursor-pointer"
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-[#2e483b] transition hover:bg-[#eef3f0] dark:text-[#86d1ab] dark:hover:bg-[#4d9a76]/15 sm:hidden cursor-pointer"
                     >
                       <Download className="h-4 w-4" />
-                      <span>ติดตั้งแอปลงหน้าจอหลัก</span>
+                      <span>{t.installAppFull}</span>
                     </button>
                   )}
 
-                  <div className="my-1 border-t border-[#2f3437]/8" />
+                  <div className="my-1 border-t border-[#2f3437]/8 dark:border-white/10" />
 
-                  <div className="px-3 py-1 text-[11px] text-[#8b8e93]">
-                    สถานะฐานข้อมูล:{' '}
+                  <div className="px-3 py-1 text-[11px] text-[#8b8e93] dark:text-[#888f8c]">
+                    {t.menuDbStatus}{' '}
                     <span
                       className={
                         isSupabaseConfigured
-                          ? 'font-medium text-emerald-700'
-                          : 'font-medium text-amber-700'
+                          ? 'font-medium text-emerald-700 dark:text-emerald-400'
+                          : 'font-medium text-amber-700 dark:text-amber-300'
                       }
                     >
-                      {isSupabaseConfigured ? 'เชื่อมต่อ Supabase แล้ว' : 'โหมดทดลองบนเครื่อง'}
+                      {isSupabaseConfigured ? t.menuDbConnected : t.menuDbPreview}
                     </span>
                   </div>
 
@@ -217,10 +259,10 @@ export function Header({
                       setMenuOpen(false)
                       onSignOut()
                     }}
-                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-red-600 transition hover:bg-red-50 cursor-pointer"
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-red-600 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/12 cursor-pointer"
                   >
                     <LogOut className="h-4 w-4" />
-                    <span>ออกจากระบบ</span>
+                    <span>{t.menuSignOut}</span>
                   </button>
                 </div>
               </div>

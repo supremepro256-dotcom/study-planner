@@ -1,12 +1,15 @@
-# Study Planner — แผนการอ่านหนังสือสไตล์มินิมอล (PWA)
+# Study Planner — แผนการอ่านหนังสือและความสำเร็จประจำวัน (PWA)
 
-เว็บแอปพลิเคชันวางแผนการอ่านหนังสือสไตล์มินิมอลคล้าย Notion ที่ใช้งานได้ทั้งบนคอมพิวเตอร์และติดตั้งเป็นแอปบนมือถือ Android (PWA) แบบเต็มจอ พร้อมระบบสมาชิก ระบบนับวันเข้าใช้งานต่อเนื่อง (Login Streak) พื้นหลังธรรมชาติเปลี่ยนใหม่ทุกวัน และกราฟติดตามความก้าวหน้าแบบเรียลไทม์
+เว็บแอปพลิเคชันวางแผนการอ่านหนังสือและติดตามความสำเร็จประจำวัน (Daily Habits) สไตล์มินิมอลคล้าย Notion ใช้งานได้ทั้งบนคอมพิวเตอร์และติดตั้งเป็นแอปบนมือถือ Android (PWA) แบบเต็มจอ
 
-## เทคโนโลยีที่ใช้
-- **Frontend:** React + TypeScript + Vite + Tailwind CSS v4
-- **Icons & Charts:** Lucide React + Recharts
-- **Backend & Auth:** Supabase (Auth + PostgreSQL + Row Level Security)
-- **PWA:** `vite-plugin-pwa` (Web App Manifest + Service Worker + Maskable Icons)
+## ฟีเจอร์หลัก
+- **ระบบสมาชิก & Google OAuth:** สมัครสมาชิก / ล็อกอินด้วยอีเมลและรหัสผ่าน หรือ **เข้าสู่ระบบด้วย Google** (`supabase.auth.signInWithOAuth`)
+- **Login Streak (🔥):** นับจำนวนวันที่เข้าใช้งานติดกันอัตโนมัติใน Supabase (ข้ามวันรีเซ็ตเป็น 1)
+- **Dark Mode / Light Mode & สลับภาษา TH / EN:** สลับโหมดมืด-สว่าง (บันทึกลง LocalStorage) และสลับภาษาไทย/อังกฤษได้ทันทีทุกหน้า
+- **Study Planner:** เพิ่ม / แก้ไข / ลบ รายการอ่านหนังสือ แยกตามหมวดหมู่วิชา และติ๊กถูกขีดฆ่าเมื่อทำเสร็จ
+- **ความสำเร็จประจำวัน (Daily Habits):** เพิ่ม / ลบ และติ๊กถูกกิจวัตรแต่ละวัน (เช่น ดื่มน้ำ 8 ขวด, ออกกำลังกาย, นอนก่อน 4 ทุ่ม) พร้อมแถบเลือกดูย้อนหลัง 7 วัน บันทึกลงตาราง `daily_habits`
+- **Dashboard & กราฟซ้อนกัน:** กราฟ Donut Chart + แถบ Progress Bar และกราฟ `ComposedChart` ซ้อนเปรียบเทียบ % ความสำเร็จของ **การอ่านหนังสือ** กับ **ความสำเร็จประจำวัน** พร้อมตัวเลข % สรุปรวมแบบเรียลไทม์
+- **พื้นหลังธรรมชาติเปลี่ยนทุกวัน & PWA:** ภาพธรรมชาติความละเอียดสูงจาก Unsplash เปลี่ยนอัตโนมัติตามวันที่ปัจจุบัน และติดตั้งลงหน้าจอมือถือ Android ได้เต็มจอ
 
 ## การตั้งค่าและเริ่มต้นใช้งาน
 
@@ -16,27 +19,19 @@ npm install
 ```
 
 ### 2. ตั้งค่าไฟล์ `.env`
-คัดลอกไฟล์ `.env.example` เป็น `.env` (ไฟล์ `.env` ถูกตั้งค่าใน `.gitignore` เพื่อไม่ให้ Push ขึ้น GitHub):
+คัดลอกไฟล์ `.env.example` เป็น `.env` (ไฟล์ `.env` ถูกกันไว้ใน `.gitignore` เพื่อไม่ให้ Push ขึ้น GitHub):
 ```env
 VITE_SUPABASE_URL=[วาง Project URL ของคุณที่นี่]
 VITE_SUPABASE_ANON_KEY=[วาง Publishable หรือ anon key ของคุณที่นี่]
 ```
 
-### 3. สร้างฐานข้อมูลใน Supabase
-เปิด **SQL Editor** ใน Supabase Dashboard แล้วรันคำสั่งทั้งหมดจากไฟล์ [`schema.sql`](./schema.sql) เพื่อสร้างตาราง `profiles` และ `tasks` พร้อม Trigger และนโยบาย Row Level Security (RLS)
+### 3. สร้าง/อัปเดตฐานข้อมูลใน Supabase
+เปิด **SQL Editor** ใน Supabase Dashboard แล้วรันคำสั่งจากไฟล์ [`schema.sql`](./schema.sql) เพื่อสร้างตาราง `profiles`, `tasks`, และ `daily_habits` พร้อม Trigger และนโยบาย Row Level Security (RLS)
 
-### 4. รันบนเครื่อง (Development)
+*(สำหรับปุ่มเข้าสู่ระบบด้วย Google ให้เปิดใช้ Google Provider ที่ Supabase Dashboard → Authentication → Providers → Google และตั้งค่า Redirect URL เป็นโดเมนของเว็บ)*
+
+### 4. รันบนเครื่อง & Build
 ```bash
 npm run dev
-```
-
-### 5. สร้างไฟล์สำหรับใช้งานจริง (Production Build & PWA)
-```bash
 npm run build
-npm run preview
 ```
-
-## การติดตั้งเป็นแอปบนมือถือ Android (PWA)
-1. เปิดเว็บแอปผ่าน Google Chrome บนมือถือ Android (ผ่าน HTTPS หรือ localhost)
-2. กดปุ่ม **ติดตั้งแอป** บนหน้าเว็บ หรือแตะเมนู `⋮` ของ Chrome แล้วเลือก **เพิ่มลงในหน้าจอหลัก (Add to Home screen) / ติดตั้งแอป**
-3. เปิดใช้งานจากไอคอนบนหน้าจอหลักได้แบบเต็มจอ (Standalone)

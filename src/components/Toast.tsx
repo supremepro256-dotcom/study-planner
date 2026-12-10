@@ -1,4 +1,5 @@
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react'
+import { usePreferences } from '../context/preferencesStore'
 import type { ToastMessage } from '../types'
 
 interface ToastContainerProps {
@@ -7,6 +8,7 @@ interface ToastContainerProps {
 }
 
 export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
+  const { lang } = usePreferences()
   if (toasts.length === 0) return null
 
   return (
@@ -17,7 +19,7 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
       {toasts.map((toast) => (
         <div
           key={toast.id}
-          className="pointer-events-auto animate-fade-up flex max-w-sm items-center gap-2.5 rounded-xl border border-[#2f3437]/10 bg-[#2f3437] px-3.5 py-2.5 text-sm text-white shadow-lg"
+          className="pointer-events-auto animate-fade-up flex max-w-sm items-center gap-2.5 rounded-xl border border-white/10 bg-[#252a28] px-3.5 py-2.5 text-sm text-white shadow-lg dark:border-white/15 dark:bg-[#1a201e]"
         >
           {toast.type === 'success' && (
             <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
@@ -32,7 +34,7 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
           <button
             type="button"
             onClick={() => onDismiss(toast.id)}
-            aria-label="ปิดการแจ้งเตือน"
+            aria-label={lang === 'en' ? 'Dismiss notification' : 'ปิดการแจ้งเตือน'}
             className="ml-1 rounded-md p-0.5 text-white/60 transition hover:bg-white/10 hover:text-white cursor-pointer"
           >
             <X className="h-3.5 w-3.5" />

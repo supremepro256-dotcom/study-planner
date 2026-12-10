@@ -1,5 +1,14 @@
-import { Calendar, ChevronDown, ChevronUp, FileText, Loader2, Plus } from 'lucide-react'
+import {
+  Calendar,
+  ChevronDown,
+  ChevronUp,
+  FileText,
+  Loader2,
+  Plus,
+} from 'lucide-react'
 import { type FormEvent, useState } from 'react'
+import { usePreferences } from '../context/preferencesStore'
+import { getSubjectDisplayName } from '../lib/i18n'
 import { DEFAULT_SUBJECTS } from '../lib/subjects'
 import type { TaskInput } from '../types'
 
@@ -14,6 +23,7 @@ export function QuickAddTask({
   defaultSubject,
   onAddTask,
 }: QuickAddTaskProps) {
+  const { lang, t } = usePreferences()
   const [title, setTitle] = useState('')
   const [subject, setSubject] = useState(
     defaultSubject && defaultSubject !== 'ทั้งหมด' ? defaultSubject : 'คณิตศาสตร์',
@@ -62,21 +72,21 @@ export function QuickAddTask({
   return (
     <form
       onSubmit={handleSubmit}
-      className="rounded-xl border border-[#2f3437]/10 bg-white/75 p-3 transition focus-within:border-[#2e483b]/40 focus-within:bg-white/95 focus-within:shadow-xs"
+      className="rounded-xl border border-[#2f3437]/10 bg-white/75 p-3 transition focus-within:border-[#2e483b]/40 focus-within:bg-white/95 focus-within:shadow-xs dark:border-white/10 dark:bg-white/[0.04] dark:focus-within:border-[#4d9a76]/50 dark:focus-within:bg-white/[0.07]"
     >
       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
         {/* Title Input */}
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#2e483b]/10 text-[#2e483b]">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#2e483b]/10 text-[#2e483b] dark:bg-[#4d9a76]/20 dark:text-[#7ccba4]">
             <Plus className="h-4 w-4" />
           </div>
           <input
             id="quick-add-title"
             type="text"
-            placeholder="เพิ่มรายการอ่านหนังสือ เช่น อ่านชีววิทยาบทที่ 2..."
+            placeholder={t.quickAddPlaceholder}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            className="w-full min-w-0 bg-transparent text-sm text-[#2f3437] placeholder-[#9b9a97] outline-none"
+            className="w-full min-w-0 bg-transparent text-sm text-[#2f3437] placeholder-[#9b9a97] outline-none dark:text-[#eceeed] dark:placeholder-[#787e7b]"
           />
         </div>
 
@@ -88,10 +98,10 @@ export function QuickAddTask({
                 id="quick-add-custom-subject"
                 type="text"
                 autoFocus
-                placeholder="พิมพ์ชื่อวิชา..."
+                placeholder={t.customSubjectPlaceholder}
                 value={customSubject}
                 onChange={(e) => setCustomSubject(e.target.value)}
-                className="flex-1 rounded-lg border border-[#2e483b]/30 bg-white px-2.5 py-1.5 text-xs text-[#2f3437] outline-none sm:w-36"
+                className="flex-1 rounded-lg border border-[#2e483b]/30 bg-white px-2.5 py-1.5 text-xs text-[#2f3437] outline-none dark:border-[#4d9a76]/40 dark:bg-[#232927] dark:text-[#eceeed] sm:w-36"
               />
               <button
                 type="button"
@@ -99,15 +109,15 @@ export function QuickAddTask({
                   setIsCustomSubject(false)
                   setCustomSubject('')
                 }}
-                className="rounded-lg px-2 py-1.5 text-xs text-[#6b6f76] hover:bg-black/5 cursor-pointer"
+                className="rounded-lg px-2 py-1.5 text-xs text-[#6b6f76] hover:bg-black/5 dark:text-[#a4aaa7] dark:hover:bg-white/10 cursor-pointer"
               >
-                ยกเลิก
+                {t.cancel}
               </button>
             </div>
           ) : (
             <select
               id="quick-add-subject"
-              aria-label="เลือกหมวดหมู่วิชา"
+              aria-label={t.subjectCategoryLabel}
               value={subject}
               onChange={(e) => {
                 if (e.target.value === '__custom__') {
@@ -116,14 +126,14 @@ export function QuickAddTask({
                   setSubject(e.target.value)
                 }
               }}
-              className="w-full rounded-lg border border-[#2f3437]/12 bg-[#f7f6f3] px-2.5 py-1.5 text-xs font-medium text-[#2f3437] outline-none transition hover:bg-[#efeee9] focus:border-[#2e483b] sm:w-auto cursor-pointer"
+              className="w-full rounded-lg border border-[#2f3437]/12 bg-[#f7f6f3] px-2.5 py-1.5 text-xs font-medium text-[#2f3437] outline-none transition hover:bg-[#efeee9] focus:border-[#2e483b] dark:border-white/12 dark:bg-[#242a28] dark:text-[#eceeed] dark:hover:bg-[#2b3230] sm:w-auto cursor-pointer"
             >
               {subjectOptions.map((item) => (
                 <option key={item} value={item}>
-                  {item}
+                  {getSubjectDisplayName(item, lang)}
                 </option>
               ))}
-              <option value="__custom__">+ เพิ่มหมวดวิชาใหม่...</option>
+              <option value="__custom__">{t.addNewSubjectOption}</option>
             </select>
           )}
 
@@ -131,10 +141,9 @@ export function QuickAddTask({
             <button
               type="button"
               onClick={() => setShowDetails((prev) => !prev)}
-              title="เพิ่มรายละเอียดหรือวันที่เป้าหมาย"
-              className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#2f3437]/10 bg-white px-2.5 py-1.5 text-xs text-[#6b6f76] transition hover:bg-[#f7f6f3] hover:text-[#2f3437] cursor-pointer"
+              className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#2f3437]/10 bg-white px-2.5 py-1.5 text-xs text-[#6b6f76] transition hover:bg-[#f7f6f3] hover:text-[#2f3437] dark:border-white/12 dark:bg-white/[0.05] dark:text-[#a4aaa7] dark:hover:bg-white/[0.1] dark:hover:text-white cursor-pointer"
             >
-              <span>เพิ่มเติม</span>
+              <span>{t.moreDetails}</span>
               {showDetails ? (
                 <ChevronUp className="h-3.5 w-3.5" />
               ) : (
@@ -146,14 +155,14 @@ export function QuickAddTask({
               id="quick-add-submit"
               type="submit"
               disabled={!title.trim() || isSubmitting}
-              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#2e483b] px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-[#243a2f] disabled:cursor-not-allowed disabled:opacity-45 sm:flex-none cursor-pointer"
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#2e483b] px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-[#243a2f] disabled:cursor-not-allowed disabled:opacity-45 dark:bg-[#3f765b] dark:hover:bg-[#34644d] sm:flex-none cursor-pointer"
             >
               {isSubmitting ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
                 <Plus className="h-3.5 w-3.5" />
               )}
-              <span>เพิ่มรายการ</span>
+              <span>{t.addTaskButton}</span>
             </button>
           </div>
         </div>
@@ -161,16 +170,16 @@ export function QuickAddTask({
 
       {/* Optional Expandable Details Row */}
       {showDetails && (
-        <div className="mt-3 grid grid-cols-1 gap-2.5 border-t border-[#2f3437]/8 pt-3 sm:grid-cols-2">
+        <div className="mt-3 grid grid-cols-1 gap-2.5 border-t border-[#2f3437]/8 pt-3 dark:border-white/10 sm:grid-cols-2">
           <div className="relative">
             <FileText className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#9b9a97]" />
             <input
               id="quick-add-notes"
               type="text"
-              placeholder="รายละเอียดเพิ่มเติม (เช่น หน้า 40–55, สรุปสูตร)"
+              placeholder={t.notesPlaceholder}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              className="w-full rounded-lg border border-[#2f3437]/10 bg-[#faf9f7] py-1.5 pl-8 pr-3 text-xs text-[#2f3437] placeholder-[#9b9a97] outline-none focus:border-[#2e483b]"
+              className="w-full rounded-lg border border-[#2f3437]/10 bg-[#faf9f7] py-1.5 pl-8 pr-3 text-xs text-[#2f3437] placeholder-[#9b9a97] outline-none focus:border-[#2e483b] dark:border-white/10 dark:bg-white/[0.05] dark:text-[#eceeed] dark:placeholder-[#787e7b]"
             />
           </div>
           <div className="relative">
@@ -178,10 +187,10 @@ export function QuickAddTask({
             <input
               id="quick-add-due-date"
               type="date"
-              aria-label="วันที่เป้าหมาย"
+              aria-label={t.dueDateAria}
               value={dueDate}
               onChange={(e) => setDueDate(e.target.value)}
-              className="w-full rounded-lg border border-[#2f3437]/10 bg-[#faf9f7] py-1.5 pl-8 pr-3 text-xs text-[#2f3437] outline-none focus:border-[#2e483b]"
+              className="w-full rounded-lg border border-[#2f3437]/10 bg-[#faf9f7] py-1.5 pl-8 pr-3 text-xs text-[#2f3437] outline-none focus:border-[#2e483b] dark:border-white/10 dark:bg-white/[0.05] dark:text-[#eceeed] dark:[color-scheme:dark]"
             />
           </div>
         </div>

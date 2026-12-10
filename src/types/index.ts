@@ -29,11 +29,30 @@ export interface TaskInput {
   due_date?: string | null
 }
 
+export interface DailyHabit {
+  id: string
+  user_id: string
+  title: string
+  icon: string
+  completed_dates: string[]
+  created_at: string
+  updated_at: string
+}
+
+export interface HabitInput {
+  title: string
+  icon?: string
+}
+
 export type TaskFilterStatus = 'all' | 'pending' | 'completed'
 
 export type TaskViewMode = 'grouped' | 'list'
 
 export type SurfaceMode = 'glass' | 'solid'
+
+export type ThemeMode = 'light' | 'dark'
+
+export type Language = 'th' | 'en'
 
 export interface ToastMessage {
   id: string

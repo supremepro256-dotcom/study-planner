@@ -162,3 +162,58 @@ CREATE POLICY "Users can delete their own tasks"
   ON public.tasks
   FOR DELETE
   USING (auth.uid() = user_id);
+
+-- ----------------------------------------------------------------------------
+-- 6. ตาราง daily_habits (ความสำเร็จประจำวัน / กิจวัตรประจำวัน แยกตาม user_id)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.daily_habits (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+  title text NOT NULL,
+  icon text NOT NULL DEFAULT 'sparkles',
+  completed_dates text[] NOT NULL DEFAULT '{}',
+  created_at timestamptz NOT NULL DEFAULT timezone('utc', now()),
+  updated_at timestamptz NOT NULL DEFAULT timezone('utc', now())
+);
+
+-- เผื่อกรณีมีตาราง daily_habits อยู่แล้ว ให้อัปเดตคอลัมน์อย่างปลอดภัย
+ALTER TABLE public.daily_habits ADD COLUMN IF NOT EXISTS icon text NOT NULL DEFAULT 'sparkles';
+ALTER TABLE public.daily_habits ADD COLUMN IF NOT EXISTS completed_dates text[] NOT NULL DEFAULT '{}';
+ALTER TABLE public.daily_habits ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT timezone('utc', now());
+ALTER TABLE public.daily_habits ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT timezone('utc', now());
+
+CREATE INDEX IF NOT EXISTS idx_daily_habits_user_id ON public.daily_habits (user_id);
+CREATE INDEX IF NOT EXISTS idx_daily_habits_user_created ON public.daily_habits (user_id, created_at ASC);
+
+DROP TRIGGER IF EXISTS trg_daily_habits_updated_at ON public.daily_habits;
+CREATE TRIGGER trg_daily_habits_updated_at
+  BEFORE UPDATE ON public.daily_habits
+  FOR EACH ROW
+  EXECUTE FUNCTION public.set_updated_at();
+
+ALTER TABLE public.daily_habits ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Users can view their own daily habits" ON public.daily_habits;
+CREATE POLICY "Users can view their own daily habits"
+  ON public.daily_habits
+  FOR SELECT
+  USING (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "Users can insert their own daily habits" ON public.daily_habits;
+CREATE POLICY "Users can insert their own daily habits"
+  ON public.daily_habits
+  FOR INSERT
+  WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "Users can update their own daily habits" ON public.daily_habits;
+CREATE POLICY "Users can update their own daily habits"
+  ON public.daily_habits
+  FOR UPDATE
+  USING (auth.uid() = user_id)
+  WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "Users can delete their own daily habits" ON public.daily_habits;
+CREATE POLICY "Users can delete their own daily habits"
+  ON public.daily_habits
+  FOR DELETE
+  USING (auth.uid() = user_id);

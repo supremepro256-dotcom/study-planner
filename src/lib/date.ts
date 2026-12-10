@@ -1,3 +1,5 @@
+import type { Language } from '../types'
+
 const THAI_WEEKDAYS = [
   'อาทิตย์',
   'จันทร์',
@@ -7,6 +9,8 @@ const THAI_WEEKDAYS = [
   'ศุกร์',
   'เสาร์',
 ]
+
+const THAI_SHORT_WEEKDAYS = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.']
 
 const THAI_MONTHS = [
   'มกราคม',
@@ -38,6 +42,48 @@ const THAI_SHORT_MONTHS = [
   'ธ.ค.',
 ]
 
+const EN_WEEKDAYS = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+]
+
+const EN_SHORT_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+
+const EN_MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+]
+
+const EN_SHORT_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+]
+
 /**
  * Returns local calendar date formatted as YYYY-MM-DD.
  * Using local timezone avoids midnight drift in UTC+7 Thailand.
@@ -49,16 +95,18 @@ export function getLocalDateString(date: Date = new Date()): string {
   return `${year}-${month}-${day}`
 }
 
+export function getOffsetDateString(daysOffset: number, base: Date = new Date()): string {
+  const target = new Date(base)
+  target.setDate(target.getDate() + daysOffset)
+  return getLocalDateString(target)
+}
+
 export function getYesterdayDateString(date: Date = new Date()): string {
-  const prev = new Date(date)
-  prev.setDate(prev.getDate() - 1)
-  return getLocalDateString(prev)
+  return getOffsetDateString(-1, date)
 }
 
 export function getTomorrowDateString(date: Date = new Date()): string {
-  const next = new Date(date)
-  next.setDate(next.getDate() + 1)
-  return getLocalDateString(next)
+  return getOffsetDateString(1, date)
 }
 
 export function getDayOfYear(date: Date = new Date()): number {
@@ -75,7 +123,29 @@ export function formatThaiFullDate(date: Date = new Date()): string {
   return `วัน${weekday}ที่ ${day} ${month} ${buddhistYear}`
 }
 
-export function formatThaiDueDate(isoDate: string): {
+export function formatFullDate(lang: Language, date: Date = new Date()): string {
+  if (lang === 'en') {
+    const weekday = EN_WEEKDAYS[date.getDay()]
+    const month = EN_MONTHS[date.getMonth()]
+    return `${weekday}, ${month} ${date.getDate()}, ${date.getFullYear()}`
+  }
+  return formatThaiFullDate(date)
+}
+
+export function formatShortDate(isoDate: string, lang: Language): string {
+  const parts = isoDate.split('-').map(Number)
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return isoDate
+  const [, month, day] = parts
+  if (lang === 'en') {
+    return `${EN_SHORT_MONTHS[month - 1] ?? ''} ${day}`
+  }
+  return `${day} ${THAI_SHORT_MONTHS[month - 1] ?? ''}`
+}
+
+export function formatDueDate(
+  isoDate: string,
+  lang: Language,
+): {
   label: string
   tone: 'overdue' | 'today' | 'upcoming'
 } {
@@ -83,10 +153,10 @@ export function formatThaiDueDate(isoDate: string): {
   const tomorrow = getTomorrowDateString()
 
   if (isoDate === today) {
-    return { label: 'วันนี้', tone: 'today' }
+    return { label: lang === 'en' ? 'Today' : 'วันนี้', tone: 'today' }
   }
   if (isoDate === tomorrow) {
-    return { label: 'พรุ่งนี้', tone: 'upcoming' }
+    return { label: lang === 'en' ? 'Tomorrow' : 'พรุ่งนี้', tone: 'upcoming' }
   }
 
   const parts = isoDate.split('-').map(Number)
@@ -95,22 +165,85 @@ export function formatThaiDueDate(isoDate: string): {
   }
 
   const [year, month, day] = parts
-  const shortMonth = THAI_SHORT_MONTHS[month - 1] ?? ''
   const currentYear = new Date().getFullYear()
-  const yearSuffix = year !== currentYear ? ` ${year + 543}` : ''
-  const formatted = `${day} ${shortMonth}${yearSuffix}`
+  let formatted = ''
+  if (lang === 'en') {
+    const shortMonth = EN_SHORT_MONTHS[month - 1] ?? ''
+    const yearSuffix = year !== currentYear ? `, ${year}` : ''
+    formatted = `${shortMonth} ${day}${yearSuffix}`
+  } else {
+    const shortMonth = THAI_SHORT_MONTHS[month - 1] ?? ''
+    const yearSuffix = year !== currentYear ? ` ${year + 543}` : ''
+    formatted = `${day} ${shortMonth}${yearSuffix}`
+  }
 
   if (isoDate < today) {
-    return { label: `เลยกำหนด (${formatted})`, tone: 'overdue' }
+    return {
+      label: lang === 'en' ? `Overdue (${formatted})` : `เลยกำหนด (${formatted})`,
+      tone: 'overdue',
+    }
   }
 
   return { label: formatted, tone: 'upcoming' }
 }
 
-export function getThaiGreeting(date: Date = new Date()): string {
+export function formatThaiDueDate(isoDate: string) {
+  return formatDueDate(isoDate, 'th')
+}
+
+export function getGreeting(lang: Language, date: Date = new Date()): string {
   const hour = date.getHours()
+  if (lang === 'en') {
+    if (hour >= 5 && hour < 12) return 'Good morning'
+    if (hour >= 12 && hour < 17) return 'Good afternoon'
+    if (hour >= 17 && hour < 21) return 'Good evening'
+    return 'Good night'
+  }
   if (hour >= 5 && hour < 12) return 'อรุณสวัสดิ์'
   if (hour >= 12 && hour < 17) return 'สวัสดีตอนบ่าย'
   if (hour >= 17 && hour < 21) return 'สวัสดีตอนเย็น'
   return 'สวัสดียามค่ำ'
+}
+
+export function getThaiGreeting(date: Date = new Date()): string {
+  return getGreeting('th', date)
+}
+
+export interface RecentDayInfo {
+  dateStr: string
+  dayNum: number
+  weekdayShort: string
+  chartLabel: string
+  isToday: boolean
+}
+
+export function getLastNDays(
+  count: number,
+  lang: Language,
+  base: Date = new Date(),
+): RecentDayInfo[] {
+  const days: RecentDayInfo[] = []
+  for (let offset = -(count - 1); offset <= 0; offset += 1) {
+    const d = new Date(base)
+    d.setDate(d.getDate() + offset)
+    const dateStr = getLocalDateString(d)
+    const isToday = offset === 0
+    const weekdayShort =
+      lang === 'en'
+        ? EN_SHORT_WEEKDAYS[d.getDay()]
+        : THAI_SHORT_WEEKDAYS[d.getDay()]
+    const chartLabel = isToday
+      ? lang === 'en'
+        ? 'Today'
+        : 'วันนี้'
+      : formatShortDate(dateStr, lang)
+    days.push({
+      dateStr,
+      dayNum: d.getDate(),
+      weekdayShort,
+      chartLabel,
+      isToday,
+    })
+  }
+  return days
 }
