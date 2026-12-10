@@ -285,16 +285,15 @@ export function MiniGameView({
     }
   }, [opponentId])
 
-  // Ultra-fast Real-time XO connection: Broadcast + Postgres Changes + Auto-Reconnect + 2s Fallback Polling
+  // Ultra-fast Real-time XO connection: Broadcast + Postgres Changes + Auto-Reconnect + 1s Fallback Polling
+  // Keep channel open continuously across waiting -> playing transition (no WebSocket teardown on match start!)
   const gameId = game?.id ?? null
   const gameStatus = game?.status ?? null
+  const isXoRoomActive = gameStatus === 'waiting' || gameStatus === 'playing'
+  const pendingMatchStartBroadcastRef = useRef<XoGame | null>(null)
 
   useEffect(() => {
-    if (
-      activeTab !== 'xo' ||
-      !gameId ||
-      (gameStatus !== 'waiting' && gameStatus !== 'playing')
-    ) {
+    if (activeTab !== 'xo' || !gameId || !isXoRoomActive) {
       xoConnRef.current = null
       return
     }
@@ -309,13 +308,22 @@ export function MiniGameView({
     })
     xoConnRef.current = conn
 
+    // If Player 2 just matched an existing waiting room, broadcast the 'playing' state immediately to Player 1
+    if (
+      pendingMatchStartBroadcastRef.current &&
+      pendingMatchStartBroadcastRef.current.id === gameId
+    ) {
+      conn.broadcastGameState(pendingMatchStartBroadcastRef.current)
+      pendingMatchStartBroadcastRef.current = null
+    }
+
     return () => {
       xoConnRef.current = null
       conn.unsubscribe()
     }
-  }, [activeTab, gameId, gameStatus, applyIncomingXoState])
+  }, [activeTab, gameId, isXoRoomActive, applyIncomingXoState])
 
-  // 20-second XO turn countdown + server-verified timeout claim
+  // 10-second XO turn countdown + server-verified timeout claim
   const turnStartedAt = game?.turn_started_at ?? null
   const turnTimeoutSeconds = game?.turn_timeout_seconds ?? XO_TURN_TIMEOUT_SECONDS
   const currentTurn = game?.current_turn ?? 'X'
@@ -389,6 +397,10 @@ export function MiniGameView({
         profile.id,
         selectedMultiplier,
       )
+      if (matchedOrWaiting.status === 'playing') {
+        // Queue instant Realtime Broadcast so Player 1 jumps out of the waiting screen immediately
+        pendingMatchStartBroadcastRef.current = matchedOrWaiting
+      }
       gameRef.current = matchedOrWaiting
       setGame(matchedOrWaiting)
       setClockNowMs(Date.now())
@@ -463,13 +475,19 @@ export function MiniGameView({
     if (active.current_turn !== mySymbol) return
     if (active.board[cellIndex] !== '') return
 
-    // 1. Optimistic local UI update + instant sub-second Realtime Broadcast to opponent
+    // 1. Optimistic local UI update + instant sub-second Realtime Broadcast to opponent (no DB wait!)
     const optimistic = buildOptimisticXoMove(active, cellIndex, profile.id)
     if (optimistic) {
       gameRef.current = optimistic
       setGame(optimistic)
       setClockNowMs(Date.now())
-      xoConnRef.current?.broadcastGameState(optimistic)
+      xoConnRef.current?.broadcastMove({
+        gameId: active.id,
+        cellIndex,
+        symbol: mySymbol,
+        playerId: profile.id,
+        game: optimistic,
+      })
     }
 
     // 2. Persist authoritatively to Supabase DB + broadcast authoritative state

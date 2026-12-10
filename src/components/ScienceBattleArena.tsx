@@ -26,11 +26,13 @@ import {
   SCIENCE_MULTIPLIER_OPTIONS,
   SCIENCE_SUBJECT_OPTIONS,
   SCIENCE_TOTAL_QUESTIONS,
+  type SciencePeerAnswerPayload,
   type ScienceRoomConnection,
   advanceScienceQuestion,
   cancelScienceMatchmaking,
   connectScienceGameRoom,
   fetchActiveScienceGame,
+  fetchScienceGameById,
   fetchScienceQuestionsByIds,
   findOrCreateScienceMatch,
   forfeitScienceGame,
@@ -88,7 +90,12 @@ export function ScienceBattleArena({
   const [selectedMultiplier, setSelectedMultiplier] =
     useState<ScienceMultiplier>(1)
   const [game, setGame] = useState<ScienceGame | null>(null)
-  const [questions, setQuestions] = useState<ScienceQuestion[]>([])
+  const [loadedQuestions, setLoadedQuestions] = useState<{
+    gameId: string
+    items: ScienceQuestion[]
+    settled: boolean
+  }>({ gameId: '', items: [], settled: false })
+  const [questionReloadNonce, setQuestionReloadNonce] = useState(0)
   const [opponent, setOpponent] = useState<XoPlayerBrief | null>(null)
   const [isLoadingActive, setIsLoadingActive] = useState(true)
   const [isMatchingAction, setIsMatchingAction] = useState(false)
@@ -98,20 +105,22 @@ export function ScienceBattleArena({
   const [isForfeiting, setIsForfeiting] = useState(false)
   const [connectionState, setConnectionState] =
     useState<RealtimeConnectionState>('connected')
-  const [peerBroadcastAnswered, setPeerBroadcastAnswered] = useState<{
-    gameId: string
-    qIndex: number
-  } | null>(null)
+  const [peerBroadcastAnswer, setPeerBroadcastAnswer] = useState<
+    (SciencePeerAnswerPayload & { gameId: string }) | null
+  >(null)
   const [optimisticChoice, setOptimisticChoice] = useState<{
     gameId: string
     qIndex: number
     choiceIndex: number
+    isCorrect: boolean
   } | null>(null)
   const [clockNowMs, setClockNowMs] = useState<number>(() => Date.now())
+  const [serverClockOffsetMs, setServerClockOffsetMs] = useState<number>(0)
 
   // Refs to prevent stale closures inside Realtime handlers & timers
   const gameRef = useRef<ScienceGame | null>(null)
   const roomConnRef = useRef<ScienceRoomConnection | null>(null)
+  const pendingMatchStartBroadcastRef = useRef<ScienceGame | null>(null)
   const prevStatusRef = useRef<string | null>(null)
   const lastAdvanceAttemptRef = useRef<number>(0)
   const tRef = useRef(t)
@@ -151,23 +160,44 @@ export function ScienceBattleArena({
     return code || tRef.current.sciErrorSchemaNotReady
   }, [])
 
+  const syncServerClockOffset = useCallback((serverIso?: string | null) => {
+    if (!serverIso) return
+    const parsed = Date.parse(serverIso)
+    if (!Number.isNaN(parsed)) {
+      const offset = Date.now() - parsed
+      // Only correct meaningful clock skew (> 1.5s) to keep local ticks smooth
+      if (Math.abs(offset) > 1500) {
+        setServerClockOffsetMs(offset)
+      }
+    }
+  }, [])
+
   const applyIncomingGameState = useCallback(
     (incoming: ScienceGame) => {
       const current = gameRef.current
       if (!isScienceGameStateNewerOrEqual(current, incoming)) return
 
-      gameRef.current = incoming
-      setGame(incoming)
+      // Never wipe valid question_ids if a partial realtime payload arrives without them
+      const merged: ScienceGame =
+        incoming.question_ids.length === 0 &&
+        current &&
+        current.id === incoming.id &&
+        current.question_ids.length > 0
+          ? { ...incoming, question_ids: current.question_ids }
+          : incoming
+
+      gameRef.current = merged
+      setGame(merged)
       setClockNowMs(Date.now())
 
       const prevStatus = prevStatusRef.current
-      if (prevStatus !== incoming.status) {
-        prevStatusRef.current = incoming.status
-        if (incoming.status === 'playing') {
-          const { myStake } = getSciencePlayerEconomy(incoming, profile.id)
+      if (prevStatus !== merged.status) {
+        prevStatusRef.current = merged.status
+        if (merged.status === 'playing') {
+          const { myStake } = getSciencePlayerEconomy(merged, profile.id)
           onNotifyRef.current(tRef.current.sciToastMatched(myStake), 'success')
           void onSyncCreditsRef.current()
-        } else if (incoming.status === 'finished') {
+        } else if (merged.status === 'finished') {
           setConfirmForfeit(false)
           void onSyncCreditsRef.current()
         }
@@ -176,7 +206,7 @@ export function ScienceBattleArena({
     [profile.id],
   )
 
-  // Resume any active Science Battle room on mount
+  // Resume any active Science Battle room on mount & preload all 10 questions immediately
   useEffect(() => {
     let mounted = true
     async function init() {
@@ -185,6 +215,17 @@ export function ScienceBattleArena({
         const activeGame = await fetchActiveScienceGame(profile.id)
         if (!mounted) return
         if (activeGame) {
+          if (activeGame.status === 'playing' && activeGame.question_ids.length > 0) {
+            const preloaded = await fetchScienceQuestionsByIds(activeGame.question_ids)
+            if (!mounted) return
+            if (preloaded.length > 0) {
+              setLoadedQuestions({
+                gameId: activeGame.id,
+                items: preloaded,
+                settled: preloaded.length >= activeGame.question_ids.length,
+              })
+            }
+          }
           gameRef.current = activeGame
           setGame(activeGame)
           setSelectedSubject(activeGame.subject)
@@ -206,21 +247,74 @@ export function ScienceBattleArena({
     }
   }, [profile.id])
 
-  // Load the exact 10 ordered questions whenever question_ids becomes available
+  // Real-time room identifiers
+  const gameId = game?.id ?? null
+  const gameStatus = game?.status ?? null
+  const isScienceRoomActive = gameStatus === 'waiting' || gameStatus === 'playing'
   const questionIdsKey = game?.question_ids.join(',') ?? ''
+
+  // Self-heal: if match entered 'playing' without question_ids (e.g. partial realtime row), re-fetch immediately
   useEffect(() => {
-    if (!questionIdsKey) return
+    if (!gameId || gameStatus !== 'playing' || questionIdsKey) return
+    let active = true
+    const fetchMissingIds = () => {
+      void fetchScienceGameById(gameId).then((fresh) => {
+        if (active && fresh && fresh.question_ids.length > 0) {
+          applyIncomingGameState(fresh)
+        }
+      })
+    }
+    fetchMissingIds()
+    const timer = window.setInterval(fetchMissingIds, 800)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [gameId, gameStatus, questionIdsKey, applyIncomingGameState])
+
+  // Preload ALL 10 questions into state with automatic retry until complete
+  useEffect(() => {
+    if (!gameId || !questionIdsKey) return
     const ids = questionIdsKey.split(',').filter(Boolean)
     if (ids.length === 0) return
 
     let active = true
-    void fetchScienceQuestionsByIds(ids).then((loaded) => {
-      if (active) setQuestions(loaded)
-    })
+    let retryTimer: number | null = null
+    let attempts = 0
+
+    const loadAllQuestions = () => {
+      void fetchScienceQuestionsByIds(ids)
+        .then((loaded) => {
+          if (!active) return
+          const isComplete = loaded.length >= ids.length
+          if (loaded.length > 0) {
+            setLoadedQuestions({
+              gameId,
+              items: loaded,
+              settled: isComplete || attempts >= 2,
+            })
+          }
+          // Retry automatically if network returned partial/empty results
+          if (!isComplete && attempts < 8) {
+            attempts += 1
+            retryTimer = window.setTimeout(loadAllQuestions, 900)
+          }
+        })
+        .catch(() => {
+          if (!active || attempts >= 8) return
+          attempts += 1
+          retryTimer = window.setTimeout(loadAllQuestions, 900)
+        })
+    }
+
+    loadAllQuestions()
     return () => {
       active = false
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer)
+      }
     }
-  }, [questionIdsKey])
+  }, [gameId, questionIdsKey, questionReloadNonce])
 
   // Load opponent profile
   const opponentId = useMemo(() => {
@@ -249,12 +343,10 @@ export function ScienceBattleArena({
     }
   }, [opponentId])
 
-  // Real-time room connection: Broadcast + Postgres Changes + Auto-Reconnect + 2s Fallback Polling
-  const gameId = game?.id ?? null
-  const gameStatus = game?.status ?? null
-
+  // Real-time room connection: Broadcast + Postgres Changes + Auto-Reconnect + 1s Fallback Polling
+  // Keep channel open continuously across waiting -> playing transition (no WebSocket teardown on match start!)
   useEffect(() => {
-    if (!gameId || (gameStatus !== 'waiting' && gameStatus !== 'playing')) {
+    if (!gameId || !isScienceRoomActive) {
       roomConnRef.current = null
       return
     }
@@ -263,9 +355,9 @@ export function ScienceBattleArena({
       onGameUpdate: (updated) => {
         applyIncomingGameState(updated)
       },
-      onPeerAnswered: (playerId, qIndex) => {
-        if (playerId !== profile.id) {
-          setPeerBroadcastAnswered({ gameId, qIndex })
+      onPeerAnswered: (payload) => {
+        if (payload.playerId !== profile.id) {
+          setPeerBroadcastAnswer({ ...payload, gameId })
         }
       },
       onConnectionChange: (nextState) => {
@@ -274,13 +366,40 @@ export function ScienceBattleArena({
     })
     roomConnRef.current = conn
 
+    // If Player 2 just matched an existing waiting room, broadcast the 'playing' state immediately to Player 1
+    if (
+      pendingMatchStartBroadcastRef.current &&
+      pendingMatchStartBroadcastRef.current.id === gameId
+    ) {
+      conn.broadcastGameState(pendingMatchStartBroadcastRef.current)
+      pendingMatchStartBroadcastRef.current = null
+    }
+
     return () => {
       roomConnRef.current = null
       conn.unsubscribe()
     }
-  }, [gameId, gameStatus, profile.id, applyIncomingGameState])
+  }, [gameId, isScienceRoomActive, profile.id, applyIncomingGameState])
 
-  // Per-difficulty question timer (Easy 10s / Medium 20s / Hard 30s) + 2.1s reveal auto-advance
+  // Questions readiness check: ALL 10 questions MUST be loaded before countdown begins!
+  const questions = useMemo(
+    () => (game && loadedQuestions.gameId === game.id ? loadedQuestions.items : []),
+    [game, loadedQuestions],
+  )
+  const currentQuestion =
+    game && game.status === 'playing'
+      ? questions[game.current_question_index] ?? null
+      : null
+  const expectedQuestionCount = game?.question_ids.length ?? 0
+  const areQuestionsReady =
+    game !== null &&
+    game.status === 'playing' &&
+    expectedQuestionCount > 0 &&
+    loadedQuestions.gameId === game.id &&
+    Boolean(currentQuestion) &&
+    (questions.length >= expectedQuestionCount || loadedQuestions.settled)
+
+  // Per-difficulty question timer (Easy 10s / Medium 20s / Hard 30s / Special 20s) + 2.1s reveal auto-advance
   const selectedDifficultyCfg = useMemo(
     () => getScienceDifficultyConfig(selectedDifficulty),
     [selectedDifficulty],
@@ -292,13 +411,22 @@ export function ScienceBattleArena({
     game?.question_timeout_seconds ?? selectedDifficultyCfg.timeoutSeconds
 
   useEffect(() => {
-    if (!gameId || gameStatus !== 'playing' || !questionStartedAt) return
+    // STRICT GUARD: Do NOT tick down or auto-advance if the questions are not loaded yet!
+    if (
+      !gameId ||
+      gameStatus !== 'playing' ||
+      !questionStartedAt ||
+      !areQuestionsReady
+    ) {
+      return
+    }
 
     const startMs = Date.parse(questionStartedAt)
     if (Number.isNaN(startMs)) return
 
     const intervalId = window.setInterval(() => {
       const now = Date.now()
+      const syncedNow = now - serverClockOffsetMs
       setClockNowMs(now)
 
       const latest = gameRef.current
@@ -311,19 +439,20 @@ export function ScienceBattleArena({
         return
       }
 
-      const elapsedSec = (now - startMs) / 1000
+      const elapsedSec = (syncedNow - startMs) / 1000
       const completedMs = latest.round_completed_at
         ? Date.parse(latest.round_completed_at)
         : NaN
       const bothAnsweredReady =
-        !Number.isNaN(completedMs) && now - completedMs >= 2100
+        !Number.isNaN(completedMs) && syncedNow - completedMs >= 1800
       const timedOutReady = elapsedSec >= questionTimeoutSeconds + 0.35
 
       if (bothAnsweredReady || timedOutReady) {
-        if (now - lastAdvanceAttemptRef.current >= 1400) {
+        if (now - lastAdvanceAttemptRef.current >= 1200) {
           lastAdvanceAttemptRef.current = now
           void advanceScienceQuestion(gameId, currentQIndex, profile.id)
             .then((advanced) => {
+              syncServerClockOffset(advanced.updated_at)
               applyIncomingGameState(advanced)
               roomConnRef.current?.broadcastGameState(advanced)
             })
@@ -342,22 +471,40 @@ export function ScienceBattleArena({
     questionStartedAt,
     roundCompletedAt,
     questionTimeoutSeconds,
+    areQuestionsReady,
+    serverClockOffsetMs,
     profile.id,
     applyIncomingGameState,
+    syncServerClockOffset,
   ])
 
   const remainingSeconds = useMemo(() => {
-    if (!gameId || gameStatus !== 'playing' || !questionStartedAt) {
+    // Freeze displayed timer at full duration while questions are still preloading
+    if (
+      !gameId ||
+      gameStatus !== 'playing' ||
+      !questionStartedAt ||
+      !areQuestionsReady
+    ) {
       return questionTimeoutSeconds
     }
     const startMs = Date.parse(questionStartedAt)
     if (Number.isNaN(startMs)) return questionTimeoutSeconds
-    const elapsedSec = (clockNowMs - startMs) / 1000
+    const syncedNow = clockNowMs - serverClockOffsetMs
+    const elapsedSec = (syncedNow - startMs) / 1000
     return Math.max(
       0,
       Math.min(questionTimeoutSeconds, Math.ceil(questionTimeoutSeconds - elapsedSec)),
     )
-  }, [gameId, gameStatus, questionStartedAt, questionTimeoutSeconds, clockNowMs])
+  }, [
+    gameId,
+    gameStatus,
+    questionStartedAt,
+    questionTimeoutSeconds,
+    areQuestionsReady,
+    clockNowMs,
+    serverClockOffsetMs,
+  ])
 
   const mySelectedStake = selectedDifficultyCfg.stake * selectedMultiplier
   const mySelectedPayout = selectedDifficultyCfg.payout * selectedMultiplier
@@ -373,11 +520,31 @@ export function ScienceBattleArena({
         selectedDifficulty,
         selectedMultiplier,
       )
+      syncServerClockOffset(matchedOrWaiting.updated_at)
+
+      if (matchedOrWaiting.status === 'playing') {
+        // Queue instant Realtime Broadcast so Player 1 jumps into the arena immediately
+        pendingMatchStartBroadcastRef.current = matchedOrWaiting
+        // Preload all 10 questions before rendering Q1 countdown
+        if (matchedOrWaiting.question_ids.length > 0) {
+          const preloaded = await fetchScienceQuestionsByIds(
+            matchedOrWaiting.question_ids,
+          ).catch(() => [])
+          if (preloaded.length > 0) {
+            setLoadedQuestions({
+              gameId: matchedOrWaiting.id,
+              items: preloaded,
+              settled: preloaded.length >= matchedOrWaiting.question_ids.length,
+            })
+          }
+        }
+      }
+
       gameRef.current = matchedOrWaiting
       setGame(matchedOrWaiting)
       setConfirmForfeit(false)
       setOptimisticChoice(null)
-      setPeerBroadcastAnswered(null)
+      setPeerBroadcastAnswer(null)
       setClockNowMs(Date.now())
       prevStatusRef.current = matchedOrWaiting.status
       if (matchedOrWaiting.status === 'playing') {
@@ -414,20 +581,49 @@ export function ScienceBattleArena({
 
   const handleSelectOption = async (choiceIndex: number) => {
     const active = gameRef.current
-    if (!active || active.status !== 'playing' || isSubmittingAnswer) return
+    if (
+      !active ||
+      active.status !== 'playing' ||
+      !currentQuestion ||
+      !areQuestionsReady ||
+      isSubmittingAnswer
+    ) {
+      return
+    }
     const qIndex = active.current_question_index
     const isPlayerA = active.player_a_id === profile.id
     const myAnswers = isPlayerA ? active.player_a_answers : active.player_b_answers
     if (myAnswers.some((a) => a.q_index === qIndex)) return
 
-    // 1. Optimistic local feedback + instant sub-second Realtime Broadcast to opponent
-    setOptimisticChoice({ gameId: active.id, qIndex, choiceIndex })
-    roomConnRef.current?.broadcastAnswered(profile.id, qIndex)
+    const isCorrect = choiceIndex === currentQuestion.correct_index
+    const startedMs = Date.parse(active.question_started_at ?? '') || Date.now()
+    const syncedNow = Date.now() - serverClockOffsetMs
+    const elapsedMs = Math.min(
+      active.question_timeout_seconds * 1000,
+      Math.max(150, Math.round(syncedNow - startedMs)),
+    )
+    const baseMyScore = isPlayerA ? active.player_a_score : active.player_b_score
+    const baseMyTotalMs = isPlayerA
+      ? active.player_a_total_ms
+      : active.player_b_total_ms
+    const nextScore = baseMyScore + (isCorrect ? 1 : 0)
+    const nextTotalMs = baseMyTotalMs + elapsedMs
+
+    // 1. Optimistic local feedback + instant sub-second Realtime Broadcast of score & answer status
+    setOptimisticChoice({ gameId: active.id, qIndex, choiceIndex, isCorrect })
+    roomConnRef.current?.broadcastAnswered({
+      playerId: profile.id,
+      qIndex,
+      isCorrect,
+      nextScore,
+      nextTotalMs,
+    })
 
     // 2. Authoritative persistence via Supabase RPC + Broadcast full updated state
     setIsSubmittingAnswer(true)
     try {
       const updated = await submitScienceAnswer(active.id, qIndex, choiceIndex)
+      syncServerClockOffset(updated.updated_at)
       applyIncomingGameState(updated)
       roomConnRef.current?.broadcastGameState(updated)
     } catch (err) {
@@ -455,16 +651,16 @@ export function ScienceBattleArena({
   const handlePlayAgain = () => {
     gameRef.current = null
     setGame(null)
-    setQuestions([])
+    setLoadedQuestions({ gameId: '', items: [], settled: false })
     setOpponent(null)
     setOptimisticChoice(null)
-    setPeerBroadcastAnswered(null)
+    setPeerBroadcastAnswer(null)
     setConfirmForfeit(false)
     prevStatusRef.current = null
     void onSyncCredits()
   }
 
-  // Derived match state
+  // Derived match state (combining authoritative DB state + instant Broadcast optimistic score/status)
   const isPlayerA = game ? game.player_a_id === profile.id : true
   const myAnswers = useMemo(
     () => (game ? (isPlayerA ? game.player_a_answers : game.player_b_answers) : []),
@@ -474,58 +670,74 @@ export function ScienceBattleArena({
     () => (game ? (isPlayerA ? game.player_b_answers : game.player_a_answers) : []),
     [game, isPlayerA],
   )
-  const myScore = game ? (isPlayerA ? game.player_a_score : game.player_b_score) : 0
-  const oppScore = game ? (isPlayerA ? game.player_b_score : game.player_a_score) : 0
-  const myTotalMs = game
-    ? isPlayerA
-      ? game.player_a_total_ms
-      : game.player_b_total_ms
-    : 0
-  const oppTotalMs = game
-    ? isPlayerA
-      ? game.player_b_total_ms
-      : game.player_a_total_ms
-    : 0
-
-  const currentQuestion =
-    game && game.status === 'playing'
-      ? questions[game.current_question_index] ?? null
-      : null
+  const mySavedCurrentAnswer = useMemo(() => {
+    if (!game) return null
+    return myAnswers.find((a) => a.q_index === game.current_question_index) ?? null
+  }, [game, myAnswers])
 
   const myCurrentAnswer = useMemo(() => {
     if (!game) return null
-    const saved = myAnswers.find((a) => a.q_index === game.current_question_index)
-    if (saved) return saved
+    if (mySavedCurrentAnswer) return mySavedCurrentAnswer
     if (
       optimisticChoice &&
       optimisticChoice.gameId === game.id &&
       optimisticChoice.qIndex === game.current_question_index
     ) {
-      const isCorrect = currentQuestion
-        ? optimisticChoice.choiceIndex === currentQuestion.correct_index
-        : false
       return {
         q_index: game.current_question_index,
         choice_index: optimisticChoice.choiceIndex,
-        is_correct: isCorrect,
+        is_correct: optimisticChoice.isCorrect,
         elapsed_ms: 0,
       }
     }
     return null
-  }, [game, myAnswers, optimisticChoice, currentQuestion])
+  }, [game, mySavedCurrentAnswer, optimisticChoice])
 
   const oppCurrentAnswer = useMemo(() => {
     if (!game) return null
     return oppAnswers.find((a) => a.q_index === game.current_question_index) ?? null
   }, [game, oppAnswers])
 
-  const oppAnsweredCurrent = Boolean(
-    oppCurrentAnswer ||
-      (game &&
-        peerBroadcastAnswered &&
-        peerBroadcastAnswered.gameId === game.id &&
-        peerBroadcastAnswered.qIndex === game.current_question_index),
-  )
+  const activePeerBroadcast =
+    game &&
+    peerBroadcastAnswer &&
+    peerBroadcastAnswer.gameId === game.id &&
+    peerBroadcastAnswer.qIndex === game.current_question_index
+      ? peerBroadcastAnswer
+      : null
+
+  const baseMyScore = game ? (isPlayerA ? game.player_a_score : game.player_b_score) : 0
+  const baseOppScore = game ? (isPlayerA ? game.player_b_score : game.player_a_score) : 0
+  const myScore =
+    !mySavedCurrentAnswer &&
+    optimisticChoice &&
+    game &&
+    optimisticChoice.gameId === game.id &&
+    optimisticChoice.qIndex === game.current_question_index &&
+    optimisticChoice.isCorrect
+      ? baseMyScore + 1
+      : baseMyScore
+  const oppScore =
+    !oppCurrentAnswer && activePeerBroadcast
+      ? Math.max(baseOppScore, activePeerBroadcast.nextScore)
+      : baseOppScore
+
+  const myTotalMs = game
+    ? isPlayerA
+      ? game.player_a_total_ms
+      : game.player_b_total_ms
+    : 0
+  const baseOppTotalMs = game
+    ? isPlayerA
+      ? game.player_b_total_ms
+      : game.player_a_total_ms
+    : 0
+  const oppTotalMs =
+    !oppCurrentAnswer && activePeerBroadcast
+      ? Math.max(baseOppTotalMs, activePeerBroadcast.nextTotalMs)
+      : baseOppTotalMs
+
+  const oppAnsweredCurrent = Boolean(oppCurrentAnswer || activePeerBroadcast)
 
   const bothAnsweredCurrent = Boolean(
     game?.round_completed_at || (myCurrentAnswer && oppAnsweredCurrent),
@@ -1324,11 +1536,32 @@ export function ScienceBattleArena({
             )
           })()}
 
-          {/* Question Stem & Dynamic 3 / 4 / 5 Options */}
-          {!currentQuestion ? (
-            <div className="flex items-center justify-center gap-2 py-10 text-sm text-[#4b5258] dark:text-neutral-300">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              <span>{t.sciNextQuestionCountdown}</span>
+          {/* Question Stem & Dynamic 3 / 4 / 5 Options — ONLY renders once all 10 questions are loaded */}
+          {!areQuestionsReady || !currentQuestion ? (
+            <div
+              id="science-questions-loading"
+              className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-[#2f3437]/10 bg-white/65 px-5 py-10 text-center text-sm text-[#4b5258] dark:border-white/10 dark:bg-white/[0.04] dark:text-neutral-300"
+            >
+              <div className="flex items-center gap-2 font-medium">
+                <Loader2 className="h-4 w-4 animate-spin text-[#2e483b] dark:text-[#7ccba4]" />
+                <span>{t.sciLoadingQuestions}</span>
+              </div>
+              <button
+                id="science-retry-questions-btn"
+                type="button"
+                onClick={() => {
+                  setQuestionReloadNonce((n) => n + 1)
+                  if (game?.id) {
+                    void fetchScienceGameById(game.id).then((fresh) => {
+                      if (fresh) applyIncomingGameState(fresh)
+                    })
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#2f3437]/15 bg-white/80 px-3.5 py-1.5 text-xs font-semibold text-[#1e2326] transition hover:bg-white dark:border-white/15 dark:bg-white/10 dark:text-neutral-100 dark:hover:bg-white/15 cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>{t.sciRetryLoadQuestions}</span>
+              </button>
             </div>
           ) : (
             <div className="space-y-3.5">

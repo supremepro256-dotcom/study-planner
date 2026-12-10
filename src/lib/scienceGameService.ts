@@ -191,9 +191,39 @@ export function getScienceDifficultyConfig(
   )
 }
 
+function parseJsonArray(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) return raw
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    if (!trimmed || trimmed === '[]' || trimmed === '{}') return []
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed)
+        if (Array.isArray(parsed)) return parsed
+      } catch {
+        // fall through
+      }
+    }
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+      return trimmed
+        .slice(1, -1)
+        .split(',')
+        .map((item) => item.trim().replace(/^["']|["']$/g, ''))
+        .filter((item) => item.length > 0 && item.toLowerCase() !== 'null')
+    }
+  }
+  return []
+}
+
+export function parseQuestionIds(raw: unknown): string[] {
+  return parseJsonArray(raw)
+    .map((item) => String(item ?? '').trim().replace(/^["']|["']$/g, ''))
+    .filter((id) => id.length > 0 && id.toLowerCase() !== 'null')
+}
+
 function parseAnswerArray(raw: unknown): ScienceAnswerEntry[] {
-  if (!Array.isArray(raw)) return []
-  return raw
+  const arr = parseJsonArray(raw)
+  return arr
     .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
     .map((item) => ({
       q_index: Number(item.q_index ?? 0),
@@ -215,12 +245,13 @@ export function normalizeScienceGameRow(raw: Record<string, unknown>): ScienceGa
       ? raw.difficulty
       : 'easy'
   const diffCfg = getScienceDifficultyConfig(difficulty)
+  const rawStatus = String(raw.status ?? 'waiting')
   const status: ScienceGame['status'] =
-    raw.status === 'playing' ||
-    raw.status === 'finished' ||
-    raw.status === 'cancelled'
-      ? raw.status
-      : 'waiting'
+    rawStatus === 'playing' || rawStatus === 'active'
+      ? 'playing'
+      : rawStatus === 'finished' || rawStatus === 'cancelled'
+        ? rawStatus
+        : 'waiting'
   const endReason: ScienceGame['end_reason'] =
     raw.end_reason === 'win' ||
     raw.end_reason === 'draw' ||
@@ -239,9 +270,7 @@ export function normalizeScienceGameRow(raw: Record<string, unknown>): ScienceGa
     payout: Number(raw.payout ?? diffCfg.payout),
     player1_multiplier: normalizeScienceMultiplier(raw.player1_multiplier),
     player2_multiplier: normalizeScienceMultiplier(raw.player2_multiplier),
-    question_ids: Array.isArray(raw.question_ids)
-      ? raw.question_ids.map((id) => String(id))
-      : [],
+    question_ids: parseQuestionIds(raw.question_ids),
     current_question_index: Number(raw.current_question_index ?? 0),
     question_timeout_seconds: Number(
       raw.question_timeout_seconds ?? diffCfg.timeoutSeconds,
@@ -293,6 +322,9 @@ export function isScienceGameStateNewerOrEqual(
   if (nextAns !== prevAns) return nextAns > prevAns
   if (!prev.round_completed_at && incoming.round_completed_at) return true
   if (prev.round_completed_at && !incoming.round_completed_at) return false
+  if (prev.question_ids.length === 0 && incoming.question_ids.length > 0) {
+    return true
+  }
   const prevTs = Date.parse(prev.updated_at || '') || 0
   const nextTs = Date.parse(incoming.updated_at || '') || 0
   return nextTs >= prevTs
@@ -496,25 +528,27 @@ export async function fetchScienceGameById(
 export async function fetchScienceQuestionsByIds(
   ids: string[],
 ): Promise<ScienceQuestion[]> {
-  if (ids.length === 0) return []
+  const cleanIds = parseQuestionIds(ids)
+  if (cleanIds.length === 0) return []
 
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase
       .from('science_questions')
       .select('id, subject, difficulty, question, options, correct_index, explanation')
-      .in('id', ids)
+      .in('id', cleanIds)
 
     if (error || !data) return []
 
     const byId = new Map<string, ScienceQuestion>()
     for (const row of data) {
-      const rawOpts = Array.isArray(row.options) ? row.options : []
-      // Preserve dynamic 3, 4, or 5 answer choices directly from JSONB array
+      const rawOpts = parseJsonArray(row.options)
+      // Preserve dynamic 3, 4, or 5 answer choices directly from JSONB array or JSON string
       const options = rawOpts
         .map((opt) => String(opt ?? '').trim())
         .filter((opt) => opt.length > 0)
-      byId.set(String(row.id), {
-        id: String(row.id),
+      const normalizedId = String(row.id).trim().toLowerCase()
+      byId.set(normalizedId, {
+        id: String(row.id).trim(),
         subject:
           row.subject === 'chemistry' || row.subject === 'biology'
             ? row.subject
@@ -532,15 +566,17 @@ export async function fetchScienceQuestionsByIds(
       })
     }
 
-    return ids
-      .map((id) => byId.get(id))
+    return cleanIds
+      .map((id) => byId.get(id.toLowerCase()))
       .filter((q): q is ScienceQuestion => Boolean(q))
   }
 
   // Local Preview Mode lookup in exact order
-  const byId = new Map(SCIENCE_QUESTION_BANK.map((q) => [q.id, q]))
-  return ids
-    .map((id) => byId.get(id))
+  const byId = new Map(
+    SCIENCE_QUESTION_BANK.map((q) => [q.id.trim().toLowerCase(), q]),
+  )
+  return cleanIds
+    .map((id) => byId.get(id.toLowerCase()))
     .filter((q): q is ScienceQuestion => Boolean(q))
 }
 
@@ -898,8 +934,16 @@ export async function forfeitScienceGame(gameId: string): Promise<ScienceGame> {
   return finished
 }
 
+export interface SciencePeerAnswerPayload {
+  playerId: string
+  qIndex: number
+  isCorrect: boolean
+  nextScore: number
+  nextTotalMs: number
+}
+
 export interface ScienceRoomConnection {
-  broadcastAnswered: (playerId: string, qIndex: number) => void
+  broadcastAnswered: (payload: SciencePeerAnswerPayload) => void
   broadcastGameState: (game: ScienceGame) => void
   unsubscribe: () => void
 }
@@ -911,7 +955,7 @@ export function connectScienceGameRoom(
       game: ScienceGame,
       source: 'broadcast' | 'postgres' | 'poll',
     ) => void
-    onPeerAnswered?: (playerId: string, qIndex: number) => void
+    onPeerAnswered?: (payload: SciencePeerAnswerPayload) => void
     onConnectionChange?: (state: RealtimeConnectionState) => void
   },
 ): ScienceRoomConnection {
@@ -922,6 +966,11 @@ export function connectScienceGameRoom(
     let reconnectTimer: number | null = null
     let reconnectAttempt = 0
     let isSubscribed = false
+    let isPolling = false
+    const pendingBroadcasts: Array<{
+      event: string
+      payload: Record<string, unknown>
+    }> = []
 
     const clearReconnectTimer = () => {
       if (reconnectTimer !== null) {
@@ -930,13 +979,48 @@ export function connectScienceGameRoom(
       }
     }
 
-    const syncFromDb = () => {
+    const sendOrQueueBroadcast = (
+      event: string,
+      payload: Record<string, unknown>,
+    ) => {
       if (disposed) return
-      void fetchScienceGameById(gameId).then((latest) => {
-        if (!disposed && latest) {
-          callbacks.onGameUpdate(latest, 'poll')
-        }
-      })
+      if (channel && isSubscribed) {
+        void channel.send({
+          type: 'broadcast',
+          event,
+          payload,
+        })
+      } else {
+        if (pendingBroadcasts.length >= 6) pendingBroadcasts.shift()
+        pendingBroadcasts.push({ event, payload })
+      }
+    }
+
+    const flushPendingBroadcasts = () => {
+      if (disposed || !channel || !isSubscribed) return
+      while (pendingBroadcasts.length > 0) {
+        const next = pendingBroadcasts.shift()
+        if (!next) break
+        void channel.send({
+          type: 'broadcast',
+          event: next.event,
+          payload: next.payload,
+        })
+      }
+    }
+
+    const syncFromDb = () => {
+      if (disposed || isPolling) return
+      isPolling = true
+      void fetchScienceGameById(gameId)
+        .then((latest) => {
+          if (!disposed && latest) {
+            callbacks.onGameUpdate(latest, 'poll')
+          }
+        })
+        .finally(() => {
+          isPolling = false
+        })
     }
 
     const teardownChannel = () => {
@@ -951,7 +1035,7 @@ export function connectScienceGameRoom(
     const scheduleReconnect = () => {
       if (disposed || reconnectTimer !== null) return
       callbacks.onConnectionChange?.('reconnecting')
-      const delay = Math.min(4000, 1000 * Math.pow(1.6, reconnectAttempt))
+      const delay = Math.min(3000, 600 * Math.pow(1.5, reconnectAttempt))
       reconnectAttempt += 1
       reconnectTimer = window.setTimeout(() => {
         reconnectTimer = null
@@ -975,9 +1059,21 @@ export function connectScienceGameRoom(
         })
         .on('broadcast', { event: 'science_answered' }, (msg) => {
           if (disposed) return
-          const p = msg.payload as { playerId?: unknown; qIndex?: unknown } | null
+          const p = msg.payload as {
+            playerId?: unknown
+            qIndex?: unknown
+            isCorrect?: unknown
+            nextScore?: unknown
+            nextTotalMs?: unknown
+          } | null
           if (typeof p?.playerId === 'string' && typeof p?.qIndex === 'number') {
-            callbacks.onPeerAnswered?.(p.playerId, p.qIndex)
+            callbacks.onPeerAnswered?.({
+              playerId: p.playerId,
+              qIndex: p.qIndex,
+              isCorrect: Boolean(p.isCorrect),
+              nextScore: Number(p.nextScore ?? 0),
+              nextTotalMs: Number(p.nextTotalMs ?? 0),
+            })
           }
         })
         .on('broadcast', { event: 'science_state' }, (msg) => {
@@ -1010,6 +1106,7 @@ export function connectScienceGameRoom(
             isSubscribed = true
             reconnectAttempt = 0
             callbacks.onConnectionChange?.('connected')
+            flushPendingBroadcasts()
             syncFromDb()
           } else if (
             status === 'CHANNEL_ERROR' ||
@@ -1026,8 +1123,8 @@ export function connectScienceGameRoom(
 
     connectChannel()
 
-    // Lightweight 2-second fallback polling while inside the game room
-    const pollInterval = window.setInterval(syncFromDb, 2000)
+    // Fast 1-second fallback polling during both matchmaking & live gameplay (mobile WebSocket resilient)
+    const pollInterval = window.setInterval(syncFromDb, 1000)
 
     const handleWakeOrOnline = () => {
       if (disposed || document.hidden) return
@@ -1042,24 +1139,21 @@ export function connectScienceGameRoom(
     document.addEventListener('visibilitychange', handleWakeOrOnline)
 
     return {
-      broadcastAnswered: (playerId: string, qIndex: number) => {
-        if (disposed || !channel) return
-        void channel.send({
-          type: 'broadcast',
-          event: 'science_answered',
-          payload: { playerId, qIndex },
+      broadcastAnswered: (payload: SciencePeerAnswerPayload) => {
+        sendOrQueueBroadcast('science_answered', {
+          playerId: payload.playerId,
+          qIndex: payload.qIndex,
+          isCorrect: payload.isCorrect,
+          nextScore: payload.nextScore,
+          nextTotalMs: payload.nextTotalMs,
         })
       },
       broadcastGameState: (game: ScienceGame) => {
-        if (disposed || !channel) return
-        void channel.send({
-          type: 'broadcast',
-          event: 'science_state',
-          payload: { game },
-        })
+        sendOrQueueBroadcast('science_state', { game })
       },
       unsubscribe: () => {
         disposed = true
+        pendingBroadcasts.length = 0
         clearReconnectTimer()
         window.clearInterval(pollInterval)
         window.removeEventListener('online', handleWakeOrOnline)

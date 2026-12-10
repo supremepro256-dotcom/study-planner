@@ -95,8 +95,34 @@ export function getXoWinningLine(
   return null
 }
 
+function parsePgBoardArray(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return raw.map((item) => String(item ?? '').trim())
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed)
+        if (Array.isArray(parsed)) {
+          return parsed.map((item) => String(item ?? '').trim())
+        }
+      } catch {
+        // fall through
+      }
+    }
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+      return trimmed
+        .slice(1, -1)
+        .split(',')
+        .map((item) => item.trim().replace(/^["']|["']$/g, ''))
+    }
+  }
+  return []
+}
+
 export function normalizeXoGameRow(raw: Record<string, unknown>): XoGame {
-  const rawBoard = Array.isArray(raw.board) ? raw.board : []
+  const rawBoard = parsePgBoardArray(raw.board)
   const board: XoCell[] = Array.from({ length: 9 }, (_, i) => {
     const val = rawBoard[i]
     return val === 'X' || val === 'O' ? val : ''
@@ -107,6 +133,14 @@ export function normalizeXoGameRow(raw: Record<string, unknown>): XoGame {
       ? multNum
       : 1
 
+  const rawStatus = String(raw.status ?? 'waiting')
+  const status: XoGame['status'] =
+    rawStatus === 'playing' || rawStatus === 'active'
+      ? 'playing'
+      : rawStatus === 'finished' || rawStatus === 'cancelled'
+        ? rawStatus
+        : 'waiting'
+
   return {
     id: String(raw.id),
     player_x_id: String(raw.player_x_id),
@@ -116,12 +150,7 @@ export function normalizeXoGameRow(raw: Record<string, unknown>): XoGame {
     payout: Number(raw.payout ?? multiplier * 10),
     board,
     current_turn: raw.current_turn === 'O' ? 'O' : 'X',
-    status:
-      raw.status === 'playing' ||
-      raw.status === 'finished' ||
-      raw.status === 'cancelled'
-        ? raw.status
-        : 'waiting',
+    status,
     winner_id: raw.winner_id ? String(raw.winner_id) : null,
     winner_symbol:
       raw.winner_symbol === 'X' ||
@@ -698,7 +727,16 @@ export async function fetchXoGameById(gameId: string): Promise<XoGame | null> {
   return null
 }
 
+export interface XoOptimisticMovePayload {
+  gameId: string
+  cellIndex: number
+  symbol: XoSymbol
+  playerId: string
+  game: XoGame
+}
+
 export interface XoRoomConnection {
+  broadcastMove: (payload: XoOptimisticMovePayload) => void
   broadcastGameState: (game: XoGame) => void
   unsubscribe: () => void
 }
@@ -717,6 +755,11 @@ export function connectXoGameRoom(
     let reconnectTimer: number | null = null
     let reconnectAttempt = 0
     let isSubscribed = false
+    let isPolling = false
+    const pendingBroadcasts: Array<{
+      event: string
+      payload: Record<string, unknown>
+    }> = []
 
     const clearReconnectTimer = () => {
       if (reconnectTimer !== null) {
@@ -725,13 +768,49 @@ export function connectXoGameRoom(
       }
     }
 
-    const syncFromDb = () => {
+    const sendOrQueueBroadcast = (
+      event: string,
+      payload: Record<string, unknown>,
+    ) => {
       if (disposed) return
-      void fetchXoGameById(gameId).then((latest) => {
-        if (!disposed && latest) {
-          callbacks.onGameUpdate(latest, 'poll')
-        }
-      })
+      if (channel && isSubscribed) {
+        void channel.send({
+          type: 'broadcast',
+          event,
+          payload,
+        })
+      } else {
+        // Keep queue bounded while waiting for SUBSCRIBED handshake
+        if (pendingBroadcasts.length >= 6) pendingBroadcasts.shift()
+        pendingBroadcasts.push({ event, payload })
+      }
+    }
+
+    const flushPendingBroadcasts = () => {
+      if (disposed || !channel || !isSubscribed) return
+      while (pendingBroadcasts.length > 0) {
+        const next = pendingBroadcasts.shift()
+        if (!next) break
+        void channel.send({
+          type: 'broadcast',
+          event: next.event,
+          payload: next.payload,
+        })
+      }
+    }
+
+    const syncFromDb = () => {
+      if (disposed || isPolling) return
+      isPolling = true
+      void fetchXoGameById(gameId)
+        .then((latest) => {
+          if (!disposed && latest) {
+            callbacks.onGameUpdate(latest, 'poll')
+          }
+        })
+        .finally(() => {
+          isPolling = false
+        })
     }
 
     const teardownChannel = () => {
@@ -746,7 +825,7 @@ export function connectXoGameRoom(
     const scheduleReconnect = () => {
       if (disposed || reconnectTimer !== null) return
       callbacks.onConnectionChange?.('reconnecting')
-      const delay = Math.min(4000, 1000 * Math.pow(1.6, reconnectAttempt))
+      const delay = Math.min(3000, 600 * Math.pow(1.5, reconnectAttempt))
       reconnectAttempt += 1
       reconnectTimer = window.setTimeout(() => {
         reconnectTimer = null
@@ -767,6 +846,14 @@ export function connectXoGameRoom(
       const nextChannel = client
         .channel(`xo-room-${gameId}`, {
           config: { broadcast: { self: false, ack: false } },
+        })
+        .on('broadcast', { event: 'xo_move' }, (msg) => {
+          if (disposed) return
+          const raw = (msg.payload as { game?: Record<string, unknown> } | null)
+            ?.game
+          if (raw) {
+            callbacks.onGameUpdate(normalizeXoGameRow(raw), 'broadcast')
+          }
         })
         .on('broadcast', { event: 'xo_state' }, (msg) => {
           if (disposed) return
@@ -798,7 +885,9 @@ export function connectXoGameRoom(
             isSubscribed = true
             reconnectAttempt = 0
             callbacks.onConnectionChange?.('connected')
-            // Immediately catch up from DB in case an update occurred while connecting
+            // Flush queued match-start / move broadcasts immediately upon join
+            flushPendingBroadcasts()
+            // Catch up from DB in case an update occurred while connecting
             syncFromDb()
           } else if (
             status === 'CHANNEL_ERROR' ||
@@ -815,8 +904,8 @@ export function connectXoGameRoom(
 
     connectChannel()
 
-    // Lightweight 2-second fallback polling while inside an active game room (prevents mobile WebSocket freeze)
-    const pollInterval = window.setInterval(syncFromDb, 2000)
+    // Fast 1-second fallback polling during both matchmaking & live gameplay (mobile WebSocket resilient)
+    const pollInterval = window.setInterval(syncFromDb, 1000)
 
     const handleWakeOrOnline = () => {
       if (disposed || document.hidden) return
@@ -831,16 +920,21 @@ export function connectXoGameRoom(
     document.addEventListener('visibilitychange', handleWakeOrOnline)
 
     return {
-      broadcastGameState: (game: XoGame) => {
-        if (disposed || !channel) return
-        void channel.send({
-          type: 'broadcast',
-          event: 'xo_state',
-          payload: { game },
+      broadcastMove: (payload: XoOptimisticMovePayload) => {
+        sendOrQueueBroadcast('xo_move', {
+          gameId: payload.gameId,
+          cellIndex: payload.cellIndex,
+          symbol: payload.symbol,
+          playerId: payload.playerId,
+          game: payload.game,
         })
+      },
+      broadcastGameState: (game: XoGame) => {
+        sendOrQueueBroadcast('xo_state', { game })
       },
       unsubscribe: () => {
         disposed = true
+        pendingBroadcasts.length = 0
         clearReconnectTimer()
         window.clearInterval(pollInterval)
         window.removeEventListener('online', handleWakeOrOnline)
@@ -857,6 +951,7 @@ export function connectXoGameRoom(
   }
   localGameListeners.add(listener)
   return {
+    broadcastMove: () => {},
     broadcastGameState: () => {},
     unsubscribe: () => {
       localGameListeners.delete(listener)
