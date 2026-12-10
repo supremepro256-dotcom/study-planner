@@ -90,10 +90,10 @@ export function NatureBackground({ background }: NatureBackgroundProps) {
   }, [backgroundMode, activeVideo.videoUrl])
 
   const effectiveBrightness = (
-    (isDark ? 0.9 : 1.05) *
+    (isDark ? 0.96 : 1.04) *
     (backgroundBrightness / 100)
   ).toFixed(2)
-  const effectiveSaturate = isDark ? 1.04 : 1.06
+  const effectiveSaturate = isDark ? 1.06 : 1.08
   const mediaFilterStyle = {
     filter: `brightness(${effectiveBrightness}) saturate(${effectiveSaturate})`,
   }
@@ -170,13 +170,13 @@ export function NatureBackground({ background }: NatureBackgroundProps) {
         />
       )}
 
-      {/* Light, airy overlay so nature photography and videos stay vivid and readable */}
+      {/* Ultra-light atmospheric overlay so nature photos and videos stay bright, vivid, and crystal clear */}
       <div
         className="absolute inset-0 transition-colors duration-300"
         style={{
           background: isDark
-            ? 'linear-gradient(180deg, rgba(14, 16, 16, 0.24) 0%, rgba(14, 16, 16, 0.14) 50%, rgba(14, 16, 16, 0.28) 100%)'
-            : 'linear-gradient(180deg, rgba(15, 23, 20, 0.1) 0%, rgba(255, 255, 255, 0.03) 48%, rgba(15, 23, 20, 0.09) 100%)',
+            ? 'linear-gradient(180deg, rgba(14, 16, 16, 0.14) 0%, rgba(14, 16, 16, 0.06) 50%, rgba(14, 16, 16, 0.16) 100%)'
+            : 'linear-gradient(180deg, rgba(15, 23, 20, 0.04) 0%, rgba(255, 255, 255, 0.01) 50%, rgba(15, 23, 20, 0.05) 100%)',
         }}
       />
     </div>

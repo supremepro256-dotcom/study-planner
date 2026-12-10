@@ -303,7 +303,7 @@ export function DisplaySettingsPopover({
                 id="slider-bg-brightness"
                 type="range"
                 min={50}
-                max={130}
+                max={150}
                 step={5}
                 value={backgroundBrightness}
                 onChange={(e) => setBackgroundBrightness(Number(e.target.value))}

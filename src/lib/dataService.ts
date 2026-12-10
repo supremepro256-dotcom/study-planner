@@ -36,6 +36,7 @@ interface LocalStoredUser {
   email: string
   password: string
   display_name: string
+  avatar_url?: string | null
   friend_code?: string
   streak_count: number
   longest_streak: number
@@ -168,6 +169,7 @@ function toUserProfile(u: LocalStoredUser): UserProfile {
     id: u.id,
     email: u.email,
     display_name: u.display_name,
+    avatar_url: u.avatar_url ?? null,
     friend_code: u.friend_code || generateLocalFriendCode(u.id),
     streak_count: u.streak_count,
     longest_streak: u.longest_streak,
@@ -194,6 +196,10 @@ export async function syncSupabaseProfile(user: User): Promise<{
     (typeof meta.full_name === 'string' && meta.full_name.trim()) ||
     (typeof meta.name === 'string' && meta.name.trim()) ||
     ''
+  const metaAvatar =
+    (typeof meta.avatar_url === 'string' && meta.avatar_url.trim()) ||
+    (typeof meta.picture === 'string' && meta.picture.trim()) ||
+    null
 
   const fallbackName =
     metaName || (user.email ? user.email.split('@')[0] : 'ผู้เรียน')
@@ -215,6 +221,7 @@ export async function syncSupabaseProfile(user: User): Promise<{
     const newRow = {
       id: user.id,
       display_name: fallbackName,
+      avatar_url: metaAvatar,
       streak_count: 1,
       longest_streak: 1,
       last_login_date: today,
@@ -234,6 +241,7 @@ export async function syncSupabaseProfile(user: User): Promise<{
         id: inserted.id,
         email: user.email ?? '',
         display_name: inserted.display_name || fallbackName,
+        avatar_url: inserted.avatar_url ?? metaAvatar,
         friend_code: inserted.friend_code || fallbackFriendCode,
         streak_count: inserted.streak_count ?? 1,
         longest_streak: inserted.longest_streak ?? 1,
@@ -290,6 +298,7 @@ export async function syncSupabaseProfile(user: User): Promise<{
       id: finalRow.id,
       email: user.email ?? '',
       display_name: finalRow.display_name || fallbackName,
+      avatar_url: finalRow.avatar_url ?? metaAvatar,
       friend_code: finalRow.friend_code || fallbackFriendCode,
       streak_count: finalRow.streak_count ?? 1,
       longest_streak: finalRow.longest_streak ?? finalRow.streak_count ?? 1,
@@ -554,6 +563,90 @@ export async function updateProfileDisplayName(
     writeJson(LOCAL_USERS_KEY, users)
   }
   return trimmed
+}
+
+const AVATARS_BUCKET = 'avatars'
+const MAX_AVATAR_BYTES = 5 * 1024 * 1024 // 5 MB
+
+function readAvatarAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result)
+      } else {
+        reject(new Error('ไม่สามารถอ่านไฟล์รูปโปรไฟล์ได้'))
+      }
+    }
+    reader.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์รูปโปรไฟล์ได้'))
+    reader.readAsDataURL(file)
+  })
+}
+
+export async function uploadUserAvatar(
+  userId: string,
+  file: File,
+): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('กรุณาเลือกไฟล์รูปภาพสำหรับรูปโปรไฟล์เท่านั้น')
+  }
+  if (file.size > MAX_AVATAR_BYTES) {
+    throw new Error('รูปโปรไฟล์ต้องมีขนาดไม่เกิน 5 MB')
+  }
+
+  if (isSupabaseConfigured && supabase) {
+    const rawExt = file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '')
+    const ext = rawExt && rawExt.length <= 6 ? rawExt : 'png'
+    const filePath = `${userId}/avatar-${Date.now()}.${ext}`
+
+    const { error: uploadError } = await supabase.storage
+      .from(AVATARS_BUCKET)
+      .upload(filePath, file, {
+        contentType: file.type || undefined,
+        cacheControl: '3600',
+        upsert: true,
+      })
+
+    if (uploadError) {
+      throw new Error(translateErrorMessage(uploadError.message))
+    }
+
+    const { data } = supabase.storage
+      .from(AVATARS_BUCKET)
+      .getPublicUrl(filePath)
+
+    if (!data?.publicUrl) {
+      throw new Error('ไม่สามารถสร้างลิงก์รูปโปรไฟล์ได้')
+    }
+
+    const avatarUrl = data.publicUrl
+    const { error: profileError } = await supabase
+      .from('profiles')
+      .update({ avatar_url: avatarUrl })
+      .eq('id', userId)
+
+    if (profileError) {
+      throw new Error(translateErrorMessage(profileError.message))
+    }
+
+    await supabase.auth.updateUser({ data: { avatar_url: avatarUrl } })
+    return avatarUrl
+  }
+
+  // Local Preview Mode fallback
+  const dataUrl = await readAvatarAsDataUrl(file)
+  const users = readJson<LocalStoredUser[]>(LOCAL_USERS_KEY, [])
+  const idx = users.findIndex((u) => u.id === userId)
+  if (idx !== -1) {
+    users[idx] = { ...users[idx], avatar_url: dataUrl }
+    try {
+      writeJson(LOCAL_USERS_KEY, users)
+    } catch {
+      // If dataUrl exceeds localStorage quota, return object URL for current session
+      return URL.createObjectURL(file)
+    }
+  }
+  return dataUrl
 }
 
 // ---------------------------------------------------------------------------

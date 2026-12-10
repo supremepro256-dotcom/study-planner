@@ -15,6 +15,8 @@ import type { BackgroundMode, Language, ThemeMode } from '../types'
 import {
   DEFAULT_BG_BRIGHTNESS,
   DEFAULT_CARD_OPACITY,
+  MAX_BG_BRIGHTNESS,
+  MIN_BG_BRIGHTNESS,
   PreferencesContext,
   type PreferencesContextValue,
 } from './preferencesStore'
@@ -23,7 +25,7 @@ const THEME_STORAGE_KEY = 'study_planner_theme_v1'
 const LANG_STORAGE_KEY = 'study_planner_lang_v1'
 const BG_MODE_STORAGE_KEY = 'study_planner_bg_mode_v1'
 const VIDEO_ID_STORAGE_KEY = 'study_planner_ambient_video_id_v1'
-const BG_BRIGHTNESS_STORAGE_KEY = 'study_planner_bg_brightness_v1'
+const BG_BRIGHTNESS_STORAGE_KEY = 'study_planner_bg_brightness_v2'
 const CARD_OPACITY_STORAGE_KEY = 'study_planner_card_opacity_v1'
 
 function clamp(value: number, min: number, max: number): number {
@@ -79,7 +81,9 @@ function getInitialBrightness(): number {
     const raw = window.localStorage.getItem(BG_BRIGHTNESS_STORAGE_KEY)
     if (raw !== null) {
       const parsed = Number(raw)
-      if (!Number.isNaN(parsed)) return clamp(parsed, 50, 130)
+      if (!Number.isNaN(parsed)) {
+        return clamp(parsed, MIN_BG_BRIGHTNESS, MAX_BG_BRIGHTNESS)
+      }
     }
   } catch {
     // ignore storage access issues
@@ -225,7 +229,9 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const setBackgroundBrightness = useCallback((value: number) => {
-    setBackgroundBrightnessState(clamp(value, 50, 130))
+    setBackgroundBrightnessState(
+      clamp(value, MIN_BG_BRIGHTNESS, MAX_BG_BRIGHTNESS),
+    )
   }, [])
 
   const setCardOpacity = useCallback((value: number) => {

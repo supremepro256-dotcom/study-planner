@@ -21,6 +21,9 @@ interface MessageRecord {
   receiver_id?: string
   content?: string
   image_url?: string | null
+  media_url?: string | null
+  media_type?: 'image' | 'video' | 'audio' | 'document' | null
+  file_name?: string | null
   created_at?: string
 }
 
@@ -33,6 +36,9 @@ interface WebhookPayload {
   receiver_id?: string
   content?: string
   image_url?: string | null
+  media_url?: string | null
+  media_type?: 'image' | 'video' | 'audio' | 'document' | null
+  file_name?: string | null
 }
 
 Deno.serve(async (req: Request) => {
@@ -71,14 +77,14 @@ Deno.serve(async (req: Request) => {
     const body = (await req.json()) as WebhookPayload
     const record: MessageRecord = body.record ?? body
     const textContent = (record.content ?? '').trim()
-    const hasImage = Boolean(record.image_url?.trim())
+    const hasMedia = Boolean(record.media_url?.trim() || record.image_url?.trim())
 
-    if (!record.sender_id || !record.receiver_id || (!textContent && !hasImage)) {
+    if (!record.sender_id || !record.receiver_id || (!textContent && !hasMedia)) {
       return new Response(
         JSON.stringify({
           ok: true,
           skipped: true,
-          reason: 'Missing sender_id, receiver_id, or message body/image',
+          reason: 'Missing sender_id, receiver_id, or message body/media',
         }),
         {
           status: 200,
@@ -129,7 +135,15 @@ Deno.serve(async (req: Request) => {
     }
 
     // 3. เตรียม Payload สำหรับ Service Worker (src/sw.ts)
-    const rawPreview = textContent || '📷 ส่งรูปภาพต้นฉบับให้คุณ'
+    const fallbackMediaLabel =
+      record.media_type === 'video'
+        ? '🎬 ส่งวิดีโอให้คุณ'
+        : record.media_type === 'audio'
+          ? '🎤 ส่งข้อความเสียงให้คุณ'
+          : record.media_type === 'document'
+            ? `📄 ส่งไฟล์เอกสาร${record.file_name ? `: ${record.file_name}` : ''}`
+            : '📷 ส่งรูปภาพต้นฉบับให้คุณ'
+    const rawPreview = textContent || fallbackMediaLabel
     const previewText =
       rawPreview.length > 140 ? `${rawPreview.slice(0, 137)}...` : rawPreview
 

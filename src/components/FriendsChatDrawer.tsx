@@ -17,6 +17,7 @@ import { type FormEvent, useEffect, useMemo, useState } from 'react'
 import { usePreferences } from '../context/preferencesStore'
 import { formatChatTime } from '../lib/date'
 import type { WebPushStatus } from '../lib/pushService'
+import type { ChatAttachmentInput } from '../lib/socialService'
 import { isSupabaseConfigured } from '../lib/supabase'
 import type {
   ChatMessage,
@@ -25,6 +26,7 @@ import type {
   UserProfile,
 } from '../types'
 import { LineChatView } from './LineChatView'
+import { UserAvatar } from './UserAvatar'
 
 interface FriendsChatDrawerProps {
   isOpen: boolean
@@ -51,7 +53,11 @@ interface FriendsChatDrawerProps {
   onCancelRequest: (relation: FriendRelation) => Promise<void>
   onOpenChat: (friend: FriendProfile) => void
   onBackToFriends: () => void
-  onSendMessage: (content: string, imageFile?: File | null) => Promise<void>
+  onSendMessage: (
+    content: string,
+    attachment?: ChatAttachmentInput | null,
+    onProgress?: (percent: number) => void,
+  ) => Promise<void>
 }
 
 export function FriendsChatDrawer({
@@ -351,23 +357,33 @@ export function FriendsChatDrawer({
                 </button>
               </div>
 
-              {/* 1. My Friend ID Card + Copy Button */}
+              {/* 1. My Friend ID Card + Own Avatar + Copy Button */}
               <div className="rounded-2xl border border-[#2e483b]/15 bg-white p-4 shadow-2xs dark:border-white/10 dark:bg-[#1f2623]">
-                <p className="text-[11px] font-medium text-[#6b6f76] dark:text-[#989f9c]">
-                  {t.myFriendIdLabel}
-                </p>
-                <div className="mt-1.5 flex items-center justify-between gap-2">
-                  <span
-                    id="my-friend-code"
-                    className="font-mono text-lg font-bold tracking-wider text-[#2e483b] dark:text-[#7ccba4] tabular-nums"
-                  >
-                    {profile.friend_code}
-                  </span>
+                <div className="flex items-center justify-between gap-2.5">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <UserAvatar
+                      name={profile.display_name || profile.email}
+                      avatarUrl={profile.avatar_url}
+                      sizeClass="h-10 w-10"
+                      textClass="text-sm"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-medium text-[#6b6f76] dark:text-[#989f9c]">
+                        {t.myFriendIdLabel}
+                      </p>
+                      <span
+                        id="my-friend-code"
+                        className="font-mono text-base font-bold tracking-wider text-[#2e483b] dark:text-[#7ccba4] tabular-nums"
+                      >
+                        {profile.friend_code}
+                      </span>
+                    </div>
+                  </div>
                   <button
                     id="copy-friend-code-btn"
                     type="button"
                     onClick={handleCopy}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#2e483b]/20 bg-[#eef3f0] px-3 py-1.5 text-xs font-medium text-[#2e483b] transition hover:bg-[#e1ebe5] dark:border-[#4d9a76]/30 dark:bg-[#4d9a76]/15 dark:text-[#86d1ab] dark:hover:bg-[#4d9a76]/25 cursor-pointer"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[#2e483b]/20 bg-[#eef3f0] px-3 py-1.5 text-xs font-medium text-[#2e483b] transition hover:bg-[#e1ebe5] dark:border-[#4d9a76]/30 dark:bg-[#4d9a76]/15 dark:text-[#86d1ab] dark:hover:bg-[#4d9a76]/25 cursor-pointer"
                   >
                     {copied ? (
                       <>
@@ -436,9 +452,12 @@ export function FriendsChatDrawer({
                     className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-[#2e483b]/15 bg-[#f7f9f8] p-3 dark:border-[#4d9a76]/25 dark:bg-[#4d9a76]/10"
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#2e483b]/15 text-sm font-semibold text-[#2e483b] dark:bg-[#4d9a76]/25 dark:text-[#86d1ab]">
-                        {searchResult.display_name.charAt(0).toUpperCase()}
-                      </div>
+                      <UserAvatar
+                        name={searchResult.display_name}
+                        avatarUrl={searchResult.avatar_url}
+                        sizeClass="h-9 w-9"
+                        textClass="text-sm"
+                      />
                       <div className="min-w-0">
                         <p className="truncate text-sm font-semibold text-[#2f3437] dark:text-[#eceeed]">
                           {searchResult.display_name}
@@ -514,9 +533,13 @@ export function FriendsChatDrawer({
                           className="flex items-center justify-between gap-2.5 rounded-2xl border border-amber-200/80 bg-white p-3 shadow-2xs dark:border-amber-500/25 dark:bg-[#1f2623]"
                         >
                           <div className="flex min-w-0 items-center gap-2.5">
-                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-sm font-semibold text-amber-800 dark:text-amber-300">
-                              {rel.friend.display_name.charAt(0).toUpperCase()}
-                            </div>
+                            <UserAvatar
+                              name={rel.friend.display_name}
+                              avatarUrl={rel.friend.avatar_url}
+                              sizeClass="h-9 w-9"
+                              textClass="text-sm"
+                              fallbackClass="bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                            />
                             <div className="min-w-0">
                               <p className="truncate text-sm font-semibold text-[#2f3437] dark:text-[#eceeed]">
                                 {rel.friend.display_name}
@@ -634,8 +657,13 @@ export function FriendsChatDrawer({
                         >
                           <div className="flex items-start justify-between gap-3">
                             <div className="flex min-w-0 items-center gap-2.5">
-                              <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#2e483b]/12 text-sm font-semibold text-[#2e483b] dark:bg-[#4d9a76]/20 dark:text-[#86d1ab]">
-                                {rel.friend.display_name.charAt(0).toUpperCase()}
+                              <div className="relative shrink-0">
+                                <UserAvatar
+                                  name={rel.friend.display_name}
+                                  avatarUrl={rel.friend.avatar_url}
+                                  sizeClass="h-10 w-10"
+                                  textClass="text-sm"
+                                />
                                 {rel.unread_count > 0 && (
                                   <span
                                     aria-hidden="true"

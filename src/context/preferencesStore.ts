@@ -2,7 +2,9 @@ import { createContext, useContext } from 'react'
 import type { TranslationDict } from '../lib/i18n'
 import type { BackgroundMode, Language, ThemeMode } from '../types'
 
-export const DEFAULT_BG_BRIGHTNESS = 100
+export const DEFAULT_BG_BRIGHTNESS = 115
+export const MIN_BG_BRIGHTNESS = 50
+export const MAX_BG_BRIGHTNESS = 150
 export const DEFAULT_CARD_OPACITY = 70
 
 export interface PreferencesContextValue {

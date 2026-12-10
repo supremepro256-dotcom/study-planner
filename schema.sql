@@ -569,3 +569,118 @@ CREATE POLICY "Users can delete their own chat images"
     bucket_id = 'chat-images'
     AND (storage.foldername(name))[1] = auth.uid()::text
   );
+
+-- ----------------------------------------------------------------------------
+-- 9. รูปโปรไฟล์ (avatars bucket) และสื่อ/เอกสารในแชท (Cloudinary media columns)
+-- ----------------------------------------------------------------------------
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS avatar_url text;
+
+DROP FUNCTION IF EXISTS public.find_user_by_friend_query(text);
+CREATE OR REPLACE FUNCTION public.find_user_by_friend_query(search_query text)
+RETURNS TABLE (
+  id uuid,
+  display_name text,
+  avatar_url text,
+  friend_code text,
+  streak_count integer,
+  study_progress integer
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+DECLARE
+  clean_query text := trim(COALESCE(search_query, ''));
+BEGIN
+  IF auth.uid() IS NULL OR clean_query = '' THEN
+    RETURN;
+  END IF;
+
+  RETURN QUERY
+  SELECT
+    p.id,
+    p.display_name,
+    p.avatar_url,
+    p.friend_code,
+    p.streak_count,
+    p.study_progress
+  FROM public.profiles p
+  JOIN auth.users u ON u.id = p.id
+  WHERE p.id <> auth.uid()
+    AND (
+      upper(COALESCE(p.friend_code, '')) = upper(clean_query)
+      OR lower(COALESCE(u.email, '')) = lower(clean_query)
+    )
+  LIMIT 1;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.find_user_by_friend_query(text) TO authenticated;
+
+ALTER TABLE public.messages ADD COLUMN IF NOT EXISTS media_url text;
+ALTER TABLE public.messages ADD COLUMN IF NOT EXISTS media_type text;
+ALTER TABLE public.messages ADD COLUMN IF NOT EXISTS file_name text;
+
+ALTER TABLE public.messages DROP CONSTRAINT IF EXISTS messages_media_type_check;
+ALTER TABLE public.messages
+  ADD CONSTRAINT messages_media_type_check
+  CHECK (
+    media_type IS NULL
+    OR media_type IN ('image', 'video', 'audio', 'document')
+  );
+
+ALTER TABLE public.messages DROP CONSTRAINT IF EXISTS messages_content_or_image_check;
+ALTER TABLE public.messages DROP CONSTRAINT IF EXISTS messages_content_or_media_check;
+ALTER TABLE public.messages
+  ADD CONSTRAINT messages_content_or_media_check
+  CHECK (
+    char_length(trim(COALESCE(content, ''))) > 0
+    OR char_length(trim(COALESCE(image_url, ''))) > 0
+    OR char_length(trim(COALESCE(media_url, ''))) > 0
+  );
+
+INSERT INTO storage.buckets (id, name, public, file_size_limit)
+VALUES ('avatars', 'avatars', true, 5242880)
+ON CONFLICT (id) DO UPDATE
+SET public = true,
+    file_size_limit = EXCLUDED.file_size_limit;
+
+DROP POLICY IF EXISTS "Avatars are publicly viewable" ON storage.objects;
+CREATE POLICY "Avatars are publicly viewable"
+  ON storage.objects
+  FOR SELECT
+  USING (bucket_id = 'avatars');
+
+DROP POLICY IF EXISTS "Authenticated users can upload their own avatar" ON storage.objects;
+CREATE POLICY "Authenticated users can upload their own avatar"
+  ON storage.objects
+  FOR INSERT
+  TO authenticated
+  WITH CHECK (
+    bucket_id = 'avatars'
+    AND (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+DROP POLICY IF EXISTS "Authenticated users can update their own avatar" ON storage.objects;
+CREATE POLICY "Authenticated users can update their own avatar"
+  ON storage.objects
+  FOR UPDATE
+  TO authenticated
+  USING (
+    bucket_id = 'avatars'
+    AND (storage.foldername(name))[1] = auth.uid()::text
+  )
+  WITH CHECK (
+    bucket_id = 'avatars'
+    AND (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+DROP POLICY IF EXISTS "Authenticated users can delete their own avatar" ON storage.objects;
+CREATE POLICY "Authenticated users can delete their own avatar"
+  ON storage.objects
+  FOR DELETE
+  TO authenticated
+  USING (
+    bucket_id = 'avatars'
+    AND (storage.foldername(name))[1] = auth.uid()::text
+  );

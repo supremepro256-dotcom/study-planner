@@ -11,7 +11,6 @@ import {
   Moon,
   Pencil,
   Sun,
-  User as UserIcon,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { usePreferences } from '../context/preferencesStore'
@@ -20,6 +19,7 @@ import type { WebPushStatus } from '../lib/pushService'
 import { isSupabaseConfigured } from '../lib/supabase'
 import type { SurfaceMode, UserProfile } from '../types'
 import { DisplaySettingsPopover } from './DisplaySettingsPopover'
+import { UserAvatar } from './UserAvatar'
 
 interface HeaderProps {
   profile: UserProfile
@@ -70,11 +70,6 @@ export function Header({
       document.removeEventListener('keydown', handleEscape)
     }
   }, [])
-
-  const initial = (profile.display_name || profile.email || 'U')
-    .trim()
-    .charAt(0)
-    .toUpperCase()
 
   return (
     <header className="glass-header sticky top-0 z-30 safe-top">
@@ -201,9 +196,12 @@ export function Header({
               onClick={() => setMenuOpen((prev) => !prev)}
               className="flex items-center gap-1.5 rounded-full border border-[#2f3437]/12 bg-white/85 py-1 pl-1 pr-2 text-sm text-[#2f3437] transition hover:bg-white dark:border-white/12 dark:bg-white/[0.07] dark:text-[#eceeed] dark:hover:bg-white/[0.13] cursor-pointer"
             >
-              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#2e483b]/12 text-xs font-semibold text-[#2e483b] dark:bg-[#4d9a76]/25 dark:text-[#8ed6b2]">
-                {initial}
-              </span>
+              <UserAvatar
+                name={profile.display_name || profile.email}
+                avatarUrl={profile.avatar_url}
+                sizeClass="h-6 w-6"
+                textClass="text-xs"
+              />
               <span className="hidden max-w-[110px] truncate text-xs font-medium md:inline">
                 {profile.display_name}
               </span>
@@ -221,15 +219,22 @@ export function Header({
               >
                 {/* User Summary */}
                 <div className="rounded-xl bg-[#f7f6f3] px-3 py-2.5 dark:bg-white/[0.05]">
-                  <div className="flex items-center gap-2">
-                    <UserIcon className="h-4 w-4 text-[#6b6f76] dark:text-[#a4aaa7] shrink-0" />
-                    <p className="truncate text-sm font-semibold text-[#2f3437] dark:text-[#eceeed]">
-                      {profile.display_name}
-                    </p>
+                  <div className="flex items-center gap-2.5">
+                    <UserAvatar
+                      name={profile.display_name || profile.email}
+                      avatarUrl={profile.avatar_url}
+                      sizeClass="h-9 w-9"
+                      textClass="text-sm"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-semibold text-[#2f3437] dark:text-[#eceeed]">
+                        {profile.display_name}
+                      </p>
+                      <p className="truncate text-xs text-[#6b6f76] dark:text-[#989f9c]">
+                        {profile.email}
+                      </p>
+                    </div>
                   </div>
-                  <p className="mt-0.5 truncate pl-6 text-xs text-[#6b6f76] dark:text-[#989f9c]">
-                    {profile.email}
-                  </p>
                   <div className="mt-2 flex items-center justify-between border-t border-[#2f3437]/8 pt-2 text-xs dark:border-white/10">
                     <span className="text-[#6b6f76] dark:text-[#a4aaa7]">
                       Friend ID

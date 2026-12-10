@@ -38,6 +38,7 @@ import {
   toggleUserTask,
   updateProfileDisplayName,
   updateUserTask,
+  uploadUserAvatar,
 } from './lib/dataService'
 import { formatFullDate, getGreeting } from './lib/date'
 import { getSubjectDisplayName } from './lib/i18n'
@@ -55,6 +56,7 @@ import {
   unsubscribeDeviceFromWebPush,
 } from './lib/pushService'
 import {
+  type ChatAttachmentInput,
   fetchConversationMessages,
   fetchFriendRelations,
   markConversationAsRead,
@@ -82,6 +84,29 @@ import type {
 const SURFACE_MODE_KEY = 'study_planner_surface_mode_v1'
 const SOUND_ENABLED_KEY = 'study_planner_chat_sound_v1'
 const ONBOARDING_DONE_KEY = 'study_planner_onboarding_done_v1'
+
+function formatChatMessagePreview(
+  msg: Pick<
+    ChatMessage,
+    'content' | 'media_type' | 'media_url' | 'image_url' | 'file_name'
+  >,
+  dict: {
+    chatVideoSentPreview: string
+    chatAudioSentPreview: string
+    chatDocSentPreview: (name?: string | null) => string
+    chatImageSentPreview: string
+  },
+): string {
+  const trimmed = msg.content.trim()
+  if (trimmed) return trimmed
+  if (msg.media_type === 'video') return dict.chatVideoSentPreview
+  if (msg.media_type === 'audio') return dict.chatAudioSentPreview
+  if (msg.media_type === 'document') return dict.chatDocSentPreview(msg.file_name)
+  if (msg.media_type === 'image' || msg.image_url || msg.media_url) {
+    return dict.chatImageSentPreview
+  }
+  return ''
+}
 
 function hasSeenOnboardingTour(): boolean {
   try {
@@ -432,9 +457,7 @@ export function App() {
           const senderName =
             senderRelation?.friend.display_name ||
             (document.documentElement.lang === 'en' ? 'Friend' : 'เพื่อน')
-          const previewText =
-            incoming.content.trim() ||
-            (incoming.image_url ? tRef.current.chatImageSentPreview : '')
+          const previewText = formatChatMessagePreview(incoming, tRef.current)
 
           if (isViewingThisChat && !isTabBackgrounded) {
             void markConversationAsRead(userId, incoming.sender_id)
@@ -904,7 +927,8 @@ export function App() {
 
   const handleSendChatMessage = async (
     content: string,
-    imageFile?: File | null,
+    attachment?: ChatAttachmentInput | null,
+    onProgress?: (percent: number) => void,
   ) => {
     if (!profile || !activeChatFriend) return
     try {
@@ -912,13 +936,13 @@ export function App() {
         profile.id,
         activeChatFriend.id,
         content,
-        imageFile,
+        attachment,
+        onProgress,
       )
       setChatMessages((prev) =>
         prev.some((m) => m.id === sent.id) ? prev : [...prev, sent],
       )
-      const preview =
-        sent.content.trim() || (sent.image_url ? t.chatImageSentPreview : '')
+      const preview = formatChatMessagePreview(sent, t)
       setRelations((prev) =>
         prev.map((r) =>
           r.friend.id === activeChatFriend.id
@@ -944,6 +968,15 @@ export function App() {
     const saved = await updateProfileDisplayName(profile.id, nextName)
     setProfile((prev) => (prev ? { ...prev, display_name: saved } : prev))
     addToast(t.toastNameUpdated)
+  }
+
+  const handleUploadAvatar = async (file: File) => {
+    if (!profile) return
+    const nextAvatarUrl = await uploadUserAvatar(profile.id, file)
+    setProfile((prev) =>
+      prev ? { ...prev, avatar_url: nextAvatarUrl } : prev,
+    )
+    addToast(t.toastAvatarUpdated)
   }
 
   const handleInstallPwa = async () => {
@@ -1162,6 +1195,7 @@ export function App() {
         <EditProfileModal
           profile={profile}
           onSaveDisplayName={handleSaveDisplayName}
+          onUploadAvatar={handleUploadAvatar}
           onClose={() => setProfileModalOpen(false)}
         />
       )}

@@ -2,29 +2,56 @@ import {
   ArrowLeft,
   Download,
   ExternalLink,
+  FileSpreadsheet,
+  FileText,
+  Film,
   ImagePlus,
   Loader2,
   Maximize2,
   MessageCircle,
+  Mic,
+  Music,
+  Paperclip,
+  Presentation,
   Send,
   Sparkles,
+  Square,
   X,
 } from 'lucide-react'
 import { type ChangeEvent, type FormEvent, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { usePreferences } from '../context/preferencesStore'
+import {
+  ALLOWED_DOCUMENT_ACCEPT,
+  getFileExtension,
+  validateChatMediaFile,
+} from '../lib/cloudinary'
 import { formatChatDayDivider, formatChatTime, getLocalDateString } from '../lib/date'
-import type { ChatMessage, FriendProfile } from '../types'
+import type { ChatAttachmentInput } from '../lib/socialService'
+import type { ChatMediaType, ChatMessage, FriendProfile } from '../types'
+import { UserAvatar } from './UserAvatar'
 
-const MAX_IMAGE_BYTES = 50 * 1024 * 1024
-
-function formatFileSize(bytes: number): string {
+function formatFileSize(bytes?: number | null): string {
+  if (!bytes || bytes <= 0) return ''
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
-function deriveDownloadFileName(url: string, msgId: string): string {
+function formatSeconds(sec: number): string {
+  const s = Math.max(0, Math.floor(sec))
+  const m = Math.floor(s / 60)
+  const r = s % 60
+  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`
+}
+
+function deriveDownloadFileName(
+  url: string,
+  msgId: string,
+  preferredName?: string | null,
+  fallbackExt = 'png',
+): string {
+  if (preferredName?.trim()) return preferredName.trim()
   if (url.startsWith('data:image/')) {
     const mimeMatch = /^data:image\/([a-z0-9+.-]+);/i.exec(url)
     const rawExt = (mimeMatch?.[1] ?? 'png').toLowerCase()
@@ -40,11 +67,16 @@ function deriveDownloadFileName(url: string, msgId: string): string {
   } catch {
     // ignore URL parse error
   }
-  return `study-planner-photo-${msgId.slice(0, 8)}.png`
+  return `study-planner-file-${msgId.slice(0, 8)}.${fallbackExt}`
 }
 
-async function downloadOriginalImage(url: string, msgId: string): Promise<void> {
-  const filename = deriveDownloadFileName(url, msgId)
+async function downloadOriginalFile(
+  url: string,
+  msgId: string,
+  preferredName?: string | null,
+  fallbackExt = 'png',
+): Promise<void> {
+  const filename = deriveDownloadFileName(url, msgId, preferredName, fallbackExt)
   try {
     const response = await fetch(url)
     if (!response.ok) throw new Error('Download failed')
@@ -58,7 +90,6 @@ async function downloadOriginalImage(url: string, msgId: string): Promise<void> 
     document.body.removeChild(link)
     window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500)
   } catch {
-    // Fallback for cross-origin URLs without CORS download permission
     const link = document.createElement('a')
     link.href = url
     link.download = filename
@@ -70,13 +101,66 @@ async function downloadOriginalImage(url: string, msgId: string): Promise<void> 
   }
 }
 
+function getDocumentVisual(fileName?: string | null) {
+  const ext = getFileExtension(fileName ?? '')
+  if (ext === 'pdf') {
+    return {
+      label: 'PDF',
+      Icon: FileText,
+      badgeClass:
+        'bg-red-500/15 text-red-700 dark:bg-red-500/25 dark:text-red-300',
+    }
+  }
+  if (ext === 'doc' || ext === 'docx') {
+    return {
+      label: ext.toUpperCase(),
+      Icon: FileText,
+      badgeClass:
+        'bg-blue-500/15 text-blue-700 dark:bg-blue-500/25 dark:text-blue-300',
+    }
+  }
+  if (ext === 'xls' || ext === 'xlsx') {
+    return {
+      label: ext.toUpperCase(),
+      Icon: FileSpreadsheet,
+      badgeClass:
+        'bg-emerald-600/15 text-emerald-700 dark:bg-emerald-500/25 dark:text-emerald-300',
+    }
+  }
+  if (ext === 'ppt' || ext === 'pptx') {
+    return {
+      label: ext.toUpperCase(),
+      Icon: Presentation,
+      badgeClass:
+        'bg-orange-500/15 text-orange-700 dark:bg-orange-500/25 dark:text-orange-300',
+    }
+  }
+  return {
+    label: ext ? ext.toUpperCase() : 'FILE',
+    Icon: FileText,
+    badgeClass:
+      'bg-slate-500/15 text-slate-700 dark:bg-white/15 dark:text-neutral-200',
+  }
+}
+
+interface PendingMediaState {
+  file: File
+  mediaType: ChatMediaType
+  previewUrl: string | null
+  durationSeconds?: number
+}
+
 interface LineChatViewProps {
   currentUserId: string
   friend: FriendProfile
   messages: ChatMessage[]
   isLoading: boolean
   onBack: () => void
-  onSendMessage: (content: string, imageFile?: File | null) => Promise<void>
+  onSendMessage: (
+    content: string,
+    attachment?: ChatAttachmentInput | null,
+    onProgress?: (percent: number) => void,
+  ) => Promise<void>
 }
 
 export function LineChatView({
@@ -89,32 +173,75 @@ export function LineChatView({
 }: LineChatViewProps) {
   const { lang, t } = usePreferences()
   const [draft, setDraft] = useState('')
-  const [pendingFile, setPendingFile] = useState<File | null>(null)
-  const [pendingPreviewUrl, setPendingPreviewUrl] = useState<string | null>(null)
+  const [pendingMedia, setPendingMedia] = useState<PendingMediaState | null>(null)
+  const [mediaMenuOpen, setMediaMenuOpen] = useState(false)
   const [uploadError, setUploadError] = useState<string | null>(null)
+  const [uploadProgress, setUploadProgress] = useState(0)
   const [isSending, setIsSending] = useState(false)
+  const [isRecording, setIsRecording] = useState(false)
+  const [recordSeconds, setRecordSeconds] = useState(0)
   const [lightboxImage, setLightboxImage] = useState<{
     url: string
     msgId: string
+    fileName?: string | null
     caption?: string
   } | null>(null)
   const [isDownloading, setIsDownloading] = useState(false)
 
   const scrollEndRef = useRef<HTMLDivElement>(null)
-  const fileInputRef = useRef<HTMLInputElement>(null)
+  const imageInputRef = useRef<HTMLInputElement>(null)
+  const videoInputRef = useRef<HTMLInputElement>(null)
+  const audioInputRef = useRef<HTMLInputElement>(null)
+  const docInputRef = useRef<HTMLInputElement>(null)
+  const mediaMenuRef = useRef<HTMLDivElement>(null)
+
+  // Voice Note MediaRecorder refs
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
+  const mediaStreamRef = useRef<MediaStream | null>(null)
+  const audioChunksRef = useRef<Blob[]>([])
+  const recordTimerRef = useRef<number | null>(null)
+  const recordCancelledRef = useRef(false)
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages.length, friend.id])
 
-  // Clean up object URL whenever pending preview changes or unmounts
+  // Revoke pending object URL when cleared or unmounted
   useEffect(() => {
+    const url = pendingMedia?.previewUrl
     return () => {
-      if (pendingPreviewUrl) {
-        URL.revokeObjectURL(pendingPreviewUrl)
+      if (url) URL.revokeObjectURL(url)
+    }
+  }, [pendingMedia?.previewUrl])
+
+  // Close media menu on outside click
+  useEffect(() => {
+    if (!mediaMenuOpen) return
+    const handleClickOutside = (event: MouseEvent) => {
+      if (
+        mediaMenuRef.current &&
+        !mediaMenuRef.current.contains(event.target as Node)
+      ) {
+        setMediaMenuOpen(false)
       }
     }
-  }, [pendingPreviewUrl])
+    document.addEventListener('mousedown', handleClickOutside)
+    return () => document.removeEventListener('mousedown', handleClickOutside)
+  }, [mediaMenuOpen])
+
+  // Cleanup microphone & recorder on unmount
+  useEffect(() => {
+    return () => {
+      if (recordTimerRef.current !== null) {
+        window.clearInterval(recordTimerRef.current)
+      }
+      if (mediaRecorderRef.current?.state === 'recording') {
+        recordCancelledRef.current = true
+        mediaRecorderRef.current.stop()
+      }
+      mediaStreamRef.current?.getTracks().forEach((track) => track.stop())
+    }
+  }, [])
 
   // Close Lightbox on Escape before FriendsChatDrawer Escape listener runs
   useEffect(() => {
@@ -132,71 +259,260 @@ export function LineChatView({
     }
   }, [lightboxImage])
 
-  const clearPendingFile = () => {
-    setPendingFile(null)
-    setPendingPreviewUrl(null)
-    setUploadError(null)
-    if (fileInputRef.current) {
-      fileInputRef.current.value = ''
-    }
+  const resetInputs = () => {
+    if (imageInputRef.current) imageInputRef.current.value = ''
+    if (videoInputRef.current) videoInputRef.current.value = ''
+    if (audioInputRef.current) audioInputRef.current.value = ''
+    if (docInputRef.current) docInputRef.current.value = ''
   }
 
-  const handleSelectImage = (event: ChangeEvent<HTMLInputElement>) => {
+  const clearPendingMedia = () => {
+    setPendingMedia(null)
     setUploadError(null)
+    setUploadProgress(0)
+    resetInputs()
+  }
+
+  const handleSelectFile = async (
+    event: ChangeEvent<HTMLInputElement>,
+    mediaType: ChatMediaType,
+  ) => {
+    setUploadError(null)
+    setMediaMenuOpen(false)
     const file = event.target.files?.[0]
+    event.target.value = ''
     if (!file) return
 
-    if (!file.type.startsWith('image/')) {
-      setUploadError(t.chatImageInvalidType)
-      event.target.value = ''
-      return
-    }
-    if (file.size > MAX_IMAGE_BYTES) {
-      setUploadError(t.chatImageTooLarge)
-      event.target.value = ''
-      return
+    const validation = await validateChatMediaFile(file, mediaType)
+    if (!validation.valid) {
+      switch (validation.errorCode) {
+        case 'INVALID_IMAGE':
+          setUploadError(t.chatImageInvalidType)
+          return
+        case 'IMAGE_TOO_LARGE':
+          setUploadError(t.chatImageTooLarge)
+          return
+        case 'INVALID_VIDEO':
+          setUploadError(t.chatMediaVideoInvalid)
+          return
+        case 'VIDEO_TOO_LARGE':
+          setUploadError(t.chatMediaVideoTooLarge)
+          return
+        case 'VIDEO_TOO_LONG':
+          setUploadError(
+            t.chatMediaVideoTooLong(validation.durationSeconds ?? 61),
+          )
+          return
+        case 'VIDEO_UNREADABLE':
+          setUploadError(t.chatMediaVideoUnreadable)
+          return
+        case 'INVALID_AUDIO':
+          setUploadError(t.chatMediaAudioInvalid)
+          return
+        case 'AUDIO_TOO_LARGE':
+          setUploadError(t.chatMediaAudioTooLarge)
+          return
+        case 'INVALID_DOCUMENT':
+          setUploadError(t.chatMediaDocInvalid)
+          return
+        case 'DOCUMENT_TOO_LARGE':
+          setUploadError(t.chatMediaDocTooLarge)
+          return
+        default:
+          return
+      }
     }
 
-    setPendingFile(file)
-    setPendingPreviewUrl(URL.createObjectURL(file))
+    const previewUrl =
+      mediaType === 'image' || mediaType === 'video' || mediaType === 'audio'
+        ? URL.createObjectURL(file)
+        : null
+
+    setPendingMedia({
+      file,
+      mediaType,
+      previewUrl,
+      durationSeconds: validation.durationSeconds,
+    })
+  }
+
+  const sendPayload = async (
+    text: string,
+    attachment: ChatAttachmentInput | null,
+  ) => {
+    setUploadError(null)
+    setUploadProgress(0)
+    setIsSending(true)
+    try {
+      await onSendMessage(text, attachment, (pct) => setUploadProgress(pct))
+      clearPendingMedia()
+    } catch (err) {
+      setUploadError(
+        err instanceof Error ? err.message : 'ไม่สามารถส่งข้อความหรือไฟล์ได้',
+      )
+      throw err
+    } finally {
+      setIsSending(false)
+      setUploadProgress(0)
+    }
   }
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault()
     const clean = draft.trim()
-    const fileToSend = pendingFile
-    if ((!clean && !fileToSend) || isSending) return
+    const attachmentToSend: ChatAttachmentInput | null = pendingMedia
+      ? { file: pendingMedia.file, mediaType: pendingMedia.mediaType }
+      : null
+    if ((!clean && !attachmentToSend) || isSending) return
 
-    setUploadError(null)
-    setIsSending(true)
     setDraft('')
     try {
-      await onSendMessage(clean, fileToSend)
-      clearPendingFile()
+      await sendPayload(clean, attachmentToSend)
     } catch {
-      // Restore draft if sending failed
       setDraft(clean)
-    } finally {
-      setIsSending(false)
     }
   }
 
-  const handleDownload = async (url: string, msgId: string) => {
+  // Voice Note Recording (🎤)
+  const stopMicTracks = () => {
+    if (recordTimerRef.current !== null) {
+      window.clearInterval(recordTimerRef.current)
+      recordTimerRef.current = null
+    }
+    mediaStreamRef.current?.getTracks().forEach((track) => track.stop())
+    mediaStreamRef.current = null
+  }
+
+  const handleStartRecording = async () => {
+    if (isRecording || isSending) return
+    setUploadError(null)
+    setMediaMenuOpen(false)
+
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      setUploadError(t.chatVoiceUnsupported)
+      return
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      mediaStreamRef.current = stream
+      audioChunksRef.current = []
+      recordCancelledRef.current = false
+
+      const preferredTypes = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/mp4',
+        'audio/ogg;codecs=opus',
+      ]
+      const chosenType = preferredTypes.find(
+        (type) =>
+          typeof MediaRecorder.isTypeSupported === 'function' &&
+          MediaRecorder.isTypeSupported(type),
+      )
+
+      const recorder = chosenType
+        ? new MediaRecorder(stream, { mimeType: chosenType })
+        : new MediaRecorder(stream)
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          audioChunksRef.current.push(ev.data)
+        }
+      }
+
+      recorder.onstop = () => {
+        stopMicTracks()
+        setIsRecording(false)
+        setRecordSeconds(0)
+
+        if (recordCancelledRef.current || audioChunksRef.current.length === 0) {
+          audioChunksRef.current = []
+          return
+        }
+
+        const mimeType = recorder.mimeType || chosenType || 'audio/webm'
+        const ext = mimeType.includes('mp4')
+          ? 'm4a'
+          : mimeType.includes('ogg')
+            ? 'ogg'
+            : 'webm'
+        const blob = new Blob(audioChunksRef.current, { type: mimeType })
+        audioChunksRef.current = []
+
+        const voiceFile = new File(
+          [blob],
+          `voice-note-${Date.now()}.${ext}`,
+          { type: mimeType },
+        )
+
+        void sendPayload('', { file: voiceFile, mediaType: 'audio' }).catch(
+          () => {
+            // error banner already shown by sendPayload
+          },
+        )
+      }
+
+      mediaRecorderRef.current = recorder
+      recorder.start()
+      setIsRecording(true)
+      setRecordSeconds(0)
+
+      const startedAt = Date.now()
+      recordTimerRef.current = window.setInterval(() => {
+        setRecordSeconds(Math.floor((Date.now() - startedAt) / 1000))
+      }, 300)
+    } catch {
+      stopMicTracks()
+      setIsRecording(false)
+      setUploadError(t.chatVoicePermissionDenied)
+    }
+  }
+
+  const handleStopAndSendRecording = () => {
+    if (!mediaRecorderRef.current || mediaRecorderRef.current.state !== 'recording') {
+      return
+    }
+    recordCancelledRef.current = false
+    mediaRecorderRef.current.stop()
+  }
+
+  const handleCancelRecording = () => {
+    recordCancelledRef.current = true
+    if (mediaRecorderRef.current?.state === 'recording') {
+      mediaRecorderRef.current.stop()
+    } else {
+      stopMicTracks()
+      setIsRecording(false)
+      setRecordSeconds(0)
+    }
+  }
+
+  const handleDownload = async (
+    url: string,
+    msgId: string,
+    fileName?: string | null,
+    fallbackExt = 'png',
+  ) => {
     if (isDownloading) return
     setIsDownloading(true)
     try {
-      await downloadOriginalImage(url, msgId)
+      await downloadOriginalFile(url, msgId, fileName, fallbackExt)
     } finally {
       setIsDownloading(false)
     }
   }
 
-  const friendInitial = (friend.display_name || 'F').trim().charAt(0).toUpperCase()
-  const canSend = (Boolean(draft.trim()) || Boolean(pendingFile)) && !isSending
+  const canSend =
+    (Boolean(draft.trim()) || Boolean(pendingMedia)) && !isSending && !isRecording
 
   return (
     <div className="flex h-full flex-col">
-      {/* LINE-style Chat Header */}
+      {/* LINE-style Chat Header with Friend Avatar */}
       <div className="flex items-center justify-between gap-2 border-b border-[#2f3437]/10 bg-white/95 px-3 py-3 dark:border-white/10 dark:bg-[#191f1d]/95">
         <div className="flex min-w-0 items-center gap-2.5">
           <button
@@ -209,9 +525,12 @@ export function LineChatView({
             <ArrowLeft className="h-4 w-4" />
           </button>
 
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#2e483b]/15 text-sm font-semibold text-[#2e483b] dark:bg-[#4d9a76]/25 dark:text-[#86d1ab]">
-            {friendInitial}
-          </div>
+          <UserAvatar
+            name={friend.display_name}
+            avatarUrl={friend.avatar_url}
+            sizeClass="h-9 w-9"
+            textClass="text-sm"
+          />
 
           <div className="min-w-0">
             <h3 className="truncate text-sm font-semibold text-[#2f3437] dark:text-[#eceeed]">
@@ -266,13 +585,21 @@ export function LineChatView({
                 (!prevMsg ||
                   prevMsg.sender_id !== msg.sender_id ||
                   showDateDivider)
-              const hasImage = Boolean(msg.image_url)
+
+              const mediaUrl = msg.media_url || msg.image_url || null
+              const mediaType: ChatMediaType | null =
+                msg.media_type ?? (msg.image_url ? 'image' : null)
+              const hasMedia = Boolean(mediaUrl && mediaType)
               const hasText = Boolean(msg.content?.trim())
 
               const renderBubbleContent = () => (
-                <div className={hasText && hasImage ? 'space-y-1.5' : ''}>
-                  {hasImage && msg.image_url && (
-                    <div className="group/img relative overflow-hidden rounded-xl">
+                <div className={hasText && hasMedia ? 'space-y-1.5' : ''}>
+                  {/* 1. Image Bubble (Full-Resolution + Lightbox + Download) */}
+                  {hasMedia && mediaUrl && mediaType === 'image' && (
+                    <div
+                      data-testid="chat-image-bubble"
+                      className="group/img relative min-h-[84px] min-w-[140px] overflow-hidden rounded-xl bg-black/10"
+                    >
                       <button
                         type="button"
                         data-testid="chat-image-preview-btn"
@@ -280,18 +607,19 @@ export function LineChatView({
                         title={t.chatImageViewFull}
                         onClick={() =>
                           setLightboxImage({
-                            url: msg.image_url!,
+                            url: mediaUrl,
                             msgId: msg.id,
+                            fileName: msg.file_name,
                             caption: hasText ? msg.content : undefined,
                           })
                         }
-                        className="relative block w-full cursor-zoom-in overflow-hidden leading-none focus:outline-none"
+                        className="relative flex min-h-[84px] min-w-[140px] w-full cursor-zoom-in items-center justify-center overflow-hidden leading-none focus:outline-none"
                       >
                         <img
-                          src={msg.image_url}
+                          src={mediaUrl}
                           alt={hasText ? msg.content : t.chatImageAlt}
                           loading="lazy"
-                          className="block max-h-64 w-full max-w-[260px] rounded-xl object-cover transition-transform duration-200 group-hover/img:scale-[1.02]"
+                          className="block min-h-[84px] max-h-64 min-w-[140px] w-full max-w-[260px] rounded-xl object-cover transition-transform duration-200 group-hover/img:scale-[1.02]"
                         />
                         <span
                           aria-hidden="true"
@@ -301,13 +629,19 @@ export function LineChatView({
                         </span>
                       </button>
 
-                      {/* Original File Direct Download Button */}
                       <button
                         type="button"
                         data-testid="chat-image-download-btn"
                         title={t.chatImageDownloadOriginal}
                         aria-label={t.chatImageDownloadOriginal}
-                        onClick={() => void handleDownload(msg.image_url!, msg.id)}
+                        onClick={() =>
+                          void handleDownload(
+                            mediaUrl,
+                            msg.id,
+                            msg.file_name,
+                            'png',
+                          )
+                        }
                         className="absolute right-1.5 top-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-xs transition hover:bg-black/75 cursor-pointer"
                       >
                         <Download className="h-3.5 w-3.5" />
@@ -315,8 +649,153 @@ export function LineChatView({
                     </div>
                   )}
 
+                  {/* 2. Video Bubble (Up to 4K, <= 60s, Inline Player + Download) */}
+                  {hasMedia && mediaUrl && mediaType === 'video' && (
+                    <div
+                      data-testid="chat-video-bubble"
+                      className="overflow-hidden rounded-xl bg-black/90"
+                    >
+                      <video
+                        src={mediaUrl}
+                        controls
+                        playsInline
+                        preload="metadata"
+                        className="block max-h-64 w-full max-w-[270px] rounded-t-xl bg-black"
+                      />
+                      <div className="flex items-center justify-between gap-2 bg-black/75 px-2.5 py-1.5 text-[11px] text-white/90">
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <Film className="h-3 w-3 shrink-0 text-emerald-300" />
+                          <span className="truncate">
+                            {msg.file_name || t.chatMediaVideoBadge}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          title={t.chatImageDownloadOriginal}
+                          aria-label={t.chatImageDownloadOriginal}
+                          onClick={() =>
+                            void handleDownload(
+                              mediaUrl,
+                              msg.id,
+                              msg.file_name,
+                              'mp4',
+                            )
+                          }
+                          className="shrink-0 rounded-md p-1 text-white/90 transition hover:bg-white/15 cursor-pointer"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 3. Audio / Voice Note Bubble (Inline Audio Player) */}
+                  {hasMedia && mediaUrl && mediaType === 'audio' && (
+                    <div
+                      data-testid="chat-audio-bubble"
+                      className="min-w-[225px] max-w-[275px] rounded-xl bg-black/[0.06] p-2 dark:bg-black/25"
+                    >
+                      <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px]">
+                        <span className="flex min-w-0 items-center gap-1.5 font-medium">
+                          <Mic className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">
+                            {msg.file_name || t.chatMediaAudioBadge}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          title={t.chatImageDownloadOriginal}
+                          aria-label={t.chatImageDownloadOriginal}
+                          onClick={() =>
+                            void handleDownload(
+                              mediaUrl,
+                              msg.id,
+                              msg.file_name,
+                              'webm',
+                            )
+                          }
+                          className="shrink-0 rounded-md p-1 opacity-75 transition hover:bg-black/10 hover:opacity-100 cursor-pointer"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <audio
+                        src={mediaUrl}
+                        controls
+                        preload="metadata"
+                        className="h-9 w-full"
+                      />
+                    </div>
+                  )}
+
+                  {/* 4. Document Card Bubble (PDF / Word / Excel / PowerPoint) */}
+                  {hasMedia && mediaUrl && mediaType === 'document' && (() => {
+                    const docVis = getDocumentVisual(msg.file_name)
+                    const DocIcon = docVis.Icon
+                    return (
+                      <div
+                        data-testid="chat-document-card"
+                        className="min-w-[220px] max-w-[275px] rounded-xl border border-black/10 bg-white/85 p-2.5 text-[#1e2326] shadow-2xs dark:border-white/12 dark:bg-[#19201d] dark:text-[#eceeed]"
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <span
+                            className={`flex h-10 w-10 shrink-0 flex-col items-center justify-center rounded-xl ${docVis.badgeClass}`}
+                          >
+                            <DocIcon className="h-4 w-4" />
+                            <span className="mt-0.5 text-[8px] font-bold leading-none">
+                              {docVis.label}
+                            </span>
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p
+                              title={msg.file_name || t.chatMediaDocBadge}
+                              className="truncate text-xs font-semibold"
+                            >
+                              {msg.file_name || t.chatMediaDocBadge}
+                            </p>
+                            <p className="mt-0.5 text-[10.5px] text-[#6b6f76] dark:text-neutral-400 tabular-nums">
+                              {docVis.label}
+                              {msg.file_size
+                                ? ` • ${formatFileSize(msg.file_size)}`
+                                : ''}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="mt-2 flex items-center gap-1.5 border-t border-black/8 pt-2 dark:border-white/10">
+                          <button
+                            type="button"
+                            data-testid="chat-doc-download-btn"
+                            onClick={() =>
+                              void handleDownload(
+                                mediaUrl,
+                                msg.id,
+                                msg.file_name,
+                                getFileExtension(msg.file_name ?? '') || 'pdf',
+                              )
+                            }
+                            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#2e483b] px-2.5 py-1.5 text-[11px] font-medium text-white transition hover:bg-[#243a2f] dark:bg-[#3f765b] dark:hover:bg-[#34644d] cursor-pointer"
+                          >
+                            <Download className="h-3 w-3" />
+                            <span>{t.chatMediaOpenOrDownload}</span>
+                          </button>
+                          <a
+                            href={mediaUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={t.chatImageOpenNewTab}
+                            aria-label={t.chatImageOpenNewTab}
+                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-black/10 text-[#52565c] transition hover:bg-black/5 dark:border-white/12 dark:text-neutral-300 dark:hover:bg-white/10"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </a>
+                        </div>
+                      </div>
+                    )
+                  })()}
+
                   {hasText && (
-                    <div className={hasImage ? 'px-1.5 pb-0.5 pt-0.5' : ''}>
+                    <div className={hasMedia ? 'px-1.5 pb-0.5 pt-0.5' : ''}>
                       {msg.content}
                     </div>
                   )}
@@ -348,8 +827,8 @@ export function LineChatView({
                         <span>{formatChatTime(msg.created_at)}</span>
                       </div>
                       <div
-                        className={`max-w-[78%] break-words rounded-2xl rounded-tr-[4px] bg-[#9FE870] text-sm leading-relaxed text-[#1B2B1E] shadow-xs dark:bg-[#2B7A4F] dark:text-white ${
-                          hasImage ? 'p-1.5' : 'px-3.5 py-2'
+                        className={`max-w-[80%] break-words rounded-2xl rounded-tr-[4px] bg-[#9FE870] text-sm leading-relaxed text-[#1B2B1E] shadow-xs dark:bg-[#2B7A4F] dark:text-white ${
+                          hasMedia ? 'p-1.5' : 'px-3.5 py-2'
                         }`}
                       >
                         {renderBubbleContent()}
@@ -363,14 +842,18 @@ export function LineChatView({
                     >
                       <div className="w-7 shrink-0 self-start">
                         {showFriendAvatar && (
-                          <div className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-xs font-semibold text-[#2e483b] shadow-2xs dark:bg-[#242c29] dark:text-[#86d1ab]">
-                            {friendInitial}
-                          </div>
+                          <UserAvatar
+                            name={friend.display_name}
+                            avatarUrl={friend.avatar_url}
+                            sizeClass="h-7 w-7 shadow-2xs"
+                            textClass="text-xs"
+                            fallbackClass="bg-white text-[#2e483b] dark:bg-[#242c29] dark:text-[#86d1ab]"
+                          />
                         )}
                       </div>
                       <div
-                        className={`max-w-[78%] break-words rounded-2xl rounded-tl-[4px] bg-white text-sm leading-relaxed text-[#2f3437] shadow-xs dark:bg-[#232a27] dark:text-[#eceeed] ${
-                          hasImage ? 'p-1.5' : 'px-3.5 py-2'
+                        className={`max-w-[80%] break-words rounded-2xl rounded-tl-[4px] bg-white text-sm leading-relaxed text-[#2f3437] shadow-xs dark:bg-[#232a27] dark:text-[#eceeed] ${
+                          hasMedia ? 'p-1.5' : 'px-3.5 py-2'
                         }`}
                       >
                         {renderBubbleContent()}
@@ -388,9 +871,10 @@ export function LineChatView({
         )}
       </div>
 
-      {/* Validation Error Banner */}
+      {/* Validation / Upload Error Banner */}
       {uploadError && (
         <div
+          id="chat-media-error-banner"
           role="alert"
           className="flex items-center justify-between gap-2 border-t border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300"
         >
@@ -406,71 +890,184 @@ export function LineChatView({
         </div>
       )}
 
-      {/* Pending Original-Quality Image Preview Strip */}
-      {pendingFile && pendingPreviewUrl && (
+      {/* Live Voice Recording Bar */}
+      {isRecording && (
         <div
-          id="chat-pending-image-bar"
-          className="flex items-center gap-3 border-t border-[#2f3437]/10 bg-[#f7f9f8] px-3 py-2.5 dark:border-white/10 dark:bg-[#161c1a]"
+          id="chat-voice-recording-bar"
+          className="flex items-center justify-between gap-2 border-t border-red-200/80 bg-red-50/95 px-3 py-2.5 dark:border-red-500/30 dark:bg-red-500/15"
         >
-          <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-[#2f3437]/12 bg-black/5 dark:border-white/15">
-            <img
-              src={pendingPreviewUrl}
-              alt={pendingFile.name}
-              className="h-full w-full object-cover"
-            />
+          <div className="flex items-center gap-2 text-xs font-semibold text-red-700 dark:text-red-300">
+            <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-500" />
+            <span>{t.chatVoiceRecordingLabel}</span>
+            <span className="font-mono tabular-nums">
+              {formatSeconds(recordSeconds)}
+            </span>
           </div>
-
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600/12 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:bg-emerald-400/20 dark:text-emerald-300">
-                <Sparkles className="h-2.5 w-2.5" />
-                {t.chatOriginalQualityBadge}
-              </span>
-            </div>
-            <p className="mt-0.5 truncate text-xs font-medium text-[#2f3437] dark:text-[#eceeed]">
-              {isSending ? t.chatUploadingImage : pendingFile.name}
-            </p>
-            <p className="text-[10.5px] text-[#6b6f76] dark:text-[#989f9c] tabular-nums">
-              {formatFileSize(pendingFile.size)}
-            </p>
+          <div className="flex items-center gap-1.5">
+            <button
+              id="chat-voice-cancel-btn"
+              type="button"
+              onClick={handleCancelRecording}
+              className="rounded-lg border border-red-300/70 bg-white/80 px-2.5 py-1 text-xs font-medium text-red-700 transition hover:bg-white dark:border-red-400/30 dark:bg-black/25 dark:text-red-300 cursor-pointer"
+            >
+              {t.chatVoiceCancel}
+            </button>
+            <button
+              id="chat-voice-stop-btn"
+              type="button"
+              onClick={handleStopAndSendRecording}
+              className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-3 py-1 text-xs font-semibold text-white transition hover:bg-red-700 cursor-pointer"
+            >
+              <Square className="h-3 w-3 fill-current" />
+              <span>{t.chatVoiceStopSend}</span>
+            </button>
           </div>
-
-          <button
-            id="chat-remove-pending-image-btn"
-            type="button"
-            disabled={isSending}
-            onClick={clearPendingFile}
-            aria-label={t.chatRemovePendingImage}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[#6b6f76] transition hover:bg-black/8 hover:text-[#1e2326] disabled:opacity-40 dark:text-neutral-400 dark:hover:bg-white/10 dark:hover:text-white cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
         </div>
       )}
 
-      {/* Bottom LINE-style Message Composer with Original Image Upload Button */}
+      {/* Pending Media / Document Preview Strip */}
+      {pendingMedia && !isRecording && (
+        <div
+          id="chat-pending-image-bar"
+          className="border-t border-[#2f3437]/10 bg-[#f7f9f8] px-3 py-2.5 dark:border-white/10 dark:bg-[#161c1a]"
+        >
+          <div className="flex items-center gap-3">
+            {pendingMedia.mediaType === 'image' && pendingMedia.previewUrl ? (
+              <div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-[#2f3437]/12 bg-black/5 dark:border-white/15">
+                <img
+                  src={pendingMedia.previewUrl}
+                  alt={pendingMedia.file.name}
+                  className="h-full w-full object-cover"
+                />
+              </div>
+            ) : pendingMedia.mediaType === 'video' && pendingMedia.previewUrl ? (
+              <div className="relative h-12 w-16 shrink-0 overflow-hidden rounded-xl border border-[#2f3437]/12 bg-black dark:border-white/15">
+                <video
+                  src={pendingMedia.previewUrl}
+                  muted
+                  preload="metadata"
+                  className="h-full w-full object-cover"
+                />
+                {pendingMedia.durationSeconds !== undefined && (
+                  <span className="absolute bottom-0.5 right-0.5 rounded bg-black/75 px-1 text-[9px] font-semibold text-white tabular-nums">
+                    {formatSeconds(pendingMedia.durationSeconds)}
+                  </span>
+                )}
+              </div>
+            ) : pendingMedia.mediaType === 'audio' ? (
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-600/12 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300">
+                <Music className="h-5 w-5" />
+              </span>
+            ) : (() => {
+              const docVis = getDocumentVisual(pendingMedia.file.name)
+              const DocIcon = docVis.Icon
+              return (
+                <span
+                  className={`flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-xl ${docVis.badgeClass}`}
+                >
+                  <DocIcon className="h-4 w-4" />
+                  <span className="mt-0.5 text-[8px] font-bold leading-none">
+                    {docVis.label}
+                  </span>
+                </span>
+              )
+            })()}
+
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600/12 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:bg-emerald-400/20 dark:text-emerald-300">
+                  <Sparkles className="h-2.5 w-2.5" />
+                  {pendingMedia.mediaType === 'image'
+                    ? t.chatOriginalQualityBadge
+                    : pendingMedia.mediaType === 'video'
+                      ? t.chatMediaVideoBadge
+                      : pendingMedia.mediaType === 'audio'
+                        ? t.chatMediaAudioBadge
+                        : t.chatMediaDocBadge}
+                </span>
+              </div>
+              <p className="mt-0.5 truncate text-xs font-medium text-[#2f3437] dark:text-[#eceeed]">
+                {isSending
+                  ? t.chatUploadingMedia(uploadProgress)
+                  : pendingMedia.file.name}
+              </p>
+              <p className="text-[10.5px] text-[#6b6f76] dark:text-[#989f9c] tabular-nums">
+                {formatFileSize(pendingMedia.file.size)}
+              </p>
+            </div>
+
+            <button
+              id="chat-remove-pending-image-btn"
+              type="button"
+              disabled={isSending}
+              onClick={clearPendingMedia}
+              aria-label={t.chatRemovePendingImage}
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[#6b6f76] transition hover:bg-black/8 hover:text-[#1e2326] disabled:opacity-40 dark:text-neutral-400 dark:hover:bg-white/10 dark:hover:text-white cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {isSending && uploadProgress > 0 && (
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+              <div
+                className="h-full rounded-full bg-[#2e483b] transition-all duration-150 dark:bg-[#5cb58a]"
+                style={{ width: `${uploadProgress}%` }}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Bottom LINE-style Message Composer: Image + Video/Audio/Doc Menu + Mic + Input + Send */}
       <form
         onSubmit={handleSubmit}
-        className="flex items-center gap-2 border-t border-[#2f3437]/10 bg-white px-3 py-2.5 dark:border-white/10 dark:bg-[#191f1d] safe-bottom"
+        className="flex items-center gap-1.5 border-t border-[#2f3437]/10 bg-white px-2.5 py-2.5 dark:border-white/10 dark:bg-[#191f1d] sm:gap-2 sm:px-3 safe-bottom"
       >
+        {/* Hidden File Inputs for all 4 types */}
         <input
-          ref={fileInputRef}
+          ref={imageInputRef}
           id="chat-image-input"
           type="file"
           accept="image/*"
-          onChange={handleSelectImage}
+          onChange={(e) => void handleSelectFile(e, 'image')}
+          className="hidden"
+        />
+        <input
+          ref={videoInputRef}
+          id="chat-video-input"
+          type="file"
+          accept="video/*"
+          onChange={(e) => void handleSelectFile(e, 'video')}
+          className="hidden"
+        />
+        <input
+          ref={audioInputRef}
+          id="chat-audio-input"
+          type="file"
+          accept="audio/*"
+          onChange={(e) => void handleSelectFile(e, 'audio')}
+          className="hidden"
+        />
+        <input
+          ref={docInputRef}
+          id="chat-doc-input"
+          type="file"
+          accept={ALLOWED_DOCUMENT_ACCEPT}
+          onChange={(e) => void handleSelectFile(e, 'document')}
           className="hidden"
         />
 
+        {/* 1. Original-Quality Image Picker Button */}
         <button
           id="chat-image-upload-btn"
           type="button"
-          disabled={isSending}
-          onClick={() => fileInputRef.current?.click()}
+          disabled={isSending || isRecording}
+          onClick={() => imageInputRef.current?.click()}
           title={t.chatAttachImageTitle}
           aria-label={t.chatAttachImageAria}
           className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition cursor-pointer disabled:opacity-45 ${
-            pendingFile
+            pendingMedia?.mediaType === 'image'
               ? 'border-[#2e483b]/35 bg-[#eef3f0] text-[#2e483b] dark:border-[#5cb58a]/40 dark:bg-[#4d9a76]/20 dark:text-[#86d1ab]'
               : 'border-[#2f3437]/12 bg-[#f5f6f7] text-[#52565c] hover:bg-[#e9ecef] hover:text-[#1e2326] dark:border-white/12 dark:bg-white/[0.06] dark:text-[#b4bab7] dark:hover:bg-white/[0.12] dark:hover:text-white'
           }`}
@@ -478,20 +1075,147 @@ export function LineChatView({
           <ImagePlus className="h-4 w-4" />
         </button>
 
+        {/* 2. Video / Audio / Document Attachment Popover Button */}
+        <div className="relative shrink-0" ref={mediaMenuRef}>
+          <button
+            id="chat-media-menu-btn"
+            type="button"
+            disabled={isSending || isRecording}
+            aria-expanded={mediaMenuOpen}
+            aria-haspopup="menu"
+            onClick={() => setMediaMenuOpen((prev) => !prev)}
+            title={t.chatAttachMediaTitle}
+            aria-label={t.chatAttachMediaAria}
+            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition cursor-pointer disabled:opacity-45 ${
+              mediaMenuOpen ||
+              (pendingMedia && pendingMedia.mediaType !== 'image')
+                ? 'border-[#2e483b]/35 bg-[#eef3f0] text-[#2e483b] dark:border-[#5cb58a]/40 dark:bg-[#4d9a76]/20 dark:text-[#86d1ab]'
+                : 'border-[#2f3437]/12 bg-[#f5f6f7] text-[#52565c] hover:bg-[#e9ecef] hover:text-[#1e2326] dark:border-white/12 dark:bg-white/[0.06] dark:text-[#b4bab7] dark:hover:bg-white/[0.12] dark:hover:text-white'
+            }`}
+          >
+            <Paperclip className="h-4 w-4" />
+          </button>
+
+          {mediaMenuOpen && (
+            <div
+              id="chat-media-menu"
+              role="menu"
+              className="animate-modal-in absolute bottom-11 left-0 z-40 w-64 origin-bottom-left rounded-2xl border border-[#2f3437]/12 bg-white/98 p-1.5 shadow-xl backdrop-blur-xl dark:border-white/14 dark:bg-[#1a1f1e]/98"
+            >
+              <button
+                id="chat-pick-video-btn"
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMediaMenuOpen(false)
+                  videoInputRef.current?.click()
+                }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition hover:bg-[#f5f6f7] dark:hover:bg-white/[0.07] cursor-pointer"
+              >
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-purple-500/12 text-purple-700 dark:bg-purple-400/20 dark:text-purple-300">
+                  <Film className="h-4 w-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[#1e2326] dark:text-neutral-100">
+                    {t.chatMenuVideoTitle}
+                  </p>
+                  <p className="text-[10.5px] text-[#6b6f76] dark:text-neutral-400">
+                    {t.chatMenuVideoSub}
+                  </p>
+                </div>
+              </button>
+
+              <button
+                id="chat-pick-audio-btn"
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMediaMenuOpen(false)
+                  audioInputRef.current?.click()
+                }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition hover:bg-[#f5f6f7] dark:hover:bg-white/[0.07] cursor-pointer"
+              >
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-600/12 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300">
+                  <Music className="h-4 w-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[#1e2326] dark:text-neutral-100">
+                    {t.chatMenuAudioTitle}
+                  </p>
+                  <p className="text-[10.5px] text-[#6b6f76] dark:text-neutral-400">
+                    {t.chatMenuAudioSub}
+                  </p>
+                </div>
+              </button>
+
+              <button
+                id="chat-pick-doc-btn"
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMediaMenuOpen(false)
+                  docInputRef.current?.click()
+                }}
+                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition hover:bg-[#f5f6f7] dark:hover:bg-white/[0.07] cursor-pointer"
+              >
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/12 text-blue-700 dark:bg-blue-400/20 dark:text-blue-300">
+                  <FileText className="h-4 w-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[#1e2326] dark:text-neutral-100">
+                    {t.chatMenuDocTitle}
+                  </p>
+                  <p className="text-[10.5px] text-[#6b6f76] dark:text-neutral-400">
+                    {t.chatMenuDocSub}
+                  </p>
+                </div>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* 3. Microphone Voice Note Button (🎤) */}
+        <button
+          id="chat-voice-record-btn"
+          type="button"
+          disabled={isSending}
+          onClick={() =>
+            isRecording
+              ? handleStopAndSendRecording()
+              : void handleStartRecording()
+          }
+          title={t.chatVoiceRecordTitle}
+          aria-label={t.chatVoiceRecordAria}
+          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition cursor-pointer disabled:opacity-45 ${
+            isRecording
+              ? 'border-red-500 bg-red-500 text-white shadow-xs hover:bg-red-600'
+              : 'border-[#2f3437]/12 bg-[#f5f6f7] text-[#52565c] hover:bg-[#e9ecef] hover:text-[#1e2326] dark:border-white/12 dark:bg-white/[0.06] dark:text-[#b4bab7] dark:hover:bg-white/[0.12] dark:hover:text-white'
+          }`}
+        >
+          {isRecording ? (
+            <Square className="h-3.5 w-3.5 fill-current" />
+          ) : (
+            <Mic className="h-4 w-4" />
+          )}
+        </button>
+
+        {/* Message Text Input */}
         <input
           id="chat-message-input"
           type="text"
           autoComplete="off"
+          disabled={isRecording}
           placeholder={
-            pendingFile
+            pendingMedia
               ? t.chatImageCaptionPlaceholder
               : t.chatInputPlaceholder
           }
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          className="flex-1 rounded-full border border-[#2f3437]/12 bg-[#f5f6f7] px-4 py-2 text-sm text-[#2f3437] placeholder-[#8b8e93] outline-none transition focus:border-[#2E8B57] focus:bg-white dark:border-white/12 dark:bg-white/[0.06] dark:text-[#eceeed] dark:placeholder-[#787e7b] dark:focus:border-[#4D9A76]"
+          className="min-w-0 flex-1 rounded-full border border-[#2f3437]/12 bg-[#f5f6f7] px-3.5 py-2 text-sm text-[#2f3437] placeholder-[#8b8e93] outline-none transition focus:border-[#2E8B57] focus:bg-white disabled:opacity-60 dark:border-white/12 dark:bg-white/[0.06] dark:text-[#eceeed] dark:placeholder-[#787e7b] dark:focus:border-[#4D9A76]"
         />
 
+        {/* Send Button */}
         <button
           id="chat-send-btn"
           type="submit"
@@ -507,7 +1231,7 @@ export function LineChatView({
         </button>
       </form>
 
-      {/* Full-Screen Original Quality Image Lightbox (portaled to document.body for true full-viewport display) */}
+      {/* Full-Screen Original Quality Image Lightbox (portaled to document.body) */}
       {lightboxImage &&
         createPortal(
           <div
@@ -533,7 +1257,12 @@ export function LineChatView({
                   type="button"
                   disabled={isDownloading}
                   onClick={() =>
-                    void handleDownload(lightboxImage.url, lightboxImage.msgId)
+                    void handleDownload(
+                      lightboxImage.url,
+                      lightboxImage.msgId,
+                      lightboxImage.fileName,
+                      'png',
+                    )
                   }
                   className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-white/15 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-white/25 disabled:opacity-50 cursor-pointer"
                 >

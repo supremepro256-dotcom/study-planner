@@ -2,6 +2,7 @@ export interface UserProfile {
   id: string
   email: string
   display_name: string
+  avatar_url?: string | null
   friend_code: string
   streak_count: number
   longest_streak: number
@@ -51,6 +52,7 @@ export type FriendshipStatus = 'pending' | 'accepted' | 'rejected'
 export interface FriendProfile {
   id: string
   display_name: string
+  avatar_url?: string | null
   friend_code: string
   streak_count: number
   study_progress: number
@@ -67,12 +69,18 @@ export interface FriendRelation {
   last_message_at?: string | null
 }
 
+export type ChatMediaType = 'image' | 'video' | 'audio' | 'document'
+
 export interface ChatMessage {
   id: string
   sender_id: string
   receiver_id: string
   content: string
   image_url?: string | null
+  media_url?: string | null
+  media_type?: ChatMediaType | null
+  file_name?: string | null
+  file_size?: number | null
   is_read: boolean
   created_at: string
 }

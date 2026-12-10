@@ -1,6 +1,15 @@
 import type { RealtimeChannel } from '@supabase/supabase-js'
-import type { ChatMessage, FriendProfile, FriendRelation } from '../types'
+import type {
+  ChatMediaType,
+  ChatMessage,
+  FriendProfile,
+  FriendRelation,
+} from '../types'
 import { translateErrorMessage } from './authErrors'
+import {
+  isCloudinaryConfigured,
+  uploadOriginalMediaToCloudinary,
+} from './cloudinary'
 import { isSupabaseConfigured, supabase } from './supabase'
 
 // ---------------------------------------------------------------------------
@@ -14,6 +23,7 @@ interface LocalStoredUserLite {
   id: string
   email: string
   display_name: string
+  avatar_url?: string | null
   friend_code?: string
   streak_count: number
   study_progress?: number
@@ -228,12 +238,14 @@ export async function fetchFriendRelations(
       await Promise.all([
         supabase
           .from('profiles')
-          .select('id, display_name, friend_code, streak_count, study_progress')
+          .select(
+            'id, display_name, avatar_url, friend_code, streak_count, study_progress',
+          )
           .in('id', peerIds),
         supabase
           .from('messages')
           .select(
-            'id, sender_id, receiver_id, content, image_url, is_read, created_at',
+            'id, sender_id, receiver_id, content, image_url, media_url, media_type, file_name, is_read, created_at',
           )
           .or(`sender_id.eq.${userId},receiver_id.eq.${userId}`)
           .order('created_at', { ascending: false })
@@ -249,6 +261,7 @@ export async function fetchFriendRelations(
       profileMap.set(p.id, {
         id: p.id,
         display_name: p.display_name || 'ผู้เรียน',
+        avatar_url: p.avatar_url ?? null,
         friend_code: p.friend_code || 'STU-0000',
         streak_count: p.streak_count ?? 1,
         study_progress: p.study_progress ?? 0,
@@ -264,8 +277,13 @@ export async function fetchFriendRelations(
     for (const m of recentMsgs ?? []) {
       const peerId = m.sender_id === userId ? m.receiver_id : m.sender_id
       if (!lastMsgByPeer.has(peerId)) {
-        const preview =
-          m.content?.trim() || (m.image_url ? '📷 รูปภาพ' : '')
+        const preview = formatMediaPreviewFallback(
+          m.content,
+          (m.media_type as ChatMediaType | null) ??
+            (m.image_url ? 'image' : null),
+          m.file_name,
+          m.media_url ?? m.image_url,
+        )
         lastMsgByPeer.set(peerId, {
           content: preview,
           created_at: m.created_at,
@@ -282,6 +300,7 @@ export async function fetchFriendRelations(
       const friend = profileMap.get(peerId) ?? {
         id: peerId,
         display_name: 'ผู้เรียน',
+        avatar_url: null,
         friend_code: 'STU-0000',
         streak_count: 1,
         study_progress: 0,
@@ -338,13 +357,20 @@ export async function fetchFriendRelations(
       friend: {
         id: peerId,
         display_name: peer?.display_name ?? 'ผู้เรียน',
+        avatar_url: peer?.avatar_url ?? null,
         friend_code: peer?.friend_code ?? generateLocalFriendCode(peerId),
         streak_count: peer?.streak_count ?? 1,
         study_progress: peer?.study_progress ?? 0,
       },
       unread_count: unread,
-      last_message:
-        latest?.content?.trim() || (latest?.image_url ? '📷 รูปภาพ' : null),
+      last_message: latest
+        ? formatMediaPreviewFallback(
+            latest.content,
+            latest.media_type ?? (latest.image_url ? 'image' : null),
+            latest.file_name,
+            latest.media_url ?? latest.image_url,
+          ) || null
+        : null,
       last_message_at: latest?.created_at ?? null,
     }
   })
@@ -372,6 +398,7 @@ export async function searchFriendByQuery(
     return {
       id: row.id,
       display_name: row.display_name || 'ผู้เรียน',
+      avatar_url: row.avatar_url ?? null,
       friend_code: row.friend_code || 'STU-0000',
       streak_count: row.streak_count ?? 1,
       study_progress: row.study_progress ?? 0,
@@ -392,6 +419,7 @@ export async function searchFriendByQuery(
   return {
     id: match.id,
     display_name: match.display_name,
+    avatar_url: match.avatar_url ?? null,
     friend_code: match.friend_code || generateLocalFriendCode(match.id),
     streak_count: match.streak_count,
     study_progress: match.study_progress ?? 0,
@@ -535,18 +563,32 @@ export async function removeFriendship(friendshipId: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// Chat Messages CRUD + Original-Quality Image Upload + Real-time Subscriptions
+// Chat Messages CRUD + Cloudinary 4-Type Media Upload + Real-time Subscriptions
 // ---------------------------------------------------------------------------
-const CHAT_IMAGES_BUCKET = 'chat-images'
-const MAX_CHAT_IMAGE_BYTES = 50 * 1024 * 1024 // 50 MB original file limit
+export interface ChatAttachmentInput {
+  file: File
+  mediaType: ChatMediaType
+}
 
-function extractSafeImageExtension(file: File): string {
-  const nameExt = file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '')
-  if (nameExt && nameExt.length <= 8) return nameExt
-  const mimePart = file.type.split('/')[1]?.toLowerCase().replace(/[^a-z0-9]/g, '')
-  if (mimePart === 'jpeg') return 'jpg'
-  if (mimePart && mimePart.length <= 8) return mimePart
-  return 'png'
+function formatMediaPreviewFallback(
+  content?: string | null,
+  mediaType?: ChatMediaType | null,
+  fileName?: string | null,
+  mediaUrl?: string | null,
+): string {
+  const trimmed = (content ?? '').trim()
+  if (trimmed) return trimmed
+  if (!mediaUrl && !mediaType) return ''
+  switch (mediaType) {
+    case 'video':
+      return '🎬 วิดีโอ'
+    case 'audio':
+      return '🎤 ข้อความเสียง'
+    case 'document':
+      return fileName ? `📄 ${fileName}` : '📄 เอกสาร'
+    default:
+      return '📷 รูปภาพ'
+  }
 }
 
 function readRawFileAsDataUrl(file: File): Promise<string> {
@@ -556,62 +598,110 @@ function readRawFileAsDataUrl(file: File): Promise<string> {
       if (typeof reader.result === 'string') {
         resolve(reader.result)
       } else {
-        reject(new Error('ไม่สามารถอ่านไฟล์รูปภาพต้นฉบับได้'))
+        reject(new Error('ไม่สามารถอ่านไฟล์ต้นฉบับได้'))
       }
     }
-    reader.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์รูปภาพต้นฉบับได้'))
-    // Reads the untouched original binary file bytes with zero re-encoding or compression
+    reader.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์ต้นฉบับได้'))
+    // Preserves untouched binary bytes with zero re-encoding or compression
     reader.readAsDataURL(file)
   })
 }
 
+function normalizeMessageRow(row: {
+  id: string
+  sender_id: string
+  receiver_id: string
+  content?: string | null
+  image_url?: string | null
+  media_url?: string | null
+  media_type?: string | null
+  file_name?: string | null
+  file_size?: number | null
+  is_read?: boolean | null
+  created_at?: string | null
+}): ChatMessage {
+  const resolvedMediaUrl = row.media_url ?? row.image_url ?? null
+  const rawType = row.media_type
+  const resolvedMediaType: ChatMediaType | null =
+    rawType === 'image' ||
+    rawType === 'video' ||
+    rawType === 'audio' ||
+    rawType === 'document'
+      ? rawType
+      : row.image_url
+        ? 'image'
+        : null
+
+  return {
+    id: row.id,
+    sender_id: row.sender_id,
+    receiver_id: row.receiver_id,
+    content: row.content ?? '',
+    image_url:
+      row.image_url ??
+      (resolvedMediaType === 'image' ? resolvedMediaUrl : null),
+    media_url: resolvedMediaUrl,
+    media_type: resolvedMediaType,
+    file_name: row.file_name ?? null,
+    file_size: row.file_size ?? null,
+    is_read: Boolean(row.is_read),
+    created_at: row.created_at ?? new Date().toISOString(),
+  }
+}
+
 /**
- * Uploads the untouched original File directly to Supabase Storage (`chat-images` bucket)
- * with ZERO client-side resizing, canvas re-encoding, or compression.
+ * Uploads untouched original chat media (image, video, audio/voice note, document)
+ * directly to Cloudinary without any client-side compression/resizing.
+ * In Local Preview Mode (when Supabase .env is still placeholder), falls back to
+ * local untouched bytes if Cloudinary is unreachable in an offline/sandboxed network.
  */
-export async function uploadChatOriginalImage(
-  userId: string,
+export async function uploadChatMedia(
   file: File,
-): Promise<string> {
-  if (!file.type.startsWith('image/')) {
-    throw new Error('กรุณาเลือกไฟล์รูปภาพเท่านั้น')
-  }
-  if (file.size > MAX_CHAT_IMAGE_BYTES) {
-    throw new Error('ไฟล์รูปภาพมีขนาดใหญ่เกิน 50 MB')
-  }
-
-  if (isSupabaseConfigured && supabase) {
-    const ext = extractSafeImageExtension(file)
-    const uniqueSuffix = createUuid().replace(/-/g, '').slice(0, 12)
-    const filePath = `${userId}/${Date.now()}-${uniqueSuffix}.${ext}`
-
-    const { error: uploadError } = await supabase.storage
-      .from(CHAT_IMAGES_BUCKET)
-      .upload(filePath, file, {
-        contentType: file.type || undefined,
-        cacheControl: '31536000',
-        upsert: false,
-      })
-
-    if (uploadError) {
-      throw new Error(translateErrorMessage(uploadError.message))
+  mediaType: ChatMediaType,
+  onProgress?: (percent: number) => void,
+): Promise<{
+  url: string
+  mediaType: ChatMediaType
+  fileName: string
+  fileSize: number
+}> {
+  if (isCloudinaryConfigured) {
+    try {
+      const uploaded = await uploadOriginalMediaToCloudinary(
+        file,
+        mediaType,
+        onProgress,
+      )
+      return {
+        url: uploaded.url,
+        mediaType: uploaded.mediaType,
+        fileName: uploaded.fileName,
+        fileSize: uploaded.fileSize,
+      }
+    } catch (err) {
+      // In production (Supabase configured), surface the exact Cloudinary upload error
+      if (isSupabaseConfigured) {
+        throw err
+      }
+      // In offline Local Preview Mode, gracefully fall back to local preview URL
     }
-
-    const { data } = supabase.storage
-      .from(CHAT_IMAGES_BUCKET)
-      .getPublicUrl(filePath)
-
-    if (!data?.publicUrl) {
-      throw new Error('ไม่สามารถสร้างลิงก์รูปภาพต้นฉบับได้')
-    }
-    return data.publicUrl
+  } else if (isSupabaseConfigured) {
+    throw new Error(
+      'ยังไม่ได้ตั้งค่า Cloudinary (VITE_CLOUDINARY_CLOUD_NAME / VITE_CLOUDINARY_UPLOAD_PRESET)',
+    )
   }
 
-  // Local Preview Mode: preserve original file bytes without any compression/resizing
-  if (file.size <= 3 * 1024 * 1024) {
-    return readRawFileAsDataUrl(file)
+  onProgress?.(100)
+  const localUrl =
+    file.size <= 2.5 * 1024 * 1024
+      ? await readRawFileAsDataUrl(file)
+      : URL.createObjectURL(file)
+  return {
+    url: localUrl,
+    mediaType,
+    fileName: file.name,
+    fileSize: file.size,
   }
-  return URL.createObjectURL(file)
 }
 
 export async function fetchConversationMessages(
@@ -621,7 +711,9 @@ export async function fetchConversationMessages(
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase
       .from('messages')
-      .select('id, sender_id, receiver_id, content, image_url, is_read, created_at')
+      .select(
+        'id, sender_id, receiver_id, content, image_url, media_url, media_type, file_name, is_read, created_at',
+      )
       .or(
         `and(sender_id.eq.${userId},receiver_id.eq.${friendId}),and(sender_id.eq.${friendId},receiver_id.eq.${userId})`,
       )
@@ -632,15 +724,7 @@ export async function fetchConversationMessages(
       throw new Error(translateErrorMessage(error.message))
     }
 
-    return (data ?? []).map((row) => ({
-      id: row.id,
-      sender_id: row.sender_id,
-      receiver_id: row.receiver_id,
-      content: row.content ?? '',
-      image_url: row.image_url ?? null,
-      is_read: Boolean(row.is_read),
-      created_at: row.created_at,
-    }))
+    return (data ?? []).map((row) => normalizeMessageRow(row))
   }
 
   const all = readJson<ChatMessage[]>(LOCAL_MESSAGES_KEY, [])
@@ -650,6 +734,7 @@ export async function fetchConversationMessages(
         (m.sender_id === userId && m.receiver_id === friendId) ||
         (m.sender_id === friendId && m.receiver_id === userId),
     )
+    .map((m) => normalizeMessageRow(m))
     .sort((a, b) => a.created_at.localeCompare(b.created_at))
 }
 
@@ -657,16 +742,29 @@ export async function sendChatMessage(
   senderId: string,
   receiverId: string,
   content: string,
-  imageFile?: File | null,
+  attachment?: ChatAttachmentInput | null,
+  onProgress?: (percent: number) => void,
 ): Promise<ChatMessage> {
   const clean = content.trim()
-  if (!clean && !imageFile) {
-    throw new Error('กรุณาพิมพ์ข้อความหรือเลือกรูปภาพ')
+  if (!clean && !attachment) {
+    throw new Error('กรุณาพิมพ์ข้อความหรือแนบไฟล์')
   }
 
-  let imageUrl: string | null = null
-  if (imageFile) {
-    imageUrl = await uploadChatOriginalImage(senderId, imageFile)
+  let mediaUrl: string | null = null
+  let mediaType: ChatMediaType | null = null
+  let fileName: string | null = null
+  let fileSize: number | null = null
+
+  if (attachment) {
+    const uploaded = await uploadChatMedia(
+      attachment.file,
+      attachment.mediaType,
+      onProgress,
+    )
+    mediaUrl = uploaded.url
+    mediaType = uploaded.mediaType
+    fileName = uploaded.fileName
+    fileSize = uploaded.fileSize
   }
 
   if (isSupabaseConfigured && supabase) {
@@ -676,24 +774,21 @@ export async function sendChatMessage(
         sender_id: senderId,
         receiver_id: receiverId,
         content: clean,
-        image_url: imageUrl,
+        image_url: mediaType === 'image' ? mediaUrl : null,
+        media_url: mediaUrl,
+        media_type: mediaType,
+        file_name: fileName,
       })
-      .select('id, sender_id, receiver_id, content, image_url, is_read, created_at')
+      .select(
+        'id, sender_id, receiver_id, content, image_url, media_url, media_type, file_name, is_read, created_at',
+      )
       .single()
 
     if (error) {
       throw new Error(translateErrorMessage(error.message))
     }
 
-    return {
-      id: data.id,
-      sender_id: data.sender_id,
-      receiver_id: data.receiver_id,
-      content: data.content ?? '',
-      image_url: data.image_url ?? null,
-      is_read: Boolean(data.is_read),
-      created_at: data.created_at,
-    }
+    return normalizeMessageRow({ ...data, file_size: fileSize })
   }
 
   const msg: ChatMessage = {
@@ -701,7 +796,11 @@ export async function sendChatMessage(
     sender_id: senderId,
     receiver_id: receiverId,
     content: clean,
-    image_url: imageUrl,
+    image_url: mediaType === 'image' ? mediaUrl : null,
+    media_url: mediaUrl,
+    media_type: mediaType,
+    file_name: fileName,
+    file_size: fileSize,
     is_read: false,
     created_at: new Date().toISOString(),
   }
@@ -709,9 +808,10 @@ export async function sendChatMessage(
   try {
     writeJson(LOCAL_MESSAGES_KEY, [...all, msg])
   } catch {
-    // If local preview storage quota is exceeded by a large original photo, keep object URL in memory
-    if (imageFile) {
-      msg.image_url = URL.createObjectURL(imageFile)
+    if (attachment) {
+      const objUrl = URL.createObjectURL(attachment.file)
+      msg.media_url = objUrl
+      if (mediaType === 'image') msg.image_url = objUrl
     }
   }
   previewBroadcast?.postMessage({ type: 'message_inserted', message: msg })
@@ -769,15 +869,14 @@ export function subscribeToSocialRealtime(
           const row = payload.new as Partial<ChatMessage> | null
           if (!row?.id || !row.sender_id || !row.receiver_id) return
           if (row.sender_id === userId || row.receiver_id === userId) {
-            handlers.onMessageInsert({
-              id: row.id,
-              sender_id: row.sender_id,
-              receiver_id: row.receiver_id,
-              content: row.content ?? '',
-              image_url: row.image_url ?? null,
-              is_read: Boolean(row.is_read),
-              created_at: row.created_at ?? new Date().toISOString(),
-            })
+            handlers.onMessageInsert(
+              normalizeMessageRow({
+                ...row,
+                id: row.id,
+                sender_id: row.sender_id,
+                receiver_id: row.receiver_id,
+              }),
+            )
           }
         },
       )
@@ -788,15 +887,14 @@ export function subscribeToSocialRealtime(
           const row = payload.new as Partial<ChatMessage> | null
           if (!row?.id || !row.sender_id || !row.receiver_id) return
           if (row.sender_id === userId || row.receiver_id === userId) {
-            handlers.onMessageUpdate({
-              id: row.id,
-              sender_id: row.sender_id,
-              receiver_id: row.receiver_id,
-              content: row.content ?? '',
-              image_url: row.image_url ?? null,
-              is_read: Boolean(row.is_read),
-              created_at: row.created_at ?? new Date().toISOString(),
-            })
+            handlers.onMessageUpdate(
+              normalizeMessageRow({
+                ...row,
+                id: row.id,
+                sender_id: row.sender_id,
+                receiver_id: row.receiver_id,
+              }),
+            )
           }
         },
       )
