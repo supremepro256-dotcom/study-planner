@@ -327,20 +327,21 @@ BEGIN
   -- ดึงรายการ ID ข้อสอบ "ทั้งหมด" ที่ตรงกับวิชา+ระดับ (ไม่ใส่ LIMIT 10 ก่อนสุ่ม รองรับคลัง 200+ ข้อ)
   SELECT array_agg(id) INTO v_all_ids
   FROM public.science_questions
-  WHERE subject = p_subject
-    AND difficulty = p_difficulty;
+  WHERE lower(btrim(subject)) = lower(btrim(p_subject))
+    AND lower(btrim(difficulty)) = lower(btrim(p_difficulty));
 
   v_n := COALESCE(array_length(v_all_ids, 1), 0);
 
-  IF p_difficulty = 'special' AND v_n < 10 THEN
+  IF lower(btrim(p_difficulty)) = 'special' AND v_n < 10 THEN
     SELECT array_agg(id) INTO v_all_ids
     FROM public.science_questions
-    WHERE difficulty = 'special';
+    WHERE lower(btrim(difficulty)) = 'special';
     v_n := COALESCE(array_length(v_all_ids, 1), 0);
   END IF;
 
   IF v_n < 10 THEN
-    RAISE EXCEPTION 'SCIENCE_QUESTIONS_NOT_READY';
+    RAISE EXCEPTION 'SCIENCE_QUESTIONS_NOT_READY (subject=%, difficulty=%, found=%)',
+      lower(btrim(p_subject)), lower(btrim(p_difficulty)), v_n;
   END IF;
 
   -- สับเปลี่ยน ID ทั้งหมดด้วย Fisher-Yates Shuffle แล้วค่อยตัดมา 10 ข้อไม่ซ้ำกัน

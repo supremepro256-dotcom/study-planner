@@ -370,8 +370,11 @@ BEGIN
     RAISE EXCEPTION 'NOT_AUTHENTICATED';
   END IF;
 
+  p_subject := lower(btrim(COALESCE(p_subject, '')));
+  p_difficulty := lower(btrim(COALESCE(p_difficulty, '')));
+
   IF p_subject NOT IN ('physics', 'chemistry', 'biology') THEN
-    RAISE EXCEPTION 'INVALID_SUBJECT';
+    RAISE EXCEPTION 'INVALID_SUBJECT (%)', p_subject;
   END IF;
 
   IF p_multiplier NOT IN (1, 2, 3) THEN
@@ -395,7 +398,7 @@ BEGIN
     v_base_payout := 20;
     v_timeout_sec := 20;
   ELSE
-    RAISE EXCEPTION 'INVALID_DIFFICULTY';
+    RAISE EXCEPTION 'INVALID_DIFFICULTY (%)', p_difficulty;
   END IF;
 
   v_my_stake := v_base_stake * p_multiplier;
@@ -428,20 +431,21 @@ BEGIN
 
   SELECT array_agg(id) INTO v_all_ids
   FROM public.science_questions
-  WHERE subject = p_subject
-    AND difficulty = p_difficulty;
+  WHERE lower(btrim(subject)) = p_subject
+    AND lower(btrim(difficulty)) = p_difficulty;
 
   v_n := COALESCE(array_length(v_all_ids, 1), 0);
 
   IF p_difficulty = 'special' AND v_n < 10 THEN
     SELECT array_agg(id) INTO v_all_ids
     FROM public.science_questions
-    WHERE difficulty = 'special';
+    WHERE lower(btrim(difficulty)) = 'special';
     v_n := COALESCE(array_length(v_all_ids, 1), 0);
   END IF;
 
   IF v_n < 10 THEN
-    RAISE EXCEPTION 'SCIENCE_QUESTIONS_NOT_READY';
+    RAISE EXCEPTION 'SCIENCE_QUESTIONS_NOT_READY (subject=%, difficulty=%, found=%)',
+      p_subject, p_difficulty, v_n;
   END IF;
 
   FOR v_i IN REVERSE v_n .. 2 LOOP

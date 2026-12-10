@@ -120,6 +120,8 @@ export function ScienceBattleArena({
   const [clockNowMs, setClockNowMs] = useState<number>(() => Date.now())
   const [searchStartedAtMs, setSearchStartedAtMs] = useState<number | null>(null)
   const [serverClockOffsetMs, setServerClockOffsetMs] = useState<number>(0)
+  const [lobbyError, setLobbyError] = useState<string | null>(null)
+  const [questionLoadError, setQuestionLoadError] = useState<string | null>(null)
 
   // Refs to prevent stale closures inside Realtime handlers & timers
   const gameRef = useRef<ScienceGame | null>(null)
@@ -154,15 +156,27 @@ export function ScienceBattleArena({
   }, [game?.id, game?.status, onWaitingGameChange])
 
   const mapLocalizedError = useCallback((err: unknown): string => {
-    const code = err instanceof Error ? err.message : ''
-    if (code === 'INSUFFICIENT_CREDITS') return tRef.current.xoErrorInsufficient
-    if (code === 'SCIENCE_QUESTIONS_NOT_READY') {
+    const raw = err instanceof Error ? err.message : String(err ?? '')
+    if (raw === 'INSUFFICIENT_CREDITS') return tRef.current.xoErrorInsufficient
+    if (raw === 'SCIENCE_QUESTIONS_NOT_READY') {
       return tRef.current.sciErrorQuestionsNotReady
     }
-    if (code === 'SCIENCE_SCHEMA_NOT_READY') {
+    if (raw.startsWith('SCIENCE_QUESTIONS_NOT_READY|')) {
+      const detail = raw.slice('SCIENCE_QUESTIONS_NOT_READY|'.length).trim()
+      return detail
+        ? `${tRef.current.sciErrorQuestionsNotReady} — ${detail}`
+        : tRef.current.sciErrorQuestionsNotReady
+    }
+    if (raw === 'SCIENCE_SCHEMA_NOT_READY') {
       return tRef.current.sciErrorSchemaNotReady
     }
-    return code || tRef.current.sciErrorSchemaNotReady
+    if (raw.startsWith('SCIENCE_SCHEMA_NOT_READY|')) {
+      const detail = raw.slice('SCIENCE_SCHEMA_NOT_READY|'.length).trim()
+      return detail
+        ? `${tRef.current.sciErrorSchemaNotReady} — ${detail}`
+        : tRef.current.sciErrorSchemaNotReady
+    }
+    return raw || tRef.current.sciErrorSchemaNotReady
   }, [])
 
   const syncServerClockOffset = useCallback((serverIso?: string | null) => {
@@ -291,9 +305,10 @@ export function ScienceBattleArena({
     let attempts = 0
 
     const loadAllQuestions = () => {
-      void fetchScienceQuestionsByIds(ids)
+      void fetchScienceQuestionsByIds(ids, { throwOnError: true })
         .then((loaded) => {
           if (!active) return
+          setQuestionLoadError(null)
           const isComplete = loaded.length >= ids.length
           if (loaded.length > 0) {
             setLoadedQuestions({
@@ -308,8 +323,12 @@ export function ScienceBattleArena({
             retryTimer = window.setTimeout(loadAllQuestions, 900)
           }
         })
-        .catch(() => {
-          if (!active || attempts >= 8) return
+        .catch((err) => {
+          if (!active) return
+          setQuestionLoadError(
+            err instanceof Error ? err.message : String(err ?? 'Failed to load questions'),
+          )
+          if (attempts >= 8) return
           attempts += 1
           retryTimer = window.setTimeout(loadAllQuestions, 900)
         })
@@ -372,6 +391,8 @@ export function ScienceBattleArena({
             items: preloadedQuestions,
             settled: true,
           })
+          setQuestionLoadError(null)
+          setLobbyError(null)
           gameRef.current = botGame
           setGame(botGame)
           setOpponent(STUDY_BOT_SCIENCE_OPPONENT)
@@ -385,11 +406,13 @@ export function ScienceBattleArena({
           await onSyncCreditsRef.current()
         } catch (err) {
           if (disposed) return
+          const msg = mapLocalizedError(err)
           gameRef.current = null
           setGame(null)
           setSearchStartedAtMs(null)
           prevStatusRef.current = null
-          onNotifyRef.current(mapLocalizedError(err), 'error')
+          setLobbyError(msg)
+          onNotifyRef.current(msg, 'error')
           await onSyncCreditsRef.current()
         }
       })()
@@ -619,6 +642,8 @@ export function ScienceBattleArena({
   const handleFindMatch = async () => {
     if (!canAfford || isMatchingAction) return
     setIsMatchingAction(true)
+    setLobbyError(null)
+    setQuestionLoadError(null)
     try {
       const matchedOrWaiting = await findOrCreateScienceMatch(
         profile.id,
@@ -635,7 +660,15 @@ export function ScienceBattleArena({
         if (matchedOrWaiting.question_ids.length > 0) {
           const preloaded = await fetchScienceQuestionsByIds(
             matchedOrWaiting.question_ids,
-          ).catch(() => [])
+            { throwOnError: true },
+          ).catch((loadErr) => {
+            setQuestionLoadError(
+              loadErr instanceof Error
+                ? loadErr.message
+                : String(loadErr ?? 'Failed to load questions'),
+            )
+            return []
+          })
           if (preloaded.length > 0) {
             setLoadedQuestions({
               gameId: matchedOrWaiting.id,
@@ -665,7 +698,9 @@ export function ScienceBattleArena({
         await onSyncCredits()
       }
     } catch (err) {
-      onNotify(mapLocalizedError(err), 'error')
+      const msg = mapLocalizedError(err)
+      setLobbyError(msg)
+      onNotify(msg, 'error')
       await onSyncCredits()
     } finally {
       setIsMatchingAction(false)
@@ -1139,6 +1174,28 @@ export function ScienceBattleArena({
               <span>
                 {t.xoInsufficientWarning(mySelectedStake, profile.credits)}
               </span>
+            </div>
+          )}
+
+          {/* Real Supabase / Matchmaking Error Diagnostic Banner */}
+          {lobbyError && (
+            <div
+              id="science-error-banner"
+              role="alert"
+              className="mt-4 flex items-start justify-between gap-2.5 rounded-xl border border-red-300/80 bg-red-50/90 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:border-red-500/35 dark:bg-red-500/15 dark:text-red-200"
+            >
+              <div className="flex items-start gap-2 break-words">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span className="leading-relaxed">{lobbyError}</span>
+              </div>
+              <button
+                type="button"
+                aria-label={t.close}
+                onClick={() => setLobbyError(null)}
+                className="shrink-0 rounded-lg p-1 text-red-700/80 transition hover:bg-red-200/50 dark:text-red-200/80 dark:hover:bg-red-500/25 cursor-pointer"
+              >
+                <XIcon className="h-3.5 w-3.5" />
+              </button>
             </div>
           )}
 
@@ -1695,10 +1752,19 @@ export function ScienceBattleArena({
                 <Loader2 className="h-4 w-4 animate-spin text-[#2e483b] dark:text-[#7ccba4]" />
                 <span>{t.sciLoadingQuestions}</span>
               </div>
+              {questionLoadError && (
+                <p
+                  id="science-question-load-error"
+                  className="max-w-md rounded-xl border border-red-300/75 bg-red-50/90 px-3 py-2 text-xs font-medium text-red-700 break-words dark:border-red-500/35 dark:bg-red-500/15 dark:text-red-200"
+                >
+                  {questionLoadError}
+                </p>
+              )}
               <button
                 id="science-retry-questions-btn"
                 type="button"
                 onClick={() => {
+                  setQuestionLoadError(null)
                   setQuestionReloadNonce((n) => n + 1)
                   if (game?.id) {
                     void fetchScienceGameById(game.id).then((fresh) => {
