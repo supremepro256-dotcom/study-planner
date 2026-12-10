@@ -12,6 +12,7 @@ import {
   Maximize2,
   MessageCircle,
   Mic,
+  MoreVertical,
   Music,
   Paperclip,
   Pencil,
@@ -184,7 +185,7 @@ interface MessageActionMenuState {
   y: number
 }
 
-const LONG_PRESS_DELAY_MS = 500
+const LONG_PRESS_DELAY_MS = 450
 const LONG_PRESS_MOVE_THRESHOLD_PX = 10
 
 export function LineChatView({
@@ -226,9 +227,11 @@ export function LineChatView({
   const docInputRef = useRef<HTMLInputElement>(null)
   const mediaMenuRef = useRef<HTMLDivElement>(null)
 
-  // Long-press (0.5s touch) refs
+  // Long-press (450ms touch) refs
   const longPressTimerRef = useRef<number | null>(null)
   const longPressOriginRef = useRef<{ x: number; y: number } | null>(null)
+  const longPressTriggeredRef = useRef(false)
+  const menuOpenedAtRef = useRef<number>(0)
 
   // Voice Note MediaRecorder refs
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
@@ -336,6 +339,7 @@ export function LineChatView({
   const openMessageActionMenu = (msg: ChatMessage, clientX: number, clientY: number) => {
     if (!canOpenMenuForMessage(msg)) return
     setMediaMenuOpen(false)
+    menuOpenedAtRef.current = Date.now()
     setActionMenu({ message: msg, x: clientX, y: clientY })
   }
 
@@ -343,8 +347,17 @@ export function LineChatView({
     event: ReactMouseEvent<HTMLDivElement>,
     msg: ChatMessage,
   ) => {
-    if (!canOpenMenuForMessage(msg)) return
+    // Always suppress browser native context menu on mobile Chrome / iOS Safari & desktop
     event.preventDefault()
+    event.stopPropagation()
+    if (
+      longPressTriggeredRef.current &&
+      Date.now() - menuOpenedAtRef.current < 800
+    ) {
+      return
+    }
+    longPressTriggeredRef.current = false
+    if (!canOpenMenuForMessage(msg)) return
     openMessageActionMenu(msg, event.clientX, event.clientY)
   }
 
@@ -356,11 +369,14 @@ export function LineChatView({
     const touch = event.touches[0]
     if (!touch) return
     cancelLongPress()
+    longPressTriggeredRef.current = false
     const startX = touch.clientX
     const startY = touch.clientY
     longPressOriginRef.current = { x: startX, y: startY }
     longPressTimerRef.current = window.setTimeout(() => {
       longPressTimerRef.current = null
+      longPressTriggeredRef.current = true
+      window.getSelection?.()?.removeAllRanges()
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
         navigator.vibrate(15)
       }
@@ -377,6 +393,28 @@ export function LineChatView({
     if (dx > LONG_PRESS_MOVE_THRESHOLD_PX || dy > LONG_PRESS_MOVE_THRESHOLD_PX) {
       cancelLongPress()
     }
+  }
+
+  const handleBubbleTouchEnd = (event: ReactTouchEvent<HTMLDivElement>) => {
+    cancelLongPress()
+    if (longPressTriggeredRef.current) {
+      // Suppress synthetic ghost click on finger lift so it won't dismiss the menu or open image lightbox
+      if (event.cancelable) {
+        event.preventDefault()
+      }
+      window.setTimeout(() => {
+        longPressTriggeredRef.current = false
+      }, 400)
+    }
+  }
+
+  const handleMoreButtonClick = (
+    event: ReactMouseEvent<HTMLButtonElement>,
+    msg: ChatMessage,
+  ) => {
+    event.stopPropagation()
+    const rect = event.currentTarget.getBoundingClientRect()
+    openMessageActionMenu(msg, rect.left + rect.width / 2, rect.bottom + 8)
   }
 
   const handleStartEditMessage = (msg: ChatMessage) => {
@@ -789,20 +827,22 @@ export function LineChatView({
                         data-testid="chat-image-preview-btn"
                         aria-label={t.chatImageViewFull}
                         title={t.chatImageViewFull}
-                        onClick={() =>
+                        onClick={() => {
+                          if (longPressTriggeredRef.current) return
                           setLightboxImage({
                             url: mediaUrl,
                             msgId: msg.id,
                             fileName: msg.file_name,
                             caption: hasText ? msg.content : undefined,
                           })
-                        }
+                        }}
                         className="relative flex min-h-[84px] min-w-[140px] w-full cursor-zoom-in items-center justify-center overflow-hidden leading-none focus:outline-none"
                       >
                         <img
                           src={mediaUrl}
                           alt={hasText ? msg.content : t.chatImageAlt}
                           loading="lazy"
+                          draggable={false}
                           className="block min-h-[84px] max-h-64 min-w-[140px] w-full max-w-[260px] rounded-xl object-cover transition-transform duration-200 group-hover/img:scale-[1.02]"
                         />
                         <span
@@ -1016,13 +1056,24 @@ export function LineChatView({
                   )}
 
                   {isMine ? (
-                    /* My Message Bubble — Right-aligned LINE Green (Long press 0.5s / Right-click for actions) */
+                    /* My Message Bubble — Right-aligned LINE Green (Long press 450ms / Right-click / ⋮ button) */
                     <div
                       data-sender="me"
                       className={`flex items-end justify-end gap-1.5 transition-opacity ${
                         isBusyThis ? 'opacity-50' : ''
                       }`}
                     >
+                      <button
+                        type="button"
+                        data-testid="chat-message-more-btn"
+                        aria-label={t.chatActionMenuTitle}
+                        title={t.chatActionMenuTitle}
+                        onClick={(e) => handleMoreButtonClick(e, msg)}
+                        onContextMenu={(e) => e.preventDefault()}
+                        className="mb-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-black/[0.06] text-neutral-600 opacity-75 transition hover:bg-black/10 hover:opacity-100 active:scale-95 dark:bg-white/[0.08] dark:text-neutral-300 dark:hover:bg-white/15 cursor-pointer"
+                      >
+                        <MoreVertical className="h-3.5 w-3.5" />
+                      </button>
                       <div className="flex flex-col items-end pb-0.5 text-[10px] leading-tight text-neutral-600 dark:text-neutral-400 tabular-nums">
                         {msg.is_read && (
                           <span
@@ -1039,10 +1090,14 @@ export function LineChatView({
                         onContextMenu={(e) => handleBubbleContextMenu(e, msg)}
                         onTouchStart={(e) => handleBubbleTouchStart(e, msg)}
                         onTouchMove={handleBubbleTouchMove}
-                        onTouchEnd={cancelLongPress}
-                        onTouchCancel={cancelLongPress}
-                        style={{ WebkitTouchCallout: 'none' }}
-                        className={`max-w-[80%] break-words rounded-2xl rounded-tr-[4px] bg-[#9FE870] text-sm leading-relaxed text-neutral-900 shadow-xs transition dark:bg-[#1F6F45] dark:text-white ${
+                        onTouchEnd={handleBubbleTouchEnd}
+                        onTouchCancel={handleBubbleTouchEnd}
+                        style={{
+                          WebkitTouchCallout: 'none',
+                          WebkitUserSelect: 'none',
+                          userSelect: 'none',
+                        }}
+                        className={`select-none chat-bubble-no-select max-w-[75%] break-words rounded-2xl rounded-tr-[4px] bg-[#9FE870] text-sm leading-relaxed text-neutral-900 shadow-xs transition dark:bg-[#1F6F45] dark:text-white ${
                           hasMedia ? 'p-1.5' : 'px-3.5 py-2'
                         } ${
                           isMenuOpenForThis
@@ -1057,7 +1112,7 @@ export function LineChatView({
                     /* Friend Message Bubble — Left-aligned Crisp White (Light) / Neutral-800 (Dark) */
                     <div
                       data-sender="friend"
-                      className="flex items-end justify-start gap-2"
+                      className="flex items-end justify-start gap-1.5"
                     >
                       <div className="w-7 shrink-0 self-start">
                         {showFriendAvatar && (
@@ -1075,10 +1130,14 @@ export function LineChatView({
                         onContextMenu={(e) => handleBubbleContextMenu(e, msg)}
                         onTouchStart={(e) => handleBubbleTouchStart(e, msg)}
                         onTouchMove={handleBubbleTouchMove}
-                        onTouchEnd={cancelLongPress}
-                        onTouchCancel={cancelLongPress}
-                        style={{ WebkitTouchCallout: 'none' }}
-                        className={`max-w-[80%] break-words rounded-2xl rounded-tl-[4px] border border-black/[0.05] bg-white text-sm leading-relaxed text-neutral-900 shadow-xs transition dark:border-white/10 dark:bg-neutral-800 dark:text-white ${
+                        onTouchEnd={handleBubbleTouchEnd}
+                        onTouchCancel={handleBubbleTouchEnd}
+                        style={{
+                          WebkitTouchCallout: 'none',
+                          WebkitUserSelect: 'none',
+                          userSelect: 'none',
+                        }}
+                        className={`select-none chat-bubble-no-select max-w-[75%] break-words rounded-2xl rounded-tl-[4px] border border-black/[0.05] bg-white text-sm leading-relaxed text-neutral-900 shadow-xs transition dark:border-white/10 dark:bg-neutral-800 dark:text-white ${
                           hasMedia ? 'p-1.5' : 'px-3.5 py-2'
                         } ${
                           isMenuOpenForThis
@@ -1091,6 +1150,19 @@ export function LineChatView({
                       <span className="pb-0.5 text-[10px] text-neutral-600 dark:text-neutral-400 tabular-nums">
                         {formatChatTime(msg.created_at)}
                       </span>
+                      {hasText && (
+                        <button
+                          type="button"
+                          data-testid="chat-message-more-btn"
+                          aria-label={t.chatActionMenuTitle}
+                          title={t.chatActionMenuTitle}
+                          onClick={(e) => handleMoreButtonClick(e, msg)}
+                          onContextMenu={(e) => e.preventDefault()}
+                          className="mb-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-black/[0.06] text-neutral-600 opacity-75 transition hover:bg-black/10 hover:opacity-100 active:scale-95 dark:bg-white/[0.08] dark:text-neutral-300 dark:hover:bg-white/15 cursor-pointer"
+                        >
+                          <MoreVertical className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1538,10 +1610,14 @@ export function LineChatView({
             return (
               <div
                 id="chat-message-action-backdrop"
-                className="fixed inset-0 z-[75] bg-black/25 backdrop-blur-[1px]"
-                onClick={() => setActionMenu(null)}
+                className="select-none chat-bubble-no-select fixed inset-0 z-[75] bg-black/25 backdrop-blur-[1px]"
+                onClick={() => {
+                  if (Date.now() - menuOpenedAtRef.current < 350) return
+                  setActionMenu(null)
+                }}
                 onContextMenu={(e) => {
                   e.preventDefault()
+                  if (Date.now() - menuOpenedAtRef.current < 450) return
                   setActionMenu(null)
                 }}
               >

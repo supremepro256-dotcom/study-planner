@@ -238,3 +238,16 @@ html.reduce-motion *::after {
 .safe-bottom {
   padding-bottom: max(env(safe-area-inset-bottom, 0px), 1.5rem);
 }
+
+/* Disable iOS Safari & Android Chrome native callout / text selection during chat bubble long-press */
+.chat-bubble-no-select,
+.chat-bubble-no-select * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.chat-bubble-no-select img {
+  -webkit-user-drag: none;
+}
+
