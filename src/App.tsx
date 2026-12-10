@@ -57,6 +57,7 @@ import {
 } from './lib/pushService'
 import {
   type ChatAttachmentInput,
+  editChatMessage,
   fetchConversationMessages,
   fetchFriendRelations,
   markConversationAsRead,
@@ -66,6 +67,7 @@ import {
   sendChatMessage,
   sendFriendRequest,
   subscribeToSocialRealtime,
+  unsendChatMessage,
 } from './lib/socialService'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
 import type {
@@ -396,7 +398,16 @@ export function App() {
       setIsLoadingMessages(true)
       try {
         const msgs = await fetchConversationMessages(profile.id, friend.id)
-        setChatMessages(msgs)
+        const hasUnreadFromFriend = msgs.some(
+          (m) => m.sender_id === friend.id && !m.is_read,
+        )
+        setChatMessages(
+          hasUnreadFromFriend
+            ? msgs.map((m) =>
+                m.sender_id === friend.id ? { ...m, is_read: true } : m,
+              )
+            : msgs,
+        )
         await markConversationAsRead(profile.id, friend.id)
         setRelations((prev) =>
           prev.map((r) =>
@@ -434,7 +445,7 @@ export function App() {
 
   const activeUserId = profile?.id ?? null
 
-  // Real-time Supabase Subscription for Chat Messages, Friend Requests, Unread Badges, Toast & Sound
+  // Real-time Supabase Subscription for Chat Messages (INSERT/UPDATE/DELETE), Read Receipts, Friend Requests, Toast & Sound
   useEffect(() => {
     if (!activeUserId) return
 
@@ -450,18 +461,24 @@ export function App() {
             (incoming.sender_id === currentFriend?.id &&
               incoming.receiver_id === userId))
 
-        if (belongsToActiveChat) {
-          setChatMessages((prev) =>
-            prev.some((m) => m.id === incoming.id) ? prev : [...prev, incoming],
-          )
-        }
-
         // Incoming message from a friend (not our own echo)
         if (incoming.sender_id !== userId) {
           const isViewingThisChat =
             isDrawerOpen && currentFriend?.id === incoming.sender_id
           const isTabBackgrounded =
             document.hidden || !document.hasFocus()
+
+          if (belongsToActiveChat) {
+            const displayMsg =
+              isViewingThisChat && !isTabBackgrounded
+                ? { ...incoming, is_read: true }
+                : incoming
+            setChatMessages((prev) =>
+              prev.some((m) => m.id === incoming.id)
+                ? prev
+                : [...prev, displayMsg],
+            )
+          }
 
           const senderRelation = relationsRef.current.find(
             (r) => r.friend.id === incoming.sender_id,
@@ -530,14 +547,23 @@ export function App() {
               })
             }
           }
+        } else if (belongsToActiveChat) {
+          setChatMessages((prev) =>
+            prev.some((m) => m.id === incoming.id) ? prev : [...prev, incoming],
+          )
         }
 
         void refreshFriendRelations(userId, true)
       },
       onMessageUpdate: (updated) => {
         setChatMessages((prev) =>
-          prev.map((m) => (m.id === updated.id ? updated : m)),
+          prev.map((m) => (m.id === updated.id ? { ...m, ...updated } : m)),
         )
+        void refreshFriendRelations(userId, true)
+      },
+      onMessageDelete: (deletedId) => {
+        setChatMessages((prev) => prev.filter((m) => m.id !== deletedId))
+        void refreshFriendRelations(userId, true)
       },
       onFriendshipChange: (change) => {
         void refreshFriendRelations(userId, true)
@@ -564,10 +590,25 @@ export function App() {
       },
     })
 
-    // Sync friend requests automatically when returning to the tab (handles mobile WebSocket sleep)
+    // Sync friend requests & mark active chat as read automatically when returning to the tab
     const handleVisibilityOrFocus = () => {
-      if (!document.hidden) {
-        void refreshFriendRelations(userId, true)
+      if (document.hidden) return
+      void refreshFriendRelations(userId, true)
+      const currentFriend = activeChatFriendRef.current
+      if (friendsDrawerOpenRef.current && currentFriend) {
+        void markConversationAsRead(userId, currentFriend.id)
+        setChatMessages((prev) =>
+          prev.map((m) =>
+            m.sender_id === currentFriend.id && !m.is_read
+              ? { ...m, is_read: true }
+              : m,
+          ),
+        )
+        setRelations((prev) =>
+          prev.map((r) =>
+            r.friend.id === currentFriend.id ? { ...r, unread_count: 0 } : r,
+          ),
+        )
       }
     }
     window.addEventListener('focus', handleVisibilityOrFocus)
@@ -1026,6 +1067,47 @@ export function App() {
     }
   }
 
+  const handleEditChatMessage = async (
+    messageId: string,
+    nextContent: string,
+  ) => {
+    if (!profile) return
+    try {
+      const updated = await editChatMessage(profile.id, messageId, nextContent)
+      setChatMessages((prev) =>
+        prev.map((m) => (m.id === updated.id ? { ...m, ...updated } : m)),
+      )
+      addToast(t.toastMessageEdited, 'success')
+      void refreshFriendRelations(profile.id, true)
+    } catch (err) {
+      addToast(
+        err instanceof Error ? err.message : 'ไม่สามารถแก้ไขข้อความได้',
+        'error',
+      )
+      throw err
+    }
+  }
+
+  const handleUnsendChatMessage = async (messageId: string) => {
+    if (!profile) return
+    try {
+      await unsendChatMessage(profile.id, messageId)
+      setChatMessages((prev) => prev.filter((m) => m.id !== messageId))
+      addToast(t.toastMessageUnsent, 'info')
+      void refreshFriendRelations(profile.id, true)
+    } catch (err) {
+      addToast(
+        err instanceof Error ? err.message : 'ไม่สามารถยกเลิกข้อความได้',
+        'error',
+      )
+      throw err
+    }
+  }
+
+  const handleCopyChatMessage = () => {
+    addToast(t.toastMessageCopied, 'success')
+  }
+
   const handleSaveDisplayName = async (nextName: string) => {
     if (!profile) return
     const saved = await updateProfileDisplayName(profile.id, nextName)
@@ -1234,6 +1316,9 @@ export function App() {
           onOpenChat={handleOpenChatWithFriend}
           onBackToFriends={() => setActiveChatFriend(null)}
           onSendMessage={handleSendChatMessage}
+          onEditMessage={handleEditChatMessage}
+          onUnsendMessage={handleUnsendChatMessage}
+          onCopyMessage={handleCopyChatMessage}
         />
       )}
 

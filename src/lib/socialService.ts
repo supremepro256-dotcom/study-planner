@@ -820,6 +820,7 @@ function normalizeMessageRow(row: {
   file_name?: string | null
   file_size?: number | null
   is_read?: boolean | null
+  is_edited?: boolean | null
   created_at?: string | null
 }): ChatMessage {
   const resolvedMediaUrl = row.media_url ?? row.image_url ?? null
@@ -847,9 +848,15 @@ function normalizeMessageRow(row: {
     file_name: row.file_name ?? null,
     file_size: row.file_size ?? null,
     is_read: Boolean(row.is_read),
+    is_edited: Boolean(row.is_edited),
     created_at: row.created_at ?? new Date().toISOString(),
   }
 }
+
+const MESSAGE_SELECT_FULL =
+  'id, sender_id, receiver_id, content, image_url, media_url, media_type, file_name, is_read, is_edited, created_at'
+const MESSAGE_SELECT_LEGACY =
+  'id, sender_id, receiver_id, content, image_url, media_url, media_type, file_name, is_read, created_at'
 
 /**
  * Uploads untouched original chat media (image, video, audio/voice note, document)
@@ -911,22 +918,37 @@ export async function fetchConversationMessages(
   friendId: string,
 ): Promise<ChatMessage[]> {
   if (isSupabaseConfigured && supabase) {
-    const { data, error } = await supabase
+    type RawMessageRow = Parameters<typeof normalizeMessageRow>[0]
+    const filter = `and(sender_id.eq.${userId},receiver_id.eq.${friendId}),and(sender_id.eq.${friendId},receiver_id.eq.${userId})`
+
+    let rows: RawMessageRow[] = []
+    const firstRes = await supabase
       .from('messages')
-      .select(
-        'id, sender_id, receiver_id, content, image_url, media_url, media_type, file_name, is_read, created_at',
-      )
-      .or(
-        `and(sender_id.eq.${userId},receiver_id.eq.${friendId}),and(sender_id.eq.${friendId},receiver_id.eq.${userId})`,
-      )
+      .select(MESSAGE_SELECT_FULL)
+      .or(filter)
       .order('created_at', { ascending: true })
       .limit(200)
 
-    if (error) {
-      throw new Error(translateErrorMessage(error.message))
+    if (firstRes.error) {
+      if (/is_edited/i.test(firstRes.error.message)) {
+        const retryRes = await supabase
+          .from('messages')
+          .select(MESSAGE_SELECT_LEGACY)
+          .or(filter)
+          .order('created_at', { ascending: true })
+          .limit(200)
+        if (retryRes.error) {
+          throw new Error(translateErrorMessage(retryRes.error.message))
+        }
+        rows = (retryRes.data ?? []) as RawMessageRow[]
+      } else {
+        throw new Error(translateErrorMessage(firstRes.error.message))
+      }
+    } else {
+      rows = (firstRes.data ?? []) as RawMessageRow[]
     }
 
-    return (data ?? []).map((row) => normalizeMessageRow(row))
+    return rows.map((row) => normalizeMessageRow(row))
   }
 
   const all = readJson<ChatMessage[]>(LOCAL_MESSAGES_KEY, [])
@@ -970,27 +992,43 @@ export async function sendChatMessage(
   }
 
   if (isSupabaseConfigured && supabase) {
-    const { data, error } = await supabase
-      .from('messages')
-      .insert({
-        sender_id: senderId,
-        receiver_id: receiverId,
-        content: clean,
-        image_url: mediaType === 'image' ? mediaUrl : null,
-        media_url: mediaUrl,
-        media_type: mediaType,
-        file_name: fileName,
-      })
-      .select(
-        'id, sender_id, receiver_id, content, image_url, media_url, media_type, file_name, is_read, created_at',
-      )
-      .single()
-
-    if (error) {
-      throw new Error(translateErrorMessage(error.message))
+    type RawMessageRow = Parameters<typeof normalizeMessageRow>[0]
+    const insertPayload = {
+      sender_id: senderId,
+      receiver_id: receiverId,
+      content: clean,
+      image_url: mediaType === 'image' ? mediaUrl : null,
+      media_url: mediaUrl,
+      media_type: mediaType,
+      file_name: fileName,
     }
 
-    return normalizeMessageRow({ ...data, file_size: fileSize })
+    let insertedRow: RawMessageRow | null = null
+    const firstRes = await supabase
+      .from('messages')
+      .insert(insertPayload)
+      .select(MESSAGE_SELECT_FULL)
+      .single()
+
+    if (firstRes.error) {
+      if (/is_edited/i.test(firstRes.error.message)) {
+        const retryRes = await supabase
+          .from('messages')
+          .insert(insertPayload)
+          .select(MESSAGE_SELECT_LEGACY)
+          .single()
+        if (retryRes.error) {
+          throw new Error(translateErrorMessage(retryRes.error.message))
+        }
+        insertedRow = retryRes.data as RawMessageRow
+      } else {
+        throw new Error(translateErrorMessage(firstRes.error.message))
+      }
+    } else {
+      insertedRow = firstRes.data as RawMessageRow
+    }
+
+    return normalizeMessageRow({ ...insertedRow, file_size: fileSize })
   }
 
   const msg: ChatMessage = {
@@ -1004,6 +1042,7 @@ export async function sendChatMessage(
     file_name: fileName,
     file_size: fileSize,
     is_read: false,
+    is_edited: false,
     created_at: new Date().toISOString(),
   }
   const all = readJson<ChatMessage[]>(LOCAL_MESSAGES_KEY, [])
@@ -1018,6 +1057,121 @@ export async function sendChatMessage(
   }
   previewBroadcast?.postMessage({ type: 'message_inserted', message: msg })
   return msg
+}
+
+export async function editChatMessage(
+  senderId: string,
+  messageId: string,
+  nextContent: string,
+): Promise<ChatMessage> {
+  const clean = nextContent.trim()
+  if (!clean) {
+    throw new Error('กรุณาพิมพ์ข้อความที่ต้องการแก้ไข')
+  }
+
+  if (isSupabaseConfigured && supabase) {
+    type RawMessageRow = Parameters<typeof normalizeMessageRow>[0]
+    let updatedRow: RawMessageRow | null = null
+
+    const firstRes = await supabase
+      .from('messages')
+      .update({ content: clean, is_edited: true })
+      .eq('id', messageId)
+      .eq('sender_id', senderId)
+      .select(MESSAGE_SELECT_FULL)
+      .maybeSingle()
+
+    if (firstRes.error) {
+      if (/is_edited/i.test(firstRes.error.message)) {
+        const retryRes = await supabase
+          .from('messages')
+          .update({ content: clean })
+          .eq('id', messageId)
+          .eq('sender_id', senderId)
+          .select(MESSAGE_SELECT_LEGACY)
+          .maybeSingle()
+        if (retryRes.error) {
+          throw new Error(translateErrorMessage(retryRes.error.message))
+        }
+        updatedRow = retryRes.data
+          ? { ...(retryRes.data as RawMessageRow), is_edited: true }
+          : null
+      } else {
+        throw new Error(translateErrorMessage(firstRes.error.message))
+      }
+    } else {
+      updatedRow = (firstRes.data as RawMessageRow | null) ?? null
+    }
+
+    if (!updatedRow) {
+      throw new Error(
+        'ไม่สามารถแก้ไขข้อความได้ กรุณารันคำสั่ง SQL เพิ่มสิทธิ์ UPDATE ของผู้ส่งใน Supabase',
+      )
+    }
+
+    return normalizeMessageRow(updatedRow)
+  }
+
+  const all = readJson<ChatMessage[]>(LOCAL_MESSAGES_KEY, [])
+  let updatedMsg: ChatMessage | null = null
+  const next = all.map((m) => {
+    if (m.id === messageId && m.sender_id === senderId) {
+      updatedMsg = normalizeMessageRow({
+        ...m,
+        content: clean,
+        is_edited: true,
+      })
+      return updatedMsg
+    }
+    return m
+  })
+  if (!updatedMsg) {
+    throw new Error('ไม่พบข้อความที่ต้องการแก้ไข')
+  }
+  writeJson(LOCAL_MESSAGES_KEY, next)
+  previewBroadcast?.postMessage({ type: 'message_updated', message: updatedMsg })
+  return updatedMsg
+}
+
+export async function unsendChatMessage(
+  senderId: string,
+  messageId: string,
+): Promise<void> {
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase
+      .from('messages')
+      .delete()
+      .eq('id', messageId)
+      .eq('sender_id', senderId)
+      .select('id')
+      .maybeSingle()
+
+    if (error) {
+      throw new Error(translateErrorMessage(error.message))
+    }
+    if (!data) {
+      throw new Error(
+        'ไม่สามารถยกเลิกข้อความได้ กรุณารันคำสั่ง SQL เพิ่มสิทธิ์ DELETE ของผู้ส่งใน Supabase',
+      )
+    }
+    return
+  }
+
+  const all = readJson<ChatMessage[]>(LOCAL_MESSAGES_KEY, [])
+  const target = all.find((m) => m.id === messageId && m.sender_id === senderId)
+  if (!target) {
+    throw new Error('ไม่พบข้อความที่ต้องการยกเลิก')
+  }
+  writeJson(
+    LOCAL_MESSAGES_KEY,
+    all.filter((m) => m.id !== messageId),
+  )
+  previewBroadcast?.postMessage({
+    type: 'message_deleted',
+    messageId,
+    senderId: target.sender_id,
+    receiverId: target.receiver_id,
+  })
 }
 
 export async function markConversationAsRead(
@@ -1035,29 +1189,34 @@ export async function markConversationAsRead(
   }
 
   const all = readJson<ChatMessage[]>(LOCAL_MESSAGES_KEY, [])
-  let changed = false
+  const newlyRead: ChatMessage[] = []
   const next = all.map((m) => {
     if (m.sender_id === friendId && m.receiver_id === userId && !m.is_read) {
-      changed = true
-      return { ...m, is_read: true }
+      const updated = normalizeMessageRow({ ...m, is_read: true })
+      newlyRead.push(updated)
+      return updated
     }
     return m
   })
-  if (changed) {
+  if (newlyRead.length > 0) {
     writeJson(LOCAL_MESSAGES_KEY, next)
+    for (const msg of newlyRead) {
+      previewBroadcast?.postMessage({ type: 'message_updated', message: msg })
+    }
     previewBroadcast?.postMessage({ type: 'messages_read' })
   }
 }
 
 /**
- * Subscribes to live Supabase Realtime events on `messages` & `friendships`
- * (and BroadcastChannel in Local Preview Mode) for instant 2-way updates.
+ * Subscribes to live Supabase Realtime events on `messages` (INSERT/UPDATE/DELETE)
+ * and `friendships` (and BroadcastChannel in Local Preview Mode) for instant 2-way updates.
  */
 export function subscribeToSocialRealtime(
   userId: string,
   handlers: {
     onMessageInsert: (message: ChatMessage) => void
     onMessageUpdate: (message: ChatMessage) => void
+    onMessageDelete: (messageId: string) => void
     onFriendshipChange: (change?: FriendshipRealtimeEvent) => void
   },
 ): () => void {
@@ -1097,6 +1256,7 @@ export function subscribeToSocialRealtime(
           }
         },
       )
+      // Real-time UPDATE: Read Receipts (is_read = true) & Edited messages (is_edited = true)
       .on(
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'messages' },
@@ -1112,6 +1272,22 @@ export function subscribeToSocialRealtime(
                 receiver_id: row.receiver_id,
               }),
             )
+          }
+        },
+      )
+      // Real-time DELETE: Unsend message synced instantaneously to both sides
+      .on(
+        'postgres_changes',
+        { event: 'DELETE', schema: 'public', table: 'messages' },
+        (payload) => {
+          const oldRow = payload.old as Partial<ChatMessage> | null
+          if (!oldRow?.id) return
+          const isMineOrToMe =
+            (!oldRow.sender_id && !oldRow.receiver_id) ||
+            oldRow.sender_id === userId ||
+            oldRow.receiver_id === userId
+          if (isMineOrToMe) {
+            handlers.onMessageDelete(oldRow.id)
           }
         },
       )
@@ -1202,6 +1378,13 @@ export function subscribeToSocialRealtime(
   const onMsg = (event: MessageEvent) => {
     const payload = event.data as
       | { type: 'message_inserted'; message: ChatMessage }
+      | { type: 'message_updated'; message: ChatMessage }
+      | {
+          type: 'message_deleted'
+          messageId: string
+          senderId?: string
+          receiverId?: string
+        }
       | { type: 'friendships_changed'; event?: FriendshipRealtimeEvent }
       | { type: 'messages_read' }
       | undefined
@@ -1212,6 +1395,19 @@ export function subscribeToSocialRealtime(
         payload.message.receiver_id === userId)
     ) {
       handlers.onMessageInsert(payload.message)
+    } else if (
+      payload.type === 'message_updated' &&
+      (payload.message.sender_id === userId ||
+        payload.message.receiver_id === userId)
+    ) {
+      handlers.onMessageUpdate(payload.message)
+    } else if (
+      payload.type === 'message_deleted' &&
+      ((!payload.senderId && !payload.receiverId) ||
+        payload.senderId === userId ||
+        payload.receiverId === userId)
+    ) {
+      handlers.onMessageDelete(payload.messageId)
     } else if (payload.type === 'friendships_changed') {
       handlers.onFriendshipChange(payload.event)
     } else if (payload.type === 'messages_read') {

@@ -82,6 +82,7 @@ export interface ChatMessage {
   file_name?: string | null
   file_size?: number | null
   is_read: boolean
+  is_edited?: boolean
   created_at: string
 }
 

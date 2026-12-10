@@ -1,5 +1,7 @@
 import {
   ArrowLeft,
+  Check,
+  Copy,
   Download,
   ExternalLink,
   FileSpreadsheet,
@@ -12,13 +14,23 @@ import {
   Mic,
   Music,
   Paperclip,
+  Pencil,
   Presentation,
   Send,
   Sparkles,
   Square,
+  Undo2,
   X,
 } from 'lucide-react'
-import { type ChangeEvent, type FormEvent, useEffect, useRef, useState } from 'react'
+import {
+  type ChangeEvent,
+  type FormEvent,
+  type MouseEvent as ReactMouseEvent,
+  type TouchEvent as ReactTouchEvent,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import { createPortal } from 'react-dom'
 import { usePreferences } from '../context/preferencesStore'
 import {
@@ -161,7 +173,19 @@ interface LineChatViewProps {
     attachment?: ChatAttachmentInput | null,
     onProgress?: (percent: number) => void,
   ) => Promise<void>
+  onEditMessage: (messageId: string, nextContent: string) => Promise<void>
+  onUnsendMessage: (messageId: string) => Promise<void>
+  onCopyMessage: (content: string) => void
 }
+
+interface MessageActionMenuState {
+  message: ChatMessage
+  x: number
+  y: number
+}
+
+const LONG_PRESS_DELAY_MS = 500
+const LONG_PRESS_MOVE_THRESHOLD_PX = 10
 
 export function LineChatView({
   currentUserId,
@@ -170,6 +194,9 @@ export function LineChatView({
   isLoading,
   onBack,
   onSendMessage,
+  onEditMessage,
+  onUnsendMessage,
+  onCopyMessage,
 }: LineChatViewProps) {
   const { lang, t } = usePreferences()
   const [draft, setDraft] = useState('')
@@ -180,6 +207,9 @@ export function LineChatView({
   const [isSending, setIsSending] = useState(false)
   const [isRecording, setIsRecording] = useState(false)
   const [recordSeconds, setRecordSeconds] = useState(0)
+  const [actionMenu, setActionMenu] = useState<MessageActionMenuState | null>(null)
+  const [editingMessage, setEditingMessage] = useState<ChatMessage | null>(null)
+  const [busyMessageId, setBusyMessageId] = useState<string | null>(null)
   const [lightboxImage, setLightboxImage] = useState<{
     url: string
     msgId: string
@@ -189,11 +219,16 @@ export function LineChatView({
   const [isDownloading, setIsDownloading] = useState(false)
 
   const scrollEndRef = useRef<HTMLDivElement>(null)
+  const textInputRef = useRef<HTMLInputElement>(null)
   const imageInputRef = useRef<HTMLInputElement>(null)
   const videoInputRef = useRef<HTMLInputElement>(null)
   const audioInputRef = useRef<HTMLInputElement>(null)
   const docInputRef = useRef<HTMLInputElement>(null)
   const mediaMenuRef = useRef<HTMLDivElement>(null)
+
+  // Long-press (0.5s touch) refs
+  const longPressTimerRef = useRef<number | null>(null)
+  const longPressOriginRef = useRef<{ x: number; y: number } | null>(null)
 
   // Voice Note MediaRecorder refs
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
@@ -229,9 +264,12 @@ export function LineChatView({
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [mediaMenuOpen])
 
-  // Cleanup microphone & recorder on unmount
+  // Cleanup microphone, recorder & long-press timer on unmount
   useEffect(() => {
     return () => {
+      if (longPressTimerRef.current !== null) {
+        window.clearTimeout(longPressTimerRef.current)
+      }
       if (recordTimerRef.current !== null) {
         window.clearInterval(recordTimerRef.current)
       }
@@ -243,21 +281,28 @@ export function LineChatView({
     }
   }, [])
 
-  // Close Lightbox on Escape before FriendsChatDrawer Escape listener runs
+  // Close Lightbox, Action Menu, or Edit Mode on Escape before Drawer closes
   useEffect(() => {
-    if (!lightboxImage) return
-    const handleLightboxEscape = (event: KeyboardEvent) => {
+    if (!lightboxImage && !actionMenu && !editingMessage) return
+    const handleOverlayEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopImmediatePropagation()
-        setLightboxImage(null)
+        if (lightboxImage) {
+          setLightboxImage(null)
+        } else if (actionMenu) {
+          setActionMenu(null)
+        } else if (editingMessage) {
+          setEditingMessage(null)
+          setDraft('')
+        }
       }
     }
-    window.addEventListener('keydown', handleLightboxEscape, true)
+    window.addEventListener('keydown', handleOverlayEscape, true)
     return () => {
-      window.removeEventListener('keydown', handleLightboxEscape, true)
+      window.removeEventListener('keydown', handleOverlayEscape, true)
     }
-  }, [lightboxImage])
+  }, [lightboxImage, actionMenu, editingMessage])
 
   const resetInputs = () => {
     if (imageInputRef.current) imageInputRef.current.value = ''
@@ -271,6 +316,121 @@ export function LineChatView({
     setUploadError(null)
     setUploadProgress(0)
     resetInputs()
+  }
+
+  const cancelLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current)
+      longPressTimerRef.current = null
+    }
+    longPressOriginRef.current = null
+  }
+
+  const canOpenMenuForMessage = (msg: ChatMessage): boolean => {
+    const isMine = msg.sender_id === currentUserId
+    const hasText = Boolean(msg.content?.trim())
+    // Own message always has at least Unsend; friend message only opens if it has copyable text
+    return isMine || hasText
+  }
+
+  const openMessageActionMenu = (msg: ChatMessage, clientX: number, clientY: number) => {
+    if (!canOpenMenuForMessage(msg)) return
+    setMediaMenuOpen(false)
+    setActionMenu({ message: msg, x: clientX, y: clientY })
+  }
+
+  const handleBubbleContextMenu = (
+    event: ReactMouseEvent<HTMLDivElement>,
+    msg: ChatMessage,
+  ) => {
+    if (!canOpenMenuForMessage(msg)) return
+    event.preventDefault()
+    openMessageActionMenu(msg, event.clientX, event.clientY)
+  }
+
+  const handleBubbleTouchStart = (
+    event: ReactTouchEvent<HTMLDivElement>,
+    msg: ChatMessage,
+  ) => {
+    if (!canOpenMenuForMessage(msg)) return
+    const touch = event.touches[0]
+    if (!touch) return
+    cancelLongPress()
+    const startX = touch.clientX
+    const startY = touch.clientY
+    longPressOriginRef.current = { x: startX, y: startY }
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(15)
+      }
+      openMessageActionMenu(msg, startX, startY)
+    }, LONG_PRESS_DELAY_MS)
+  }
+
+  const handleBubbleTouchMove = (event: ReactTouchEvent<HTMLDivElement>) => {
+    if (!longPressOriginRef.current) return
+    const touch = event.touches[0]
+    if (!touch) return
+    const dx = Math.abs(touch.clientX - longPressOriginRef.current.x)
+    const dy = Math.abs(touch.clientY - longPressOriginRef.current.y)
+    if (dx > LONG_PRESS_MOVE_THRESHOLD_PX || dy > LONG_PRESS_MOVE_THRESHOLD_PX) {
+      cancelLongPress()
+    }
+  }
+
+  const handleStartEditMessage = (msg: ChatMessage) => {
+    setActionMenu(null)
+    clearPendingMedia()
+    setEditingMessage(msg)
+    setDraft(msg.content)
+    window.setTimeout(() => {
+      textInputRef.current?.focus()
+      const len = msg.content.length
+      textInputRef.current?.setSelectionRange(len, len)
+    }, 20)
+  }
+
+  const handleCancelEditMessage = () => {
+    setEditingMessage(null)
+    setDraft('')
+  }
+
+  const handleTriggerCopyMessage = async (msg: ChatMessage) => {
+    const text = msg.content.trim()
+    setActionMenu(null)
+    if (!text) return
+    try {
+      await navigator.clipboard.writeText(text)
+    } catch {
+      const textarea = document.createElement('textarea')
+      textarea.value = text
+      textarea.style.position = 'fixed'
+      textarea.style.opacity = '0'
+      document.body.appendChild(textarea)
+      textarea.select()
+      document.execCommand('copy')
+      document.body.removeChild(textarea)
+    }
+    onCopyMessage(text)
+  }
+
+  const handleTriggerUnsendMessage = async (msg: ChatMessage) => {
+    setActionMenu(null)
+    if (editingMessage?.id === msg.id) {
+      setEditingMessage(null)
+      setDraft('')
+    }
+    setBusyMessageId(msg.id)
+    try {
+      await onUnsendMessage(msg.id)
+    } catch (err) {
+      setUploadError(
+        err instanceof Error ? err.message : 'ไม่สามารถยกเลิกข้อความได้',
+      )
+    } finally {
+      setBusyMessageId(null)
+    }
   }
 
   const handleSelectFile = async (
@@ -360,6 +520,30 @@ export function LineChatView({
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault()
     const clean = draft.trim()
+
+    if (editingMessage) {
+      if (!clean || isSending) return
+      if (clean === editingMessage.content.trim()) {
+        setEditingMessage(null)
+        setDraft('')
+        return
+      }
+      setUploadError(null)
+      setIsSending(true)
+      try {
+        await onEditMessage(editingMessage.id, clean)
+        setEditingMessage(null)
+        setDraft('')
+      } catch (err) {
+        setUploadError(
+          err instanceof Error ? err.message : 'ไม่สามารถแก้ไขข้อความได้',
+        )
+      } finally {
+        setIsSending(false)
+      }
+      return
+    }
+
     const attachmentToSend: ChatAttachmentInput | null = pendingMedia
       ? { file: pendingMedia.file, mediaType: pendingMedia.mediaType }
       : null
@@ -795,15 +979,34 @@ export function LineChatView({
                   })()}
 
                   {hasText && (
-                    <div className={hasMedia ? 'px-1.5 pb-0.5 pt-0.5' : ''}>
-                      {msg.content}
+                    <div
+                      className={`whitespace-pre-wrap ${
+                        hasMedia ? 'px-1.5 pb-0.5 pt-0.5' : ''
+                      }`}
+                    >
+                      <span>{msg.content}</span>
+                      {msg.is_edited && (
+                        <span
+                          data-testid="chat-edited-badge"
+                          className={`ml-1.5 inline-block text-[10.5px] font-normal italic ${
+                            isMine
+                              ? 'text-neutral-700/80 dark:text-emerald-100/80'
+                              : 'text-neutral-500 dark:text-neutral-400'
+                          }`}
+                        >
+                          {t.chatEditedTag}
+                        </span>
+                      )}
                     </div>
                   )}
                 </div>
               )
 
+              const isMenuOpenForThis = actionMenu?.message.id === msg.id
+              const isBusyThis = busyMessageId === msg.id
+
               return (
-                <div key={msg.id}>
+                <div key={msg.id} data-message-id={msg.id}>
                   {showDateDivider && (
                     <div className="my-3 flex justify-center">
                       <span className="rounded-full bg-black/25 px-3 py-0.5 text-[11px] font-medium text-white backdrop-blur-xs dark:bg-white/12 dark:text-neutral-200">
@@ -813,22 +1016,38 @@ export function LineChatView({
                   )}
 
                   {isMine ? (
-                    /* My Message Bubble — Right-aligned LINE Green (crisp dark ink in Light, crisp white ink in Dark) */
+                    /* My Message Bubble — Right-aligned LINE Green (Long press 0.5s / Right-click for actions) */
                     <div
                       data-sender="me"
-                      className="flex items-end justify-end gap-1.5"
+                      className={`flex items-end justify-end gap-1.5 transition-opacity ${
+                        isBusyThis ? 'opacity-50' : ''
+                      }`}
                     >
                       <div className="flex flex-col items-end pb-0.5 text-[10px] leading-tight text-neutral-600 dark:text-neutral-400 tabular-nums">
                         {msg.is_read && (
-                          <span className="font-medium text-[#2E6F53] dark:text-[#68b58f]">
+                          <span
+                            data-testid="chat-read-badge"
+                            className="font-medium text-[#2E6F53] dark:text-[#68b58f]"
+                          >
                             {t.chatReadLabel}
                           </span>
                         )}
                         <span>{formatChatTime(msg.created_at)}</span>
                       </div>
                       <div
-                        className={`max-w-[80%] break-words rounded-2xl rounded-tr-[4px] bg-[#9FE870] text-sm leading-relaxed text-neutral-900 shadow-xs dark:bg-[#1F6F45] dark:text-white ${
+                        data-testid="chat-message-bubble"
+                        onContextMenu={(e) => handleBubbleContextMenu(e, msg)}
+                        onTouchStart={(e) => handleBubbleTouchStart(e, msg)}
+                        onTouchMove={handleBubbleTouchMove}
+                        onTouchEnd={cancelLongPress}
+                        onTouchCancel={cancelLongPress}
+                        style={{ WebkitTouchCallout: 'none' }}
+                        className={`max-w-[80%] break-words rounded-2xl rounded-tr-[4px] bg-[#9FE870] text-sm leading-relaxed text-neutral-900 shadow-xs transition dark:bg-[#1F6F45] dark:text-white ${
                           hasMedia ? 'p-1.5' : 'px-3.5 py-2'
+                        } ${
+                          isMenuOpenForThis
+                            ? 'ring-2 ring-[#2E6F53] dark:ring-emerald-300'
+                            : ''
                         }`}
                       >
                         {renderBubbleContent()}
@@ -852,8 +1071,19 @@ export function LineChatView({
                         )}
                       </div>
                       <div
-                        className={`max-w-[80%] break-words rounded-2xl rounded-tl-[4px] border border-black/[0.05] bg-white text-sm leading-relaxed text-neutral-900 shadow-xs dark:border-white/10 dark:bg-neutral-800 dark:text-white ${
+                        data-testid="chat-message-bubble"
+                        onContextMenu={(e) => handleBubbleContextMenu(e, msg)}
+                        onTouchStart={(e) => handleBubbleTouchStart(e, msg)}
+                        onTouchMove={handleBubbleTouchMove}
+                        onTouchEnd={cancelLongPress}
+                        onTouchCancel={cancelLongPress}
+                        style={{ WebkitTouchCallout: 'none' }}
+                        className={`max-w-[80%] break-words rounded-2xl rounded-tl-[4px] border border-black/[0.05] bg-white text-sm leading-relaxed text-neutral-900 shadow-xs transition dark:border-white/10 dark:bg-neutral-800 dark:text-white ${
                           hasMedia ? 'p-1.5' : 'px-3.5 py-2'
+                        } ${
+                          isMenuOpenForThis
+                            ? 'ring-2 ring-[#2E6F53] dark:ring-emerald-300'
+                            : ''
                         }`}
                       >
                         {renderBubbleContent()}
@@ -870,6 +1100,37 @@ export function LineChatView({
           </div>
         )}
       </div>
+
+      {/* Inline Editing Message Banner */}
+      {editingMessage && (
+        <div
+          id="chat-editing-banner"
+          className="flex items-center justify-between gap-2 border-t border-emerald-500/25 bg-emerald-50/95 px-3 py-2 text-xs dark:border-emerald-400/25 dark:bg-emerald-950/60"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-emerald-600/15 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300">
+              <Pencil className="h-3.5 w-3.5" />
+            </span>
+            <div className="min-w-0">
+              <p className="font-semibold text-emerald-800 dark:text-emerald-300">
+                {t.chatEditingBannerTitle}
+              </p>
+              <p className="truncate text-[11px] text-neutral-600 dark:text-neutral-300">
+                {editingMessage.content}
+              </p>
+            </div>
+          </div>
+          <button
+            id="chat-cancel-edit-btn"
+            type="button"
+            onClick={handleCancelEditMessage}
+            aria-label={t.chatEditingCancelAria}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-neutral-600 transition hover:bg-black/8 hover:text-neutral-900 dark:text-neutral-300 dark:hover:bg-white/10 dark:hover:text-white cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
 
       {/* Validation / Upload Error Banner */}
       {uploadError && (
@@ -1062,14 +1323,14 @@ export function LineChatView({
         <button
           id="chat-image-upload-btn"
           type="button"
-          disabled={isSending || isRecording}
+          disabled={isSending || isRecording || Boolean(editingMessage)}
           onClick={() => imageInputRef.current?.click()}
           title={t.chatAttachImageTitle}
           aria-label={t.chatAttachImageAria}
           className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition cursor-pointer disabled:opacity-45 ${
             pendingMedia?.mediaType === 'image'
               ? 'border-[#2e483b]/35 bg-[#eef3f0] text-[#2e483b] dark:border-[#5cb58a]/40 dark:bg-[#4d9a76]/20 dark:text-[#86d1ab]'
-              : 'border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700 dark:hover:text-white'
+              : 'border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white'
           }`}
         >
           <ImagePlus className="h-4 w-4" />
@@ -1080,7 +1341,7 @@ export function LineChatView({
           <button
             id="chat-media-menu-btn"
             type="button"
-            disabled={isSending || isRecording}
+            disabled={isSending || isRecording || Boolean(editingMessage)}
             aria-expanded={mediaMenuOpen}
             aria-haspopup="menu"
             onClick={() => setMediaMenuOpen((prev) => !prev)}
@@ -1090,7 +1351,7 @@ export function LineChatView({
               mediaMenuOpen ||
               (pendingMedia && pendingMedia.mediaType !== 'image')
                 ? 'border-[#2e483b]/35 bg-[#eef3f0] text-[#2e483b] dark:border-[#5cb58a]/40 dark:bg-[#4d9a76]/20 dark:text-[#86d1ab]'
-                : 'border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700 dark:hover:text-white'
+                : 'border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white'
             }`}
           >
             <Paperclip className="h-4 w-4" />
@@ -1178,7 +1439,7 @@ export function LineChatView({
         <button
           id="chat-voice-record-btn"
           type="button"
-          disabled={isSending}
+          disabled={isSending || Boolean(editingMessage)}
           onClick={() =>
             isRecording
               ? handleStopAndSendRecording()
@@ -1189,7 +1450,7 @@ export function LineChatView({
           className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition cursor-pointer disabled:opacity-45 ${
             isRecording
               ? 'border-red-500 bg-red-500 text-white shadow-xs hover:bg-red-600'
-              : 'border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700 dark:hover:text-white'
+              : 'border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white'
           }`}
         >
           {isRecording ? (
@@ -1201,35 +1462,152 @@ export function LineChatView({
 
         {/* Message Text Input (explicit high-contrast Light & Dark Mode including :focus) */}
         <input
+          ref={textInputRef}
           id="chat-message-input"
           type="text"
           autoComplete="off"
           disabled={isRecording}
           placeholder={
-            pendingMedia
-              ? t.chatImageCaptionPlaceholder
-              : t.chatInputPlaceholder
+            editingMessage
+              ? t.chatEditingPlaceholder
+              : pendingMedia
+                ? t.chatImageCaptionPlaceholder
+                : t.chatInputPlaceholder
           }
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          className="min-w-0 flex-1 rounded-full border border-neutral-300 bg-white px-3.5 py-2 text-sm text-neutral-900 placeholder-neutral-400 caret-neutral-900 outline-none transition focus:border-[#2E8B57] focus:bg-white disabled:opacity-60 dark:border-neutral-700 dark:bg-neutral-800 dark:text-white dark:placeholder-neutral-400 dark:caret-white dark:focus:border-[#4D9A76] dark:focus:bg-neutral-800"
+          className="min-w-0 flex-1 rounded-full border border-neutral-300 bg-white px-3.5 py-2 text-sm text-neutral-900 placeholder-neutral-400 caret-neutral-900 outline-none transition focus:border-[#2E8B57] focus:bg-white disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:placeholder-slate-400 dark:caret-white dark:focus:border-[#4D9A76] dark:focus:bg-slate-800"
         />
 
-        {/* Send Button */}
+        {/* Send / Save Edit Button */}
         <button
           id="chat-send-btn"
           type="submit"
           disabled={!canSend}
-          aria-label={t.chatSendAria}
+          aria-label={editingMessage ? t.chatEditingSaveAria : t.chatSendAria}
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#06C755] text-white shadow-xs transition hover:bg-[#05b24c] disabled:cursor-not-allowed disabled:opacity-45 dark:bg-[#2E8B57] dark:hover:bg-[#257448] cursor-pointer"
         >
           {isSending ? (
             <Loader2 className="h-4 w-4 animate-spin" />
+          ) : editingMessage ? (
+            <Check className="h-4 w-4 stroke-[2.5]" />
           ) : (
             <Send className="h-4 w-4" />
           )}
         </button>
       </form>
+
+      {/* Long-Press (0.5s Mobile) / Right-Click (Desktop) Message Action Pop-up Menu */}
+      {actionMenu &&
+        createPortal(
+          (() => {
+            const msg = actionMenu.message
+            const isMine = msg.sender_id === currentUserId
+            const hasText = Boolean(msg.content?.trim())
+            const hasMedia = Boolean(msg.media_url || msg.image_url)
+            const canEdit = isMine && hasText && !hasMedia
+            const canUnsend = isMine
+            const canCopy = hasText
+
+            const menuWidth = 224
+            const approxHeight =
+              60 + (canCopy ? 42 : 0) + (canEdit ? 42 : 0) + (canUnsend ? 42 : 0)
+            const vw =
+              typeof window !== 'undefined' ? window.innerWidth : 1280
+            const vh =
+              typeof window !== 'undefined' ? window.innerHeight : 800
+            const left = Math.max(
+              12,
+              Math.min(actionMenu.x - menuWidth / 2, vw - menuWidth - 12),
+            )
+            const top = Math.max(
+              16,
+              Math.min(actionMenu.y - 16, vh - approxHeight - 16),
+            )
+
+            const previewSnippet = hasText
+              ? msg.content.trim()
+              : msg.media_type === 'video'
+                ? t.chatVideoSentPreview
+                : msg.media_type === 'audio'
+                  ? t.chatAudioSentPreview
+                  : msg.media_type === 'document'
+                    ? t.chatDocSentPreview(msg.file_name)
+                    : t.chatImageSentPreview
+
+            return (
+              <div
+                id="chat-message-action-backdrop"
+                className="fixed inset-0 z-[75] bg-black/25 backdrop-blur-[1px]"
+                onClick={() => setActionMenu(null)}
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  setActionMenu(null)
+                }}
+              >
+                <div
+                  id="chat-message-action-menu"
+                  role="menu"
+                  aria-label={t.chatActionMenuTitle}
+                  style={{ left, top, width: menuWidth }}
+                  onClick={(e) => e.stopPropagation()}
+                  className="animate-modal-in fixed overflow-hidden rounded-2xl border border-neutral-200 bg-white/98 p-1.5 shadow-2xl backdrop-blur-xl dark:border-slate-700 dark:bg-slate-900/98"
+                >
+                  <div className="border-b border-neutral-200/80 px-2.5 py-2 dark:border-slate-800">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-500 dark:text-slate-400">
+                      {t.chatActionMenuTitle}
+                    </p>
+                    <p className="mt-0.5 truncate text-xs text-neutral-800 dark:text-slate-200">
+                      {previewSnippet}
+                    </p>
+                  </div>
+
+                  <div className="mt-1 space-y-0.5">
+                    {canCopy && (
+                      <button
+                        id="chat-action-copy-btn"
+                        type="button"
+                        role="menuitem"
+                        onClick={() => void handleTriggerCopyMessage(msg)}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-neutral-800 transition hover:bg-neutral-100 dark:text-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        <Copy className="h-3.5 w-3.5 shrink-0 text-neutral-500 dark:text-slate-400" />
+                        <span>{t.chatActionCopy}</span>
+                      </button>
+                    )}
+
+                    {canEdit && (
+                      <button
+                        id="chat-action-edit-btn"
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handleStartEditMessage(msg)}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-neutral-800 transition hover:bg-neutral-100 dark:text-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        <Pencil className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                        <span>{t.chatActionEdit}</span>
+                      </button>
+                    )}
+
+                    {canUnsend && (
+                      <button
+                        id="chat-action-unsend-btn"
+                        type="button"
+                        role="menuitem"
+                        onClick={() => void handleTriggerUnsendMessage(msg)}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-red-600 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/15 cursor-pointer"
+                      >
+                        <Undo2 className="h-3.5 w-3.5 shrink-0" />
+                        <span>{t.chatActionUnsend}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )
+          })(),
+          document.body,
+        )}
 
       {/* Full-Screen Original Quality Image Lightbox (portaled to document.body) */}
       {lightboxImage &&

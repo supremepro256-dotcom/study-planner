@@ -503,12 +503,31 @@ CREATE POLICY "Accepted friends can send messages"
     )
   );
 
+ALTER TABLE public.messages ADD COLUMN IF NOT EXISTS is_read boolean NOT NULL DEFAULT false;
+ALTER TABLE public.messages ADD COLUMN IF NOT EXISTS is_edited boolean NOT NULL DEFAULT false;
+
 DROP POLICY IF EXISTS "Receivers can mark messages as read" ON public.messages;
 CREATE POLICY "Receivers can mark messages as read"
   ON public.messages
   FOR UPDATE
+  TO authenticated
   USING (auth.uid() = receiver_id)
   WITH CHECK (auth.uid() = receiver_id);
+
+DROP POLICY IF EXISTS "Senders can edit their own messages" ON public.messages;
+CREATE POLICY "Senders can edit their own messages"
+  ON public.messages
+  FOR UPDATE
+  TO authenticated
+  USING (auth.uid() = sender_id)
+  WITH CHECK (auth.uid() = sender_id);
+
+DROP POLICY IF EXISTS "Senders can unsend their own messages" ON public.messages;
+CREATE POLICY "Senders can unsend their own messages"
+  ON public.messages
+  FOR DELETE
+  TO authenticated
+  USING (auth.uid() = sender_id);
 
 -- เปิดใช้งาน Supabase Realtime และ REPLICA IDENTITY FULL สำหรับตาราง messages และ friendships (ปลอดภัยเมื่อรันซ้ำ)
 ALTER TABLE public.friendships REPLICA IDENTITY FULL;

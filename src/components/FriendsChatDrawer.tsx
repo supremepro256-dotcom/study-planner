@@ -58,6 +58,9 @@ interface FriendsChatDrawerProps {
     attachment?: ChatAttachmentInput | null,
     onProgress?: (percent: number) => void,
   ) => Promise<void>
+  onEditMessage: (messageId: string, nextContent: string) => Promise<void>
+  onUnsendMessage: (messageId: string) => Promise<void>
+  onCopyMessage: (content: string) => void
 }
 
 export function FriendsChatDrawer({
@@ -83,6 +86,9 @@ export function FriendsChatDrawer({
   onOpenChat,
   onBackToFriends,
   onSendMessage,
+  onEditMessage,
+  onUnsendMessage,
+  onCopyMessage,
 }: FriendsChatDrawerProps) {
   const { t } = usePreferences()
   const [copied, setCopied] = useState(false)
@@ -255,6 +261,9 @@ export function FriendsChatDrawer({
             isLoading={isLoadingMessages}
             onBack={onBackToFriends}
             onSendMessage={onSendMessage}
+            onEditMessage={onEditMessage}
+            onUnsendMessage={onUnsendMessage}
+            onCopyMessage={onCopyMessage}
           />
         ) : (
           <>
