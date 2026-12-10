@@ -1,6 +1,10 @@
 import { Download, Loader2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AuthScreen } from './components/AuthScreen'
+import {
+  ChatNotificationToast,
+  type ChatToastItem,
+} from './components/ChatNotificationToast'
 import { DailyHabitsCard } from './components/DailyHabitsCard'
 import { EditProfileModal } from './components/EditProfileModal'
 import { EditTaskModal } from './components/EditTaskModal'
@@ -37,6 +41,14 @@ import { formatFullDate, getGreeting } from './lib/date'
 import { getSubjectDisplayName } from './lib/i18n'
 import { getDailyBackgroundIndex } from './lib/natureBackgrounds'
 import {
+  type BrowserNotificationState,
+  getBrowserNotificationPermission,
+  playChatNotificationSound,
+  requestBrowserNotificationPermission,
+  showBrowserChatNotification,
+  unlockNotificationAudio,
+} from './lib/notifications'
+import {
   fetchConversationMessages,
   fetchFriendRelations,
   markConversationAsRead,
@@ -62,6 +74,7 @@ import type {
 } from './types'
 
 const SURFACE_MODE_KEY = 'study_planner_surface_mode_v1'
+const SOUND_ENABLED_KEY = 'study_planner_chat_sound_v1'
 
 export function App() {
   const { lang, t } = usePreferences()
@@ -78,7 +91,7 @@ export function App() {
   const [profileModalOpen, setProfileModalOpen] = useState(false)
   const [toasts, setToasts] = useState<ToastMessage[]>([])
 
-  // Friends & Real-time LINE-style Chat state
+  // Friends, LINE-style Chat & Chat Notifications state
   const [friendsDrawerOpen, setFriendsDrawerOpen] = useState(false)
   const [relations, setRelations] = useState<FriendRelation[]>([])
   const [isLoadingRelations, setIsLoadingRelations] = useState(false)
@@ -86,12 +99,55 @@ export function App() {
     useState<FriendProfile | null>(null)
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([])
   const [isLoadingMessages, setIsLoadingMessages] = useState(false)
+  const [chatToasts, setChatToasts] = useState<ChatToastItem[]>([])
+  const [notificationPermission, setNotificationPermission] =
+    useState<BrowserNotificationState>(getBrowserNotificationPermission)
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem(SOUND_ENABLED_KEY)
+      return saved !== 'false'
+    } catch {
+      return true
+    }
+  })
 
-  // Refs for Realtime callback freshness without resubscribing
-  const activeChatFriendRef = useRef<FriendProfile | null>(null)
+  // Refs for fresh state inside Realtime listeners without resubscribing
+  const friendsDrawerOpenRef = useRef(friendsDrawerOpen)
+  const activeChatFriendRef = useRef<FriendProfile | null>(activeChatFriend)
+  const relationsRef = useRef<FriendRelation[]>(relations)
+  const soundEnabledRef = useRef(soundEnabled)
+  const tRef = useRef(t)
+
+  useEffect(() => {
+    friendsDrawerOpenRef.current = friendsDrawerOpen
+  }, [friendsDrawerOpen])
+
   useEffect(() => {
     activeChatFriendRef.current = activeChatFriend
   }, [activeChatFriend])
+
+  useEffect(() => {
+    relationsRef.current = relations
+  }, [relations])
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled
+  }, [soundEnabled])
+
+  useEffect(() => {
+    tRef.current = t
+  }, [t])
+
+  // Unlock Web Audio context on first user gesture
+  useEffect(() => {
+    const unlock = () => unlockNotificationAudio()
+    window.addEventListener('pointerdown', unlock, { once: true })
+    window.addEventListener('keydown', unlock, { once: true })
+    return () => {
+      window.removeEventListener('pointerdown', unlock)
+      window.removeEventListener('keydown', unlock)
+    }
+  }, [])
 
   const [surfaceMode, setSurfaceMode] = useState<SurfaceMode>(() => {
     try {
@@ -120,6 +176,17 @@ export function App() {
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((item) => item.id !== id))
+  }, [])
+
+  const pushChatToast = useCallback((item: ChatToastItem) => {
+    setChatToasts((prev) => [...prev.slice(-2), item])
+    window.setTimeout(() => {
+      setChatToasts((prev) => prev.filter((toast) => toast.id !== item.id))
+    }, 5200)
+  }, [])
+
+  const dismissChatToast = useCallback((id: string) => {
+    setChatToasts((prev) => prev.filter((item) => item.id !== id))
   }, [])
 
   const formatStreakNotice = useCallback(
@@ -229,6 +296,7 @@ export function App() {
           setRelations([])
           setActiveChatFriend(null)
           setChatMessages([])
+          setChatToasts([])
           setFriendsDrawerOpen(false)
           setSelectedSubject('ทั้งหมด')
         } else if (event === 'SIGNED_IN' && session?.user) {
@@ -257,7 +325,47 @@ export function App() {
     }
   }, [addToast, formatStreakNotice, loadWorkspaceDataForUser])
 
-  // Real-time Supabase Subscription for Chat Messages & Friendships
+  const handleOpenChatWithFriend = useCallback(
+    async (friend: FriendProfile) => {
+      if (!profile) return
+      setFriendsDrawerOpen(true)
+      setActiveChatFriend(friend)
+      setChatToasts((prev) => prev.filter((item) => item.friendId !== friend.id))
+      setIsLoadingMessages(true)
+      try {
+        const msgs = await fetchConversationMessages(profile.id, friend.id)
+        setChatMessages(msgs)
+        await markConversationAsRead(profile.id, friend.id)
+        setRelations((prev) =>
+          prev.map((r) =>
+            r.friend.id === friend.id ? { ...r, unread_count: 0 } : r,
+          ),
+        )
+      } catch (err) {
+        addToast(
+          err instanceof Error ? err.message : 'ไม่สามารถโหลดข้อความแชทได้',
+          'error',
+        )
+      } finally {
+        setIsLoadingMessages(false)
+      }
+    },
+    [profile, addToast],
+  )
+
+  const handleOpenChatByFriendId = useCallback(
+    (friendId: string) => {
+      const found = relationsRef.current.find((r) => r.friend.id === friendId)
+      if (found) {
+        void handleOpenChatWithFriend(found.friend)
+      } else {
+        setFriendsDrawerOpen(true)
+      }
+    },
+    [handleOpenChatWithFriend],
+  )
+
+  // Real-time Supabase Subscription for Chat Messages, Unread Badges, Toast, Sound & Web Notifications
   useEffect(() => {
     if (!profile) return
 
@@ -265,21 +373,94 @@ export function App() {
     const unsubscribe = subscribeToSocialRealtime(userId, {
       onMessageInsert: (incoming) => {
         const currentFriend = activeChatFriendRef.current
+        const isDrawerOpen = friendsDrawerOpenRef.current
         const belongsToActiveChat =
-          currentFriend &&
+          Boolean(currentFriend) &&
           ((incoming.sender_id === userId &&
-            incoming.receiver_id === currentFriend.id) ||
-            (incoming.sender_id === currentFriend.id &&
+            incoming.receiver_id === currentFriend?.id) ||
+            (incoming.sender_id === currentFriend?.id &&
               incoming.receiver_id === userId))
 
         if (belongsToActiveChat) {
           setChatMessages((prev) =>
             prev.some((m) => m.id === incoming.id) ? prev : [...prev, incoming],
           )
-          if (incoming.sender_id === currentFriend.id) {
-            void markConversationAsRead(userId, currentFriend.id)
+        }
+
+        // Incoming message from a friend (not our own echo)
+        if (incoming.sender_id !== userId) {
+          const isViewingThisChat =
+            isDrawerOpen && currentFriend?.id === incoming.sender_id
+          const isTabBackgrounded =
+            document.hidden || !document.hasFocus()
+
+          const senderRelation = relationsRef.current.find(
+            (r) => r.friend.id === incoming.sender_id,
+          )
+          const senderName =
+            senderRelation?.friend.display_name ||
+            (document.documentElement.lang === 'en' ? 'Friend' : 'เพื่อน')
+
+          if (isViewingThisChat && !isTabBackgrounded) {
+            void markConversationAsRead(userId, incoming.sender_id)
+            setRelations((prev) =>
+              prev.map((r) =>
+                r.friend.id === incoming.sender_id
+                  ? {
+                      ...r,
+                      unread_count: 0,
+                      last_message: incoming.content,
+                      last_message_at: incoming.created_at,
+                    }
+                  : r,
+              ),
+            )
+          } else {
+            // Update unread badge & preview immediately
+            setRelations((prev) =>
+              prev.map((r) =>
+                r.friend.id === incoming.sender_id
+                  ? {
+                      ...r,
+                      unread_count: r.unread_count + 1,
+                      last_message: incoming.content,
+                      last_message_at: incoming.created_at,
+                    }
+                  : r,
+              ),
+            )
+
+            // Play soft Web Audio notification chime
+            if (soundEnabledRef.current) {
+              playChatNotificationSound()
+            }
+
+            // Show top-right in-app chat toast when user is on another screen
+            if (!isViewingThisChat) {
+              pushChatToast({
+                id: `${incoming.id}-${Date.now()}`,
+                friendId: incoming.sender_id,
+                friendName: senderName,
+                content: incoming.content,
+                createdAt: incoming.created_at,
+              })
+            }
+
+            // Show Web Notification (Desktop / Android PWA) when user switched tabs
+            if (
+              isTabBackgrounded &&
+              getBrowserNotificationPermission() === 'granted'
+            ) {
+              void showBrowserChatNotification({
+                title: tRef.current.browserNotificationTitle(senderName),
+                body: incoming.content,
+                tag: `chat-${incoming.sender_id}`,
+                onClick: () => handleOpenChatByFriendId(incoming.sender_id),
+              })
+            }
           }
         }
+
         void refreshFriendRelations(userId, true)
       },
       onMessageUpdate: (updated) => {
@@ -293,7 +474,12 @@ export function App() {
     })
 
     return unsubscribe
-  }, [profile, refreshFriendRelations])
+  }, [
+    profile,
+    refreshFriendRelations,
+    pushChatToast,
+    handleOpenChatByFriendId,
+  ])
 
   const handleToggleSurfaceMode = () => {
     setSurfaceMode((prev) => {
@@ -305,6 +491,46 @@ export function App() {
       }
       return next
     })
+  }
+
+  const handleToggleSound = () => {
+    setSoundEnabled((prev) => {
+      const next = !prev
+      try {
+        window.localStorage.setItem(SOUND_ENABLED_KEY, String(next))
+      } catch {
+        // ignore storage errors
+      }
+      if (next) {
+        unlockNotificationAudio()
+        playChatNotificationSound()
+      }
+      return next
+    })
+  }
+
+  const handleRequestNotifications = async () => {
+    unlockNotificationAudio()
+    const current = getBrowserNotificationPermission()
+    if (current === 'unsupported') {
+      setNotificationPermission('unsupported')
+      addToast(t.toastNotificationsUnsupported, 'info')
+      return
+    }
+    if (current === 'granted') {
+      setNotificationPermission('granted')
+      addToast(t.toastNotificationsEnabled, 'info')
+      return
+    }
+
+    const result = await requestBrowserNotificationPermission()
+    setNotificationPermission(result)
+    if (result === 'granted') {
+      if (soundEnabled) playChatNotificationSound()
+      addToast(t.toastNotificationsEnabled, 'success')
+    } else if (result === 'denied') {
+      addToast(t.toastNotificationsDenied, 'info')
+    }
   }
 
   const handleAuthenticated = async (
@@ -327,6 +553,7 @@ export function App() {
       setRelations([])
       setActiveChatFriend(null)
       setChatMessages([])
+      setChatToasts([])
       setFriendsDrawerOpen(false)
       setSelectedSubject('ทั้งหมด')
       addToast(t.toastSignedOut, 'info')
@@ -567,29 +794,6 @@ export function App() {
     }
   }
 
-  const handleOpenChatWithFriend = async (friend: FriendProfile) => {
-    if (!profile) return
-    setActiveChatFriend(friend)
-    setIsLoadingMessages(true)
-    try {
-      const msgs = await fetchConversationMessages(profile.id, friend.id)
-      setChatMessages(msgs)
-      await markConversationAsRead(profile.id, friend.id)
-      setRelations((prev) =>
-        prev.map((r) =>
-          r.friend.id === friend.id ? { ...r, unread_count: 0 } : r,
-        ),
-      )
-    } catch (err) {
-      addToast(
-        err instanceof Error ? err.message : 'ไม่สามารถโหลดข้อความแชทได้',
-        'error',
-      )
-    } finally {
-      setIsLoadingMessages(false)
-    }
-  }
-
   const handleSendChatMessage = async (content: string) => {
     if (!profile || !activeChatFriend) return
     try {
@@ -673,6 +877,8 @@ export function App() {
             surfaceMode={surfaceMode}
             canInstallPwa={canInstall}
             socialBadgeCount={socialBadgeCount}
+            notificationPermission={notificationPermission}
+            onRequestNotifications={handleRequestNotifications}
             onOpenFriendsDrawer={handleOpenFriendsDrawer}
             onInstallPwa={handleInstallPwa}
             onToggleSurfaceMode={handleToggleSurfaceMode}
@@ -791,6 +997,10 @@ export function App() {
           activeChatFriend={activeChatFriend}
           chatMessages={chatMessages}
           isLoadingMessages={isLoadingMessages}
+          notificationPermission={notificationPermission}
+          soundEnabled={soundEnabled}
+          onRequestNotifications={handleRequestNotifications}
+          onToggleSound={handleToggleSound}
           onClose={() => {
             setFriendsDrawerOpen(false)
             setActiveChatFriend(null)
@@ -805,6 +1015,13 @@ export function App() {
           onSendMessage={handleSendChatMessage}
         />
       )}
+
+      {/* Top-Right Chat Notification Toasts */}
+      <ChatNotificationToast
+        items={chatToasts}
+        onOpenChat={handleOpenChatByFriendId}
+        onDismiss={dismissChatToast}
+      />
 
       {/* Modals */}
       {editingTask && (

@@ -1,4 +1,6 @@
 import {
+  Bell,
+  BellOff,
   Check,
   Copy,
   Loader2,
@@ -7,11 +9,14 @@ import {
   UserCheck,
   UserPlus,
   Users,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react'
 import { type FormEvent, useEffect, useMemo, useState } from 'react'
 import { usePreferences } from '../context/preferencesStore'
 import { formatChatTime } from '../lib/date'
+import type { BrowserNotificationState } from '../lib/notifications'
 import { isSupabaseConfigured } from '../lib/supabase'
 import type {
   ChatMessage,
@@ -29,6 +34,10 @@ interface FriendsChatDrawerProps {
   activeChatFriend: FriendProfile | null
   chatMessages: ChatMessage[]
   isLoadingMessages: boolean
+  notificationPermission: BrowserNotificationState
+  soundEnabled: boolean
+  onRequestNotifications: () => void
+  onToggleSound: () => void
   onClose: () => void
   onCopyFriendCode: (code: string) => void
   onSearchFriend: (query: string) => Promise<FriendProfile | null>
@@ -51,6 +60,10 @@ export function FriendsChatDrawer({
   activeChatFriend,
   chatMessages,
   isLoadingMessages,
+  notificationPermission,
+  soundEnabled,
+  onRequestNotifications,
+  onToggleSound,
   onClose,
   onCopyFriendCode,
   onSearchFriend,
@@ -251,7 +264,63 @@ export function FriendsChatDrawer({
             </div>
 
             {/* Scrollable Body */}
-            <div className="flex-1 space-y-5 overflow-y-auto p-4 safe-bottom">
+            <div className="flex-1 space-y-4 overflow-y-auto p-4 safe-bottom">
+              {/* Notification Permission & Sound Control Strip */}
+              <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#2f3437]/8 bg-white px-3.5 py-2.5 shadow-2xs dark:border-white/10 dark:bg-[#1f2623]">
+                <div className="min-w-0 flex-1">
+                  {notificationPermission === 'granted' ? (
+                    <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                      <Bell className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{t.notificationsEnabledLabel}</span>
+                    </div>
+                  ) : notificationPermission === 'denied' ? (
+                    <div className="flex items-center gap-1.5 text-xs text-[#6b6f76] dark:text-[#989f9c]">
+                      <BellOff className="h-3.5 w-3.5 shrink-0 text-red-500/80" />
+                      <span className="truncate">{t.notificationsBlockedLabel}</span>
+                    </div>
+                  ) : notificationPermission === 'unsupported' ? (
+                    <div className="flex items-center gap-1.5 text-xs text-[#6b6f76] dark:text-[#989f9c]">
+                      <BellOff className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">
+                        {t.notificationsUnsupportedLabel}
+                      </span>
+                    </div>
+                  ) : (
+                    <button
+                      id="enable-notifications-btn"
+                      type="button"
+                      onClick={onRequestNotifications}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#2e483b] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-[#243a2f] dark:bg-[#3f765b] dark:hover:bg-[#34644d] cursor-pointer"
+                    >
+                      <Bell className="h-3.5 w-3.5 shrink-0" />
+                      <span>{t.enableNotificationsBtn}</span>
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  id="toggle-sound-btn"
+                  type="button"
+                  onClick={onToggleSound}
+                  title={soundEnabled ? t.soundToggleOn : t.soundToggleOff}
+                  aria-label={soundEnabled ? t.soundToggleOn : t.soundToggleOff}
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition cursor-pointer ${
+                    soundEnabled
+                      ? 'border-[#2f3437]/10 bg-[#f7f6f3] text-[#2f3437] hover:bg-[#efeee9] dark:border-white/10 dark:bg-white/[0.06] dark:text-[#eceeed] dark:hover:bg-white/[0.11]'
+                      : 'border-[#2f3437]/10 bg-transparent text-[#8b8e93] hover:bg-black/5 dark:border-white/10 dark:text-[#787e7b] dark:hover:bg-white/[0.06]'
+                  }`}
+                >
+                  {soundEnabled ? (
+                    <Volume2 className="h-3.5 w-3.5 text-[#2E6F53] dark:text-[#68b58f]" />
+                  ) : (
+                    <VolumeX className="h-3.5 w-3.5" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {soundEnabled ? t.soundToggleOn : t.soundToggleOff}
+                  </span>
+                </button>
+              </div>
+
               {/* 1. My Friend ID Card + Copy Button */}
               <div className="rounded-2xl border border-[#2e483b]/15 bg-white p-4 shadow-2xs dark:border-white/10 dark:bg-[#1f2623]">
                 <p className="text-[11px] font-medium text-[#6b6f76] dark:text-[#989f9c]">
@@ -538,9 +607,10 @@ export function FriendsChatDrawer({
                               <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#2e483b]/12 text-sm font-semibold text-[#2e483b] dark:bg-[#4d9a76]/20 dark:text-[#86d1ab]">
                                 {rel.friend.display_name.charAt(0).toUpperCase()}
                                 {rel.unread_count > 0 && (
-                                  <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#06C755] px-1 text-[10px] font-bold text-white tabular-nums">
-                                    {rel.unread_count}
-                                  </span>
+                                  <span
+                                    aria-hidden="true"
+                                    className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-red-500 dark:border-[#1f2623]"
+                                  />
                                 )}
                               </div>
 
@@ -549,6 +619,14 @@ export function FriendsChatDrawer({
                                   <span className="truncate text-sm font-semibold text-[#2f3437] dark:text-[#eceeed]">
                                     {rel.friend.display_name}
                                   </span>
+                                  {rel.unread_count > 0 && (
+                                    <span
+                                      data-testid="friend-unread-badge"
+                                      className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-red-500 px-1.5 text-[10px] font-bold text-white shadow-2xs tabular-nums"
+                                    >
+                                      {rel.unread_count > 99 ? '99+' : rel.unread_count}
+                                    </span>
+                                  )}
                                   <span className="shrink-0 text-[11px] font-medium text-amber-700 dark:text-amber-300 tabular-nums">
                                     🔥 {rel.friend.streak_count}
                                   </span>

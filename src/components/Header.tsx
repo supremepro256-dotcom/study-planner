@@ -1,4 +1,5 @@
 import {
+  Bell,
   BookOpen,
   ChevronDown,
   Download,
@@ -14,6 +15,7 @@ import {
 import { useEffect, useRef, useState } from 'react'
 import { usePreferences } from '../context/preferencesStore'
 import { formatFullDate } from '../lib/date'
+import type { BrowserNotificationState } from '../lib/notifications'
 import { isSupabaseConfigured } from '../lib/supabase'
 import type { SurfaceMode, UserProfile } from '../types'
 
@@ -22,6 +24,8 @@ interface HeaderProps {
   surfaceMode: SurfaceMode
   canInstallPwa: boolean
   socialBadgeCount: number
+  notificationPermission: BrowserNotificationState
+  onRequestNotifications: () => void
   onOpenFriendsDrawer: () => void
   onInstallPwa: () => void
   onToggleSurfaceMode: () => void
@@ -34,6 +38,8 @@ export function Header({
   surfaceMode,
   canInstallPwa,
   socialBadgeCount,
+  notificationPermission,
+  onRequestNotifications,
   onOpenFriendsDrawer,
   onInstallPwa,
   onToggleSurfaceMode,
@@ -86,7 +92,7 @@ export function Header({
 
         {/* Right: Friends & Chat, Streak Pill, Language, Dark Mode, PWA Install, Profile Menu */}
         <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-          {/* Friends & LINE-style Chat Button */}
+          {/* Friends & LINE-style Chat Button with Red Unread Badge */}
           <button
             id="header-friends-btn"
             type="button"
@@ -100,9 +106,9 @@ export function Header({
             {socialBadgeCount > 0 && (
               <span
                 id="header-friends-badge"
-                className="flex h-4 min-w-4 items-center justify-center rounded-full bg-[#06C755] px-1 text-[10px] font-bold text-white tabular-nums"
+                className="flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white shadow-xs tabular-nums"
               >
-                {socialBadgeCount > 9 ? '9+' : socialBadgeCount}
+                {socialBadgeCount > 99 ? '99+' : socialBadgeCount}
               </span>
             )}
           </button>
@@ -253,6 +259,29 @@ export function Header({
                         ? t.menuSwitchSolid
                         : t.menuSwitchGlass}
                     </span>
+                  </button>
+
+                  <button
+                    id="menu-enable-notifications-btn"
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      onRequestNotifications()
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-sm text-[#2f3437] transition hover:bg-[#2f3437]/[0.05] dark:text-[#eceeed] dark:hover:bg-white/[0.07] cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Bell className="h-4 w-4 text-[#6b6f76] dark:text-[#a4aaa7]" />
+                      <span>
+                        {notificationPermission === 'granted'
+                          ? t.notificationsEnabledLabel
+                          : t.enableNotificationsBtn}
+                      </span>
+                    </span>
+                    {notificationPermission === 'granted' && (
+                      <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                    )}
                   </button>
 
                   {canInstallPwa && (

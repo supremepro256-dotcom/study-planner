@@ -713,8 +713,7 @@ export function subscribeToSocialRealtime(
     }
   }
 
-  // Local Preview cross-tab listener
-  if (!previewBroadcast) return () => {}
+  // Local Preview cross-tab & single-tab incoming listener
   const onMsg = (event: MessageEvent) => {
     const payload = event.data as
       | { type: 'message_inserted'; message: ChatMessage }
@@ -735,6 +734,27 @@ export function subscribeToSocialRealtime(
       handlers.onFriendshipChange()
     }
   }
-  previewBroadcast.addEventListener('message', onMsg)
-  return () => previewBroadcast.removeEventListener('message', onMsg)
+
+  const onCustomIncoming = (event: Event) => {
+    const custom = event as CustomEvent<ChatMessage>
+    const msg = custom.detail
+    if (!msg?.id || !msg.sender_id || !msg.receiver_id) return
+    if (msg.sender_id === userId || msg.receiver_id === userId) {
+      const existing = readJson<ChatMessage[]>(LOCAL_MESSAGES_KEY, [])
+      if (!existing.some((item) => item.id === msg.id)) {
+        writeJson(LOCAL_MESSAGES_KEY, [...existing, msg])
+      }
+      handlers.onMessageInsert(msg)
+    }
+  }
+
+  previewBroadcast?.addEventListener('message', onMsg)
+  window.addEventListener('study_planner_preview_incoming_message', onCustomIncoming)
+  return () => {
+    previewBroadcast?.removeEventListener('message', onMsg)
+    window.removeEventListener(
+      'study_planner_preview_incoming_message',
+      onCustomIncoming,
+    )
+  }
 }

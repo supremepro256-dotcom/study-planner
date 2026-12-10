@@ -237,6 +237,20 @@ export const translations = {
     toastFriendAccepted: (name: string) => `ยอมรับ ${name} เป็นเพื่อนแล้ว!`,
     toastFriendRejected: 'ปฏิเสธคำขอเป็นเพื่อนแล้ว',
     toastFriendRequestCanceled: 'ยกเลิกคำขอเป็นเพื่อนแล้ว',
+    // Chat Notifications & Web Notification API
+    enableNotificationsBtn: 'เปิดการแจ้งเตือน',
+    notificationsEnabledLabel: 'เปิดการแจ้งเตือนแล้ว',
+    notificationsBlockedLabel: 'เบราว์เซอร์บล็อกการแจ้งเตือน',
+    notificationsUnsupportedLabel: 'เบราว์เซอร์ไม่รองรับการแจ้งเตือน',
+    notificationsBannerDesc: 'รับแจ้งเตือนเมื่อมีข้อความใหม่จากเพื่อนแม้สลับไปแท็บอื่น',
+    chatToastOpenHint: 'แตะเพื่อเปิดแชท',
+    browserNotificationTitle: (name: string) => `ข้อความใหม่จาก ${name}`,
+    toastNotificationsEnabled: 'เปิดการแจ้งเตือนข้อความใหม่เรียบร้อยแล้ว',
+    toastNotificationsDenied:
+      'ไม่ได้รับอนุญาตการแจ้งเตือน สามารถเปิดใหม่ได้ในการตั้งค่าเบราว์เซอร์',
+    toastNotificationsUnsupported: 'อุปกรณ์หรือเบราว์เซอร์นี้ไม่รองรับ Web Notification',
+    soundToggleOn: 'เสียงแจ้งเตือน: เปิด',
+    soundToggleOff: 'เสียงแจ้งเตือน: ปิด',
   },
   en: {
     pageTitle: 'Study Planner — Minimalist Study & Daily Habits',
@@ -455,6 +469,20 @@ export const translations = {
     toastFriendAccepted: (name: string) => `You and ${name} are now friends!`,
     toastFriendRejected: 'Friend request declined',
     toastFriendRequestCanceled: 'Friend request canceled',
+    // Chat Notifications & Web Notification API
+    enableNotificationsBtn: 'Enable Notifications',
+    notificationsEnabledLabel: 'Notifications On',
+    notificationsBlockedLabel: 'Notifications blocked by browser',
+    notificationsUnsupportedLabel: 'Notifications not supported',
+    notificationsBannerDesc: 'Get notified of new friend messages even on another tab',
+    chatToastOpenHint: 'Tap to open chat',
+    browserNotificationTitle: (name: string) => `New message from ${name}`,
+    toastNotificationsEnabled: 'Browser chat notifications enabled',
+    toastNotificationsDenied:
+      'Notification permission denied. You can re-enable it in browser settings.',
+    toastNotificationsUnsupported: 'This browser does not support Web Notifications',
+    soundToggleOn: 'Sound: On',
+    soundToggleOff: 'Sound: Muted',
   },
 } as const
 
