@@ -61,7 +61,7 @@ export interface ScienceDifficultyOption {
   stake: number
   payout: number
   timeoutSeconds: number
-  optionCount: 3 | 4 | 5
+  optionCount: 3 | 4 | 5 | null
 }
 
 export const SCIENCE_DIFFICULTY_OPTIONS: ScienceDifficultyOption[] = [
@@ -101,6 +101,18 @@ export const SCIENCE_DIFFICULTY_OPTIONS: ScienceDifficultyOption[] = [
     timeoutSeconds: 30,
     optionCount: 5,
   },
+  {
+    id: 'special',
+    emoji: '⭐',
+    labelTh: 'โจทย์พิเศษ',
+    labelEn: 'Special',
+    badgeTh: 'โหมดพิเศษ',
+    badgeEn: 'Special Mode',
+    stake: 10,
+    payout: 20,
+    timeoutSeconds: 20,
+    optionCount: null,
+  },
 ]
 
 export function getScienceDifficultyConfig(
@@ -130,7 +142,9 @@ export function normalizeScienceGameRow(raw: Record<string, unknown>): ScienceGa
       ? raw.subject
       : 'physics'
   const difficulty: ScienceDifficulty =
-    raw.difficulty === 'medium' || raw.difficulty === 'hard'
+    raw.difficulty === 'medium' ||
+    raw.difficulty === 'hard' ||
+    raw.difficulty === 'special'
       ? raw.difficulty
       : 'easy'
   const diffCfg = getScienceDifficultyConfig(difficulty)
@@ -280,8 +294,18 @@ function scheduleLocalBotAnswer(game: ScienceGame): void {
   const botAlreadyAnswered = game.player_b_answers.some((a) => a.q_index === qIndex)
   if (botAlreadyAnswered) return
 
-  const minDelay = game.difficulty === 'easy' ? 1800 : game.difficulty === 'medium' ? 2400 : 2800
-  const jitter = game.difficulty === 'easy' ? 2600 : game.difficulty === 'medium' ? 4200 : 5000
+  const minDelay =
+    game.difficulty === 'easy'
+      ? 1800
+      : game.difficulty === 'medium' || game.difficulty === 'special'
+        ? 2400
+        : 2800
+  const jitter =
+    game.difficulty === 'easy'
+      ? 2600
+      : game.difficulty === 'medium' || game.difficulty === 'special'
+        ? 4200
+        : 5000
   const delayMs = minDelay + Math.floor(Math.random() * jitter)
 
   localScienceBotAnswerTimer = window.setTimeout(() => {
@@ -304,7 +328,8 @@ function scheduleLocalBotAnswer(game: ScienceGame): void {
     const accuracy =
       localScienceGame.difficulty === 'easy'
         ? 0.72
-        : localScienceGame.difficulty === 'medium'
+        : localScienceGame.difficulty === 'medium' ||
+            localScienceGame.difficulty === 'special'
           ? 0.62
           : 0.52
     const willBeCorrect = Math.random() < accuracy
@@ -426,7 +451,9 @@ export async function fetchScienceQuestionsByIds(
             ? row.subject
             : 'physics',
         difficulty:
-          row.difficulty === 'medium' || row.difficulty === 'hard'
+          row.difficulty === 'medium' ||
+          row.difficulty === 'hard' ||
+          row.difficulty === 'special'
             ? row.difficulty
             : 'easy',
         question: String(row.question ?? ''),
@@ -471,8 +498,18 @@ export async function findOrCreateScienceMatch(
     throw new Error('INSUFFICIENT_CREDITS')
   }
 
-  const allPoolIds = SCIENCE_QUESTION_BANK.filter(
-    (q) => q.subject === subject && q.difficulty === difficulty,
+  const allPoolIds = (
+    difficulty === 'special'
+      ? SCIENCE_QUESTION_BANK.filter(
+          (q) =>
+            q.subject === subject &&
+            (q.difficulty === 'special' ||
+              q.difficulty === 'medium' ||
+              q.difficulty === 'hard'),
+        )
+      : SCIENCE_QUESTION_BANK.filter(
+          (q) => q.subject === subject && q.difficulty === difficulty,
+        )
   ).map((q) => q.id)
   const pickedIds = fisherYatesShuffle(allPoolIds).slice(
     0,

@@ -651,14 +651,15 @@ export function ScienceBattleArena({
             </div>
           </div>
 
-          {/* 2. Difficulty Picker (Easy 5->10 10s 3-opt | Medium 10->15 20s 4-opt | Hard 15->30 30s 5-opt) */}
+          {/* 2. Difficulty Picker (Easy 5->10 10s 3-opt | Medium 10->15 20s 4-opt | Hard 15->30 30s 5-opt | Special 10->20 20s) */}
           <div className="mt-5">
             <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[#4b5258] dark:text-neutral-300">
               {t.sciChooseDifficultyLabel}
             </p>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
               {SCIENCE_DIFFICULTY_OPTIONS.map((diff) => {
                 const isSelected = selectedDifficulty === diff.id
+                const isSpecial = diff.id === 'special'
                 const affordable = profile.credits >= diff.stake
                 return (
                   <button
@@ -668,8 +669,12 @@ export function ScienceBattleArena({
                     onClick={() => setSelectedDifficulty(diff.id)}
                     className={`flex flex-col items-start rounded-2xl border p-3.5 text-left transition cursor-pointer ${
                       isSelected
-                        ? 'border-[#2e483b] bg-[#2e483b]/12 ring-2 ring-[#2e483b]/25 dark:border-[#68b58f] dark:bg-[#4d9a76]/20 dark:ring-[#68b58f]/30'
-                        : 'border-[#2f3437]/12 bg-white/65 hover:border-[#2e483b]/40 hover:bg-white/85 dark:border-white/12 dark:bg-white/[0.04] dark:hover:border-white/25 dark:hover:bg-white/[0.08]'
+                        ? isSpecial
+                          ? 'border-amber-500 bg-amber-500/14 ring-2 ring-amber-500/30 dark:border-amber-400 dark:bg-amber-400/18 dark:ring-amber-400/30'
+                          : 'border-[#2e483b] bg-[#2e483b]/12 ring-2 ring-[#2e483b]/25 dark:border-[#68b58f] dark:bg-[#4d9a76]/20 dark:ring-[#68b58f]/30'
+                        : isSpecial
+                          ? 'border-amber-400/45 bg-amber-50/60 hover:border-amber-500/70 hover:bg-amber-50/85 dark:border-amber-400/25 dark:bg-amber-500/[0.06] dark:hover:border-amber-400/45 dark:hover:bg-amber-500/[0.12]'
+                          : 'border-[#2f3437]/12 bg-white/65 hover:border-[#2e483b]/40 hover:bg-white/85 dark:border-white/12 dark:bg-white/[0.04] dark:hover:border-white/25 dark:hover:bg-white/[0.08]'
                     } ${!affordable ? 'opacity-70' : ''}`}
                   >
                     <div className="flex w-full items-center justify-between gap-1.5">
@@ -682,7 +687,13 @@ export function ScienceBattleArena({
                           {t.xoInsufficientBadge}
                         </span>
                       ) : (
-                        <span className="rounded-full bg-[#2f3437]/8 px-2 py-0.5 text-[10px] font-semibold text-[#4b5258] dark:bg-white/10 dark:text-neutral-300">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            isSpecial
+                              ? 'bg-amber-500/20 text-amber-900 dark:bg-amber-400/20 dark:text-amber-200'
+                              : 'bg-[#2f3437]/8 text-[#4b5258] dark:bg-white/10 dark:text-neutral-300'
+                          }`}
+                        >
                           {lang === 'en' ? diff.badgeEn : diff.badgeTh}
                         </span>
                       )}
@@ -1199,7 +1210,7 @@ export function ScienceBattleArena({
               <div
                 id="science-options-grid"
                 className={`grid grid-cols-1 gap-2.5 ${
-                  currentQuestion.options.length === 3
+                  currentQuestion.options.length <= 3
                     ? 'sm:grid-cols-1'
                     : 'sm:grid-cols-2'
                 }`}
@@ -1213,8 +1224,10 @@ export function ScienceBattleArena({
                     lang === 'en'
                       ? OPTION_LABELS_EN[idx] ?? String(idx + 1)
                       : OPTION_LABELS_TH[idx] ?? String(idx + 1)
-                  const isFifthOddItem =
-                    currentQuestion.options.length === 5 && idx === 4
+                  const isOddLastItem =
+                    currentQuestion.options.length > 3 &&
+                    currentQuestion.options.length % 2 === 1 &&
+                    idx === currentQuestion.options.length - 1
 
                   let optionStyle =
                     'border-[#2f3437]/15 bg-white/80 text-[#1e2326] hover:border-[#2e483b] hover:bg-white dark:border-white/14 dark:bg-neutral-800/80 dark:text-neutral-100 dark:hover:border-[#68b58f] dark:hover:bg-neutral-800 cursor-pointer'
@@ -1240,7 +1253,7 @@ export function ScienceBattleArena({
                       disabled={answered || isSubmittingAnswer || remainingSeconds === 0}
                       onClick={() => void handleSelectOption(idx)}
                       className={`flex items-center gap-3 rounded-2xl border-2 px-4 py-3.5 text-left text-sm font-medium transition ${optionStyle} ${
-                        isFifthOddItem ? 'sm:col-span-2' : ''
+                        isOddLastItem ? 'sm:col-span-2' : ''
                       }`}
                     >
                       <span

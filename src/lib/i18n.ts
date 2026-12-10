@@ -564,16 +564,21 @@ export const translations = {
       'เลือกวิชาและระดับความยากเพื่อจับคู่ดวล 10 ข้อแบบเรียลไทม์ (กติกา เวลา และจำนวนตัวเลือกตามระดับ)',
     sciChooseSubjectLabel: '1. เลือกวิชาที่ต้องการแข่ง',
     sciChooseDifficultyLabel: '2. เลือกระดับความยาก (เครดิต / เวลา / ตัวเลือก)',
-    sciEntrySummary: (stake: number, payout: number, sec: number, choices: number) =>
-      `ลง ${stake} ชนะ ${payout} 🪙 • เสมอคืน ${stake} • ${sec} วิ/ข้อ • ${choices} ตัวเลือก`,
-    sciDifficultyMetaLine: (sec: number, choices: number) =>
-      `⏱ ${sec} วิ/ข้อ • ${choices} ตัวเลือก`,
+    sciEntrySummary: (
+      stake: number,
+      payout: number,
+      sec: number,
+      choices: number | null,
+    ) =>
+      `ลง ${stake} ชนะ ${payout} 🪙 • เสมอคืน ${stake} • ${sec} วิ/ข้อ • ${choices !== null ? `${choices} ตัวเลือก` : 'ตัวเลือกตามโจทย์'}`,
+    sciDifficultyMetaLine: (sec: number, choices: number | null) =>
+      `⏱ ${sec} วิ/ข้อ • ${choices !== null ? `${choices} ตัวเลือก` : 'ตัวเลือกตามโจทย์'}`,
     sciFindMatchBtn: 'ค้นหาคู่แข่งวิทย์',
     sciRulesTitle: 'กติกาการแข่ง Science Battle',
     sciRulesList: [
       'ง่าย: ลง 5 ชนะ 10 (เสมอคืน 5) • 10 วิ/ข้อ • 3 ตัวเลือก | ปานกลาง: ลง 10 ชนะ 15 (เสมอคืน 10) • 20 วิ/ข้อ • 4 ตัวเลือก',
-      'ยาก: ลง 15 ชนะ 30 (เสมอคืน 15) • 30 วิ/ข้อ • 5 ตัวเลือก (จับคู่เฉพาะวิชาและระดับเดียวกันเท่านั้น)',
-      'สุ่มข้อสอบชุดเดียวกัน 10 ข้อไม่ซ้ำกันด้วย Fisher-Yates Shuffle จากคลังข้อสอบทั้งหมด',
+      'ยาก: ลง 15 ชนะ 30 (เสมอคืน 15) • 30 วิ/ข้อ • 5 ตัวเลือก | โจทย์พิเศษ: ลง 10 ชนะ 20 (เสมอคืน 10) • 20 วิ/ข้อ',
+      'สุ่มข้อสอบชุดเดียวกัน 10 ข้อไม่ซ้ำกันด้วย Fisher-Yates Shuffle จากคลังข้อสอบทั้งหมด (รองรับ 200+ ข้อ/ระดับ)',
       'ตัดสินจากจำนวนข้อที่ตอบถูกมากที่สุด หากคะแนนเท่ากันผู้ที่ใช้เวลารวมน้อยกว่าจะชนะ',
     ],
     sciSearchingTitle: 'กำลังค้นหาคู่แข่งสายวิทย์...',
@@ -1159,16 +1164,21 @@ export const translations = {
       'Pick a subject & difficulty for a live 10-question duel (stakes, timer & choices scale by tier)',
     sciChooseSubjectLabel: '1. Choose Subject',
     sciChooseDifficultyLabel: '2. Choose Difficulty (Credits / Timer / Choices)',
-    sciEntrySummary: (stake: number, payout: number, sec: number, choices: number) =>
-      `Entry ${stake} → Win ${payout} 🪙 • Draw +${stake} • ${sec}s/Q • ${choices} choices`,
-    sciDifficultyMetaLine: (sec: number, choices: number) =>
-      `⏱ ${sec}s/Q • ${choices} choices`,
+    sciEntrySummary: (
+      stake: number,
+      payout: number,
+      sec: number,
+      choices: number | null,
+    ) =>
+      `Entry ${stake} → Win ${payout} 🪙 • Draw +${stake} • ${sec}s/Q • ${choices !== null ? `${choices} choices` : 'Dynamic choices'}`,
+    sciDifficultyMetaLine: (sec: number, choices: number | null) =>
+      `⏱ ${sec}s/Q • ${choices !== null ? `${choices} choices` : 'Dynamic choices'}`,
     sciFindMatchBtn: 'Find Science Match',
     sciRulesTitle: 'Science Battle Rules',
     sciRulesList: [
       'Easy: Entry 5 → Win 10 (Draw 5) • 10s/Q • 3 choices | Medium: Entry 10 → Win 15 (Draw 10) • 20s/Q • 4 choices',
-      'Hard: Entry 15 → Win 30 (Draw 15) • 30s/Q • 5 choices (matches exact same subject & difficulty)',
-      'Draws 10 unique shared questions via Fisher-Yates shuffle across the full question bank.',
+      'Hard: Entry 15 → Win 30 (Draw 15) • 30s/Q • 5 choices | Special: Entry 10 → Win 20 (Draw 10) • 20s/Q',
+      'Draws 10 unique shared questions via Fisher-Yates shuffle across the full question bank (200+ ready).',
       'Most correct answers wins; if tied on score, the faster total response time wins.',
     ],
     sciSearchingTitle: 'Searching for a Science Rival...',

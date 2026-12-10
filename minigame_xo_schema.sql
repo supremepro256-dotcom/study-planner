@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS public.xo_games (
   winner_id uuid REFERENCES auth.users (id) ON DELETE SET NULL,
   winner_symbol text CHECK (winner_symbol IN ('X', 'O', 'DRAW')),
   end_reason text CHECK (end_reason IN ('win', 'draw', 'timeout', 'forfeit', 'cancelled')),
-  turn_timeout_seconds integer NOT NULL DEFAULT 20 CHECK (turn_timeout_seconds > 0),
+  turn_timeout_seconds integer NOT NULL DEFAULT 10 CHECK (turn_timeout_seconds > 0),
   turn_started_at timestamptz,
   move_count integer NOT NULL DEFAULT 0,
   credits_deducted boolean NOT NULL DEFAULT false,
@@ -242,6 +242,7 @@ BEGIN
     SET player_o_id = v_uid,
         status = 'playing',
         current_turn = 'X',
+        turn_timeout_seconds = 10,
         turn_started_at = now(),
         credits_deducted = true,
         settled = false
@@ -272,7 +273,7 @@ BEGIN
     ARRAY['','','','','','','','','']::text[],
     'X',
     'waiting',
-    20,
+    10,
     false,
     false
   )

@@ -136,7 +136,7 @@ export interface XoGame {
 
 export type ScienceSubject = 'physics' | 'chemistry' | 'biology'
 
-export type ScienceDifficulty = 'easy' | 'medium' | 'hard'
+export type ScienceDifficulty = 'easy' | 'medium' | 'hard' | 'special'
 
 export interface ScienceQuestion {
   id: string
