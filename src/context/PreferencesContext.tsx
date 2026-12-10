@@ -11,10 +11,11 @@ import {
   getRandomAmbientVideoId,
 } from '../lib/ambientVideos'
 import { translations } from '../lib/i18n'
-import type { BackgroundMode, Language, ThemeMode } from '../types'
+import type { BackgroundMode, Language, ThemeMode, VideoQuality } from '../types'
 import {
   DEFAULT_BG_BRIGHTNESS,
   DEFAULT_CARD_OPACITY,
+  DEFAULT_VIDEO_QUALITY,
   MAX_BG_BRIGHTNESS,
   MIN_BG_BRIGHTNESS,
   PreferencesContext,
@@ -25,6 +26,7 @@ const THEME_STORAGE_KEY = 'study_planner_theme_v1'
 const LANG_STORAGE_KEY = 'study_planner_lang_v1'
 const BG_MODE_STORAGE_KEY = 'study_planner_bg_mode_v1'
 const VIDEO_ID_STORAGE_KEY = 'study_planner_ambient_video_id_v1'
+const VIDEO_QUALITY_STORAGE_KEY = 'study_planner_ambient_video_quality_v1'
 const BG_BRIGHTNESS_STORAGE_KEY = 'study_planner_bg_brightness_v2'
 const CARD_OPACITY_STORAGE_KEY = 'study_planner_card_opacity_v1'
 
@@ -76,6 +78,18 @@ function getInitialVideoId(): string {
   return DEFAULT_AMBIENT_VIDEO_ID
 }
 
+function getInitialVideoQuality(): VideoQuality {
+  try {
+    const saved = window.localStorage.getItem(VIDEO_QUALITY_STORAGE_KEY)
+    if (saved === '1080p' || saved === '4k') {
+      return saved
+    }
+  } catch {
+    // ignore storage access issues
+  }
+  return DEFAULT_VIDEO_QUALITY
+}
+
 function getInitialBrightness(): number {
   try {
     const raw = window.localStorage.getItem(BG_BRIGHTNESS_STORAGE_KEY)
@@ -112,6 +126,9 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   )
   const [selectedVideoId, setSelectedVideoIdState] =
     useState<string>(getInitialVideoId)
+  const [videoQuality, setVideoQualityState] = useState<VideoQuality>(
+    getInitialVideoQuality,
+  )
   const [backgroundBrightness, setBackgroundBrightnessState] =
     useState<number>(getInitialBrightness)
   const [cardOpacity, setCardOpacityState] = useState<number>(
@@ -161,6 +178,14 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       // ignore storage errors
     }
   }, [selectedVideoId])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(VIDEO_QUALITY_STORAGE_KEY, videoQuality)
+    } catch {
+      // ignore storage errors
+    }
+  }, [videoQuality])
 
   useEffect(() => {
     try {
@@ -228,6 +253,10 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     setSelectedVideoIdState((prev) => getRandomAmbientVideoId(prev))
   }, [])
 
+  const setVideoQuality = useCallback((next: VideoQuality) => {
+    setVideoQualityState(next)
+  }, [])
+
   const setBackgroundBrightness = useCallback((value: number) => {
     setBackgroundBrightnessState(
       clamp(value, MIN_BG_BRIGHTNESS, MAX_BG_BRIGHTNESS),
@@ -258,6 +287,8 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       selectedVideoId,
       setSelectedVideoId,
       selectRandomVideo,
+      videoQuality,
+      setVideoQuality,
       backgroundBrightness,
       setBackgroundBrightness,
       cardOpacity,
@@ -276,6 +307,8 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       selectedVideoId,
       setSelectedVideoId,
       selectRandomVideo,
+      videoQuality,
+      setVideoQuality,
       backgroundBrightness,
       setBackgroundBrightness,
       cardOpacity,

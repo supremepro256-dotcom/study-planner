@@ -1,11 +1,12 @@
 import { createContext, useContext } from 'react'
 import type { TranslationDict } from '../lib/i18n'
-import type { BackgroundMode, Language, ThemeMode } from '../types'
+import type { BackgroundMode, Language, ThemeMode, VideoQuality } from '../types'
 
 export const DEFAULT_BG_BRIGHTNESS = 115
 export const MIN_BG_BRIGHTNESS = 50
 export const MAX_BG_BRIGHTNESS = 150
 export const DEFAULT_CARD_OPACITY = 70
+export const DEFAULT_VIDEO_QUALITY: VideoQuality = '1080p'
 
 export interface PreferencesContextValue {
   theme: ThemeMode
@@ -22,6 +23,8 @@ export interface PreferencesContextValue {
   selectedVideoId: string
   setSelectedVideoId: (id: string) => void
   selectRandomVideo: () => void
+  videoQuality: VideoQuality
+  setVideoQuality: (next: VideoQuality) => void
   backgroundBrightness: number
   setBackgroundBrightness: (value: number) => void
   cardOpacity: number

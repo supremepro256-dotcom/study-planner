@@ -93,6 +93,8 @@ export type SurfaceMode = 'glass' | 'solid'
 
 export type BackgroundMode = 'photo' | 'video' | 'static'
 
+export type VideoQuality = '1080p' | '4k'
+
 export type ThemeMode = 'light' | 'dark'
 
 export type Language = 'th' | 'en'

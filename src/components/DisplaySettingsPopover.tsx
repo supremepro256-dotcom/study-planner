@@ -4,9 +4,11 @@ import {
   Film,
   Image as ImageIcon,
   Layers,
+  Monitor,
   RotateCcw,
   Shuffle,
   SlidersHorizontal,
+  Sparkles,
   SunMedium,
   X,
 } from 'lucide-react'
@@ -17,7 +19,7 @@ import {
   usePreferences,
 } from '../context/preferencesStore'
 import { AMBIENT_NATURE_VIDEOS } from '../lib/ambientVideos'
-import type { BackgroundMode } from '../types'
+import type { BackgroundMode, VideoQuality } from '../types'
 
 interface DisplaySettingsPopoverProps {
   variant?: 'header' | 'floating'
@@ -36,6 +38,8 @@ export function DisplaySettingsPopover({
     selectedVideoId,
     setSelectedVideoId,
     selectRandomVideo,
+    videoQuality,
+    setVideoQuality,
     backgroundBrightness,
     setBackgroundBrightness,
     cardOpacity,
@@ -90,6 +94,29 @@ export function DisplaySettingsPopover({
       title: t.bgModeStaticTitle,
       desc: t.bgModeStaticDesc,
       Icon: BatteryCharging,
+    },
+  ]
+
+  const qualityOptions: Array<{
+    id: VideoQuality
+    title: string
+    desc: string
+    badge: string
+    Icon: typeof Monitor
+  }> = [
+    {
+      id: '1080p',
+      title: t.videoQuality1080Title,
+      desc: t.videoQuality1080Desc,
+      badge: t.videoQuality1080Badge,
+      Icon: Monitor,
+    },
+    {
+      id: '4k',
+      title: t.videoQuality4kTitle,
+      desc: t.videoQuality4kDesc,
+      badge: t.videoQuality4kBadge,
+      Icon: Sparkles,
     },
   ]
 
@@ -164,7 +191,10 @@ export function DisplaySettingsPopover({
               {backgroundMode === 'video' && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300">
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                  {t.videoLiveBadge}
+                  {t.videoLiveBadge} •{' '}
+                  {videoQuality === '4k'
+                    ? t.videoQuality4kBadge
+                    : t.videoQuality1080Badge}
                 </span>
               )}
             </div>
@@ -212,70 +242,132 @@ export function DisplaySettingsPopover({
             </p>
           </div>
 
-          {/* 2. Ambient Video Scene Picker (Compact 2-Column Visual Cards) */}
+          {/* 2. Ambient Video Scene Picker & Resolution Switcher */}
           {backgroundMode === 'video' && (
-            <div className="mt-3 border-t border-[#2f3437]/8 pt-3 dark:border-white/10">
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6b6f76] dark:text-neutral-400">
-                  {t.videoScenesLabel}
-                </p>
-                <button
-                  id="video-scene-random-btn"
-                  type="button"
-                  onClick={selectRandomVideo}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[#2e483b]/20 bg-[#eef3f0] px-2 py-1 text-[11px] font-medium text-[#2e483b] transition hover:bg-[#e1ebe5] dark:border-[#5cb58a]/30 dark:bg-[#4d9a76]/15 dark:text-[#86d1ab] dark:hover:bg-[#4d9a76]/25 cursor-pointer"
-                >
-                  <Shuffle className="h-3 w-3" />
-                  <span>{t.videoRandomBtn}</span>
-                </button>
+            <div className="mt-3 space-y-3 border-t border-[#2f3437]/8 pt-3 dark:border-white/10">
+              <div>
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6b6f76] dark:text-neutral-400">
+                    {t.videoScenesLabel}
+                  </p>
+                  <button
+                    id="video-scene-random-btn"
+                    type="button"
+                    onClick={selectRandomVideo}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#2e483b]/20 bg-[#eef3f0] px-2 py-1 text-[11px] font-medium text-[#2e483b] transition hover:bg-[#e1ebe5] dark:border-[#5cb58a]/30 dark:bg-[#4d9a76]/15 dark:text-[#86d1ab] dark:hover:bg-[#4d9a76]/25 cursor-pointer"
+                  >
+                    <Shuffle className="h-3 w-3" />
+                    <span>{t.videoRandomBtn}</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  {AMBIENT_NATURE_VIDEOS.map((scene, index) => {
+                    const active = selectedVideoId === scene.id
+                    const title = lang === 'en' ? scene.titleEn : scene.titleTh
+                    const isLastOdd =
+                      index === AMBIENT_NATURE_VIDEOS.length - 1 &&
+                      AMBIENT_NATURE_VIDEOS.length % 2 === 1
+                    return (
+                      <button
+                        key={scene.id}
+                        id={`video-scene-${scene.id}`}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setSelectedVideoId(scene.id)}
+                        className={`group relative overflow-hidden rounded-xl border text-left transition cursor-pointer ${
+                          isLastOdd ? 'col-span-2 h-12' : 'h-14'
+                        } ${
+                          active
+                            ? 'border-[#2e483b] ring-2 ring-[#2e483b]/35 dark:border-[#5cb58a] dark:ring-[#5cb58a]/40'
+                            : 'border-[#2f3437]/15 hover:border-[#2e483b]/45 dark:border-white/15 dark:hover:border-white/35'
+                        }`}
+                        style={{ background: scene.fallbackGradient }}
+                      >
+                        <img
+                          src={scene.posterUrl}
+                          alt={title}
+                          loading="lazy"
+                          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/25 to-black/10" />
+                        <div className="absolute inset-x-2 bottom-1.5 flex items-center justify-between gap-1">
+                          <span className="truncate text-[11px] font-semibold text-white drop-shadow-xs">
+                            <span aria-hidden="true" className="mr-1">
+                              {scene.emoji}
+                            </span>
+                            {title}
+                          </span>
+                          {active && (
+                            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-white shadow-xs">
+                              <Check className="h-2.5 w-2.5 stroke-[3]" />
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5">
-                {AMBIENT_NATURE_VIDEOS.map((scene, index) => {
-                  const active = selectedVideoId === scene.id
-                  const title = lang === 'en' ? scene.titleEn : scene.titleTh
-                  const isLastOdd =
-                    index === AMBIENT_NATURE_VIDEOS.length - 1 &&
-                    AMBIENT_NATURE_VIDEOS.length % 2 === 1
-                  return (
-                    <button
-                      key={scene.id}
-                      id={`video-scene-${scene.id}`}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => setSelectedVideoId(scene.id)}
-                      className={`group relative overflow-hidden rounded-xl border text-left transition cursor-pointer ${
-                        isLastOdd ? 'col-span-2 h-12' : 'h-14'
-                      } ${
-                        active
-                          ? 'border-[#2e483b] ring-2 ring-[#2e483b]/35 dark:border-[#5cb58a] dark:ring-[#5cb58a]/40'
-                          : 'border-[#2f3437]/15 hover:border-[#2e483b]/45 dark:border-white/15 dark:hover:border-white/35'
-                      }`}
-                      style={{ background: scene.fallbackGradient }}
-                    >
-                      <img
-                        src={scene.posterUrl}
-                        alt={title}
-                        loading="lazy"
-                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/25 to-black/10" />
-                      <div className="absolute inset-x-2 bottom-1.5 flex items-center justify-between gap-1">
-                        <span className="truncate text-[11px] font-semibold text-white drop-shadow-xs">
-                          <span aria-hidden="true" className="mr-1">
-                            {scene.emoji}
-                          </span>
-                          {title}
+              {/* Video Resolution Selector: Full HD (1080p) vs 4K Ultra HD (2160p) */}
+              <div className="border-t border-[#2f3437]/8 pt-2.5 dark:border-white/10">
+                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#6b6f76] dark:text-neutral-400">
+                  {t.videoQualityLabel}
+                </p>
+                <div
+                  className="grid grid-cols-1 gap-1.5"
+                  role="radiogroup"
+                  aria-label={t.videoQualityLabel}
+                >
+                  {qualityOptions.map(({ id, title, desc, badge, Icon }) => {
+                    const isSelected = videoQuality === id
+                    return (
+                      <button
+                        key={id}
+                        id={`video-quality-${id}`}
+                        type="button"
+                        role="radio"
+                        aria-checked={isSelected}
+                        onClick={() => setVideoQuality(id)}
+                        className={`flex items-start gap-2.5 rounded-xl border px-2.5 py-2 text-left transition cursor-pointer ${
+                          isSelected
+                            ? 'border-[#2e483b]/55 bg-[#eef3f0]/95 text-[#1e2326] shadow-2xs dark:border-[#5cb58a]/55 dark:bg-[#4d9a76]/20 dark:text-neutral-100'
+                            : 'border-[#2f3437]/10 bg-white/75 text-[#4b5258] hover:bg-[#f7f6f3] dark:border-white/10 dark:bg-white/[0.04] dark:text-neutral-300 dark:hover:bg-white/[0.08]'
+                        }`}
+                      >
+                        <span
+                          className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${
+                            isSelected
+                              ? 'bg-[#2e483b] text-white dark:bg-[#5cb58a] dark:text-[#0f1713]'
+                              : 'bg-[#2f3437]/[0.06] text-[#52565c] dark:bg-white/[0.08] dark:text-neutral-300'
+                          }`}
+                        >
+                          <Icon className="h-3.5 w-3.5" />
                         </span>
-                        {active && (
-                          <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-white shadow-xs">
-                            <Check className="h-2.5 w-2.5 stroke-[3]" />
-                          </span>
-                        )}
-                      </div>
-                    </button>
-                  )
-                })}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="text-xs font-semibold leading-tight">
+                              {title}
+                            </span>
+                            <span
+                              className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                                id === '4k'
+                                  ? 'bg-amber-500/15 text-amber-700 dark:bg-amber-400/20 dark:text-amber-300'
+                                  : 'bg-emerald-500/15 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300'
+                              }`}
+                            >
+                              {badge}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-[10.5px] leading-snug text-[#6b6f76] dark:text-neutral-400">
+                            {desc}
+                          </p>
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
               </div>
             </div>
           )}

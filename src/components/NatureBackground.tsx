@@ -9,7 +9,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { usePreferences } from '../context/preferencesStore'
-import { getAmbientVideoById } from '../lib/ambientVideos'
+import { getAmbientVideoById, getAmbientVideoUrl } from '../lib/ambientVideos'
 import {
   NATURE_BACKGROUNDS,
   type NatureBackground as NatureBgData,
@@ -27,23 +27,35 @@ export function NatureBackground({ background }: NatureBackgroundProps) {
     lang,
     backgroundMode,
     selectedVideoId,
+    videoQuality,
     backgroundBrightness,
   } = usePreferences()
 
   const activeVideo = getAmbientVideoById(selectedVideoId)
+  const primaryVideoUrl = getAmbientVideoUrl(activeVideo, videoQuality)
   const [loadedUrl, setLoadedUrl] = useState<string>('')
   const [failedUrl, setFailedUrl] = useState<string>('')
   const [readyVideoUrl, setReadyVideoUrl] = useState<string>('')
-  const [failedVideoUrl, setFailedVideoUrl] = useState<string>('')
+  const [failedVideoUrls, setFailedVideoUrls] = useState<Record<string, true>>(
+    {},
+  )
   const [failedPosterUrl, setFailedPosterUrl] = useState<string>('')
   const videoRef = useRef<HTMLVideoElement>(null)
 
+  const isPrimaryFailed = Boolean(failedVideoUrls[primaryVideoUrl])
+  const shouldFallbackTo1080p =
+    videoQuality === '4k' &&
+    isPrimaryFailed &&
+    !failedVideoUrls[activeVideo.videoUrl1080p]
+  const resolvedVideoUrl = shouldFallbackTo1080p
+    ? activeVideo.videoUrl1080p
+    : primaryVideoUrl
+  const effectiveQuality = shouldFallbackTo1080p ? '1080p' : videoQuality
+
   const isPhotoLoaded =
     loadedUrl === background.url && failedUrl !== background.url
-  const isVideoReady =
-    readyVideoUrl === activeVideo.videoUrl &&
-    failedVideoUrl !== activeVideo.videoUrl
-  const isVideoFailed = failedVideoUrl === activeVideo.videoUrl
+  const isVideoFailed = Boolean(failedVideoUrls[resolvedVideoUrl])
+  const isVideoReady = readyVideoUrl === resolvedVideoUrl && !isVideoFailed
   const resolvedPoster =
     failedPosterUrl === activeVideo.posterUrl
       ? activeVideo.fallbackPhotoUrl
@@ -68,7 +80,7 @@ export function NatureBackground({ background }: NatureBackgroundProps) {
       const promise = videoEl.play()
       if (promise && typeof promise.catch === 'function') {
         promise.catch(() => {
-          // Autoplay may wait for gesture on strict devices; poster stays visible
+          // Autoplay may wait for gesture on strict devices; HD poster stays visible
         })
       }
     }
@@ -87,7 +99,7 @@ export function NatureBackground({ background }: NatureBackgroundProps) {
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility)
     }
-  }, [backgroundMode, activeVideo.videoUrl])
+  }, [backgroundMode, resolvedVideoUrl])
 
   const effectiveBrightness = (
     (isDark ? 0.96 : 1.04) *
@@ -103,6 +115,7 @@ export function NatureBackground({ background }: NatureBackgroundProps) {
       id="nature-background-root"
       data-bg-mode={backgroundMode}
       data-video-id={backgroundMode === 'video' ? activeVideo.id : ''}
+      data-video-quality={backgroundMode === 'video' ? effectiveQuality : ''}
       aria-hidden="true"
       className="fixed inset-0 -z-20 overflow-hidden"
       style={{
@@ -114,7 +127,7 @@ export function NatureBackground({ background }: NatureBackgroundProps) {
     >
       {backgroundMode === 'video' ? (
         <>
-          {/* Instant HD still poster underneath while video buffers or if stream fails */}
+          {/* Instant high-res matching still poster underneath so 4K/1080p video never shows a black screen */}
           <img
             src={resolvedPoster}
             alt={lang === 'en' ? activeVideo.titleEn : activeVideo.titleTh}
@@ -122,16 +135,17 @@ export function NatureBackground({ background }: NatureBackgroundProps) {
             decoding="async"
             onError={() => setFailedPosterUrl(activeVideo.posterUrl)}
             style={mediaFilterStyle}
-            className="h-full w-full object-cover object-center transition-[filter] duration-200"
+            className="w-full h-full object-cover object-center transition-[filter] duration-200"
           />
 
-          {/* Silent looping HD ambient nature video */}
+          {/* Silent looping Full HD (1080p) / 4K UHD (2160p) ambient nature video */}
           {!isVideoFailed && (
             <video
-              key={activeVideo.id}
+              key={`${activeVideo.id}-${resolvedVideoUrl}`}
               ref={videoRef}
               id="ambient-background-video"
-              src={activeVideo.videoUrl}
+              data-quality={effectiveQuality}
+              src={resolvedVideoUrl}
               poster={resolvedPoster}
               autoPlay
               loop
@@ -139,11 +153,16 @@ export function NatureBackground({ background }: NatureBackgroundProps) {
               playsInline
               preload="auto"
               disablePictureInPicture
-              onLoadedData={() => setReadyVideoUrl(activeVideo.videoUrl)}
-              onCanPlay={() => setReadyVideoUrl(activeVideo.videoUrl)}
-              onError={() => setFailedVideoUrl(activeVideo.videoUrl)}
+              onLoadedData={() => setReadyVideoUrl(resolvedVideoUrl)}
+              onCanPlay={() => setReadyVideoUrl(resolvedVideoUrl)}
+              onError={() =>
+                setFailedVideoUrls((prev) => ({
+                  ...prev,
+                  [resolvedVideoUrl]: true,
+                }))
+              }
               style={mediaFilterStyle}
-              className={`absolute inset-0 h-full w-full object-cover object-center transition-opacity duration-700 ease-out ${
+              className={`absolute inset-0 w-full h-full object-cover object-center transition-opacity duration-700 ease-out ${
                 isVideoReady ? 'opacity-100' : 'opacity-0'
               }`}
             />
@@ -160,10 +179,10 @@ export function NatureBackground({ background }: NatureBackgroundProps) {
           style={mediaFilterStyle}
           className={
             backgroundMode === 'static'
-              ? `h-full w-full object-cover object-center ${
+              ? `w-full h-full object-cover object-center ${
                   isPhotoLoaded ? 'opacity-100' : 'opacity-0'
                 }`
-              : `h-full w-full object-cover object-center transition-all duration-700 ease-out ${
+              : `w-full h-full object-cover object-center transition-all duration-700 ease-out ${
                   isPhotoLoaded ? 'opacity-100 scale-100' : 'opacity-0 scale-[1.01]'
                 }`
           }
@@ -206,6 +225,7 @@ export function NatureSceneFooter({
     backgroundMode,
     setBackgroundMode,
     selectedVideoId,
+    videoQuality,
     selectRandomVideo,
   } = usePreferences()
 
@@ -223,6 +243,18 @@ export function NatureSceneFooter({
               <span className="truncate drop-shadow-xs">
                 {t.ambientVideoPrefix}
                 {activeVideo.emoji} {videoTitle}
+              </span>
+              <span
+                id="footer-video-quality-badge"
+                className={`ml-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                  videoQuality === '4k'
+                    ? 'bg-amber-400/25 text-amber-200 border border-amber-300/35'
+                    : 'bg-emerald-400/20 text-emerald-200 border border-emerald-300/30'
+                }`}
+              >
+                {videoQuality === '4k'
+                  ? t.videoQuality4kBadge
+                  : t.videoQuality1080Badge}
               </span>
             </>
           ) : backgroundMode === 'static' ? (
