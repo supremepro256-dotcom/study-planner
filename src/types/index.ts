@@ -138,6 +138,8 @@ export type ScienceSubject = 'physics' | 'chemistry' | 'biology'
 
 export type ScienceDifficulty = 'easy' | 'medium' | 'hard' | 'special'
 
+export type ScienceMultiplier = 1 | 2 | 3
+
 export interface ScienceQuestion {
   id: string
   subject: ScienceSubject
@@ -167,6 +169,8 @@ export interface ScienceGame {
   player_b_id: string | null
   stake: number
   payout: number
+  player1_multiplier: ScienceMultiplier
+  player2_multiplier: ScienceMultiplier
   question_ids: string[]
   current_question_index: number
   question_timeout_seconds: number

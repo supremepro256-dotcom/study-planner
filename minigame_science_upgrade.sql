@@ -6,8 +6,9 @@
 -- ครอบคลุม:
 --   1. อัปเกรด Realtime ของ xo_games และ profiles (REPLICA IDENTITY FULL + Publication)
 --   2. เพิ่มคอลัมน์ last_daily_credit_date และฟังก์ชันรับเครดิตฟรีรายวัน (+5 เครดิต/วัน)
---   3. สร้าง/อัปเกรดตาราง science_questions และ science_games + RLS + Realtime + Atomic RPCs
---      รองรับทั้ง 4 โหมด (easy / medium / hard / special) + Full-Pool Fisher-Yates Shuffle (200+ ข้อ)
+--   3. สร้าง/อัปเกรดตาราง science_questions และ science_games (รวม player1_multiplier, player2_multiplier)
+--      + จับคู่ข้ามตัวคูณ (subject + difficulty เท่านั้น) + หัก/จ่าย/คืนเครดิตแยกตามตัวคูณของแต่ละฝั่ง
+--      + Full-Pool Fisher-Yates Shuffle (รองรับคลัง 200+ ข้อ)
 -- ============================================================================
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
@@ -71,7 +72,6 @@ BEGIN
     RAISE EXCEPTION 'NOT_AUTHENTICATED';
   END IF;
 
-  -- ยอมรับวันที่ตามเขตเวลาผู้ใช้เฉพาะที่อยู่ในช่วง +-1 วันจาก UTC เพื่อกันการปรับนาฬิกาโกง
   IF p_local_date IS NOT NULL AND abs(p_local_date - v_server_utc_date) <= 1 THEN
     v_claim_date := p_local_date;
   ELSE
@@ -194,6 +194,8 @@ CREATE TABLE IF NOT EXISTS public.science_games (
   player_b_id uuid REFERENCES auth.users (id) ON DELETE CASCADE,
   stake integer NOT NULL DEFAULT 10 CHECK (stake > 0),
   payout integer NOT NULL DEFAULT 20 CHECK (payout > 0),
+  player1_multiplier integer NOT NULL DEFAULT 1 CHECK (player1_multiplier IN (1, 2, 3)),
+  player2_multiplier integer NOT NULL DEFAULT 1 CHECK (player2_multiplier IN (1, 2, 3)),
   question_ids uuid[] NOT NULL DEFAULT ARRAY[]::uuid[],
   current_question_index integer NOT NULL DEFAULT 0 CHECK (current_question_index >= 0),
   question_timeout_seconds integer NOT NULL DEFAULT 20 CHECK (question_timeout_seconds > 0),
@@ -215,6 +217,12 @@ CREATE TABLE IF NOT EXISTS public.science_games (
   finished_at timestamptz
 );
 
+ALTER TABLE public.science_games
+  ADD COLUMN IF NOT EXISTS player1_multiplier integer NOT NULL DEFAULT 1;
+
+ALTER TABLE public.science_games
+  ADD COLUMN IF NOT EXISTS player2_multiplier integer NOT NULL DEFAULT 1;
+
 DO $$
 DECLARE
   v_con record;
@@ -224,7 +232,11 @@ BEGIN
     FROM pg_constraint
     WHERE conrelid = 'public.science_games'::regclass
       AND contype = 'c'
-      AND pg_get_constraintdef(oid) ILIKE '%difficulty%'
+      AND (
+        pg_get_constraintdef(oid) ILIKE '%difficulty%'
+        OR pg_get_constraintdef(oid) ILIKE '%player1_multiplier%'
+        OR pg_get_constraintdef(oid) ILIKE '%player2_multiplier%'
+      )
   LOOP
     EXECUTE format('ALTER TABLE public.science_games DROP CONSTRAINT IF EXISTS %I', v_con.conname);
   END LOOP;
@@ -233,6 +245,14 @@ END $$;
 ALTER TABLE public.science_games
   ADD CONSTRAINT science_games_difficulty_check
   CHECK (difficulty IN ('easy', 'medium', 'hard', 'special'));
+
+ALTER TABLE public.science_games
+  ADD CONSTRAINT science_games_player1_multiplier_check
+  CHECK (player1_multiplier IN (1, 2, 3));
+
+ALTER TABLE public.science_games
+  ADD CONSTRAINT science_games_player2_multiplier_check
+  CHECK (player2_multiplier IN (1, 2, 3));
 
 CREATE INDEX IF NOT EXISTS idx_science_games_waiting_match
   ON public.science_games (status, subject, difficulty, created_at)
@@ -312,14 +332,14 @@ EXCEPTION
 END $$;
 
 -- ----------------------------------------------------------------------------
--- 5. Atomic RPC Functions สำหรับ Science Battle (จับคู่ 10 ข้อ / ตอบคำถาม / ข้ามข้อ / ยอมแพ้)
+-- 5. Atomic RPC Functions สำหรับ Science Battle (จับคู่ข้ามตัวคูณ + แยกคิดเครดิต 2 ฝั่ง)
 -- ----------------------------------------------------------------------------
-
--- 5.1 จับคู่เฉพาะวิชาเดียวกัน + โหมดเดียวกัน (Full-Pool Fisher-Yates Shuffle รองรับ 200+ ข้อ)
 DROP FUNCTION IF EXISTS public.science_find_or_create_match(text, text);
+DROP FUNCTION IF EXISTS public.science_find_or_create_match(text, text, integer);
 CREATE OR REPLACE FUNCTION public.science_find_or_create_match(
   p_subject text,
-  p_difficulty text
+  p_difficulty text,
+  p_multiplier integer DEFAULT 1
 )
 RETURNS public.science_games
 LANGUAGE plpgsql
@@ -328,9 +348,12 @@ SET search_path = public
 AS $$
 DECLARE
   v_uid uuid := auth.uid();
-  v_stake integer;
-  v_payout integer;
+  v_base_stake integer;
+  v_base_payout integer;
   v_timeout_sec integer;
+  v_my_stake integer;
+  v_opp_mult integer;
+  v_opp_stake integer;
   v_my_credits integer;
   v_opp_credits integer;
   v_waiting public.science_games;
@@ -351,25 +374,31 @@ BEGIN
     RAISE EXCEPTION 'INVALID_SUBJECT';
   END IF;
 
+  IF p_multiplier NOT IN (1, 2, 3) THEN
+    RAISE EXCEPTION 'INVALID_MULTIPLIER';
+  END IF;
+
   IF p_difficulty = 'easy' THEN
-    v_stake := 5;
-    v_payout := 10;
+    v_base_stake := 5;
+    v_base_payout := 10;
     v_timeout_sec := 10;
   ELSIF p_difficulty = 'medium' THEN
-    v_stake := 10;
-    v_payout := 15;
+    v_base_stake := 10;
+    v_base_payout := 15;
     v_timeout_sec := 20;
   ELSIF p_difficulty = 'hard' THEN
-    v_stake := 15;
-    v_payout := 30;
+    v_base_stake := 15;
+    v_base_payout := 30;
     v_timeout_sec := 30;
   ELSIF p_difficulty = 'special' THEN
-    v_stake := 10;
-    v_payout := 20;
+    v_base_stake := 10;
+    v_base_payout := 20;
     v_timeout_sec := 20;
   ELSE
     RAISE EXCEPTION 'INVALID_DIFFICULTY';
   END IF;
+
+  v_my_stake := v_base_stake * p_multiplier;
 
   SELECT * INTO v_existing_active
   FROM public.science_games
@@ -393,11 +422,10 @@ BEGIN
   FROM public.profiles
   WHERE id = v_uid;
 
-  IF v_my_credits IS NULL OR v_my_credits < v_stake THEN
+  IF v_my_credits IS NULL OR v_my_credits < v_my_stake THEN
     RAISE EXCEPTION 'INSUFFICIENT_CREDITS';
   END IF;
 
-  -- ดึง ID ข้อสอบ "ทั้งหมด" โดยไม่ใส่ LIMIT 10 ก่อนสุ่ม แล้วสับเปลี่ยนด้วย Fisher-Yates Shuffle
   SELECT array_agg(id) INTO v_all_ids
   FROM public.science_questions
   WHERE subject = p_subject
@@ -439,6 +467,12 @@ BEGIN
 
     EXIT WHEN NOT FOUND;
 
+    v_opp_mult := COALESCE(v_waiting.player1_multiplier, 1);
+    IF v_opp_mult NOT IN (1, 2, 3) THEN
+      v_opp_mult := 1;
+    END IF;
+    v_opp_stake := v_base_stake * v_opp_mult;
+
     PERFORM id FROM public.profiles
     WHERE id IN (v_waiting.player_a_id, v_uid)
     ORDER BY id
@@ -447,11 +481,11 @@ BEGIN
     SELECT credits INTO v_opp_credits FROM public.profiles WHERE id = v_waiting.player_a_id;
     SELECT credits INTO v_my_credits FROM public.profiles WHERE id = v_uid;
 
-    IF v_my_credits IS NULL OR v_my_credits < v_stake THEN
+    IF v_my_credits IS NULL OR v_my_credits < v_my_stake THEN
       RAISE EXCEPTION 'INSUFFICIENT_CREDITS';
     END IF;
 
-    IF v_opp_credits IS NULL OR v_opp_credits < v_stake THEN
+    IF v_opp_credits IS NULL OR v_opp_credits < v_opp_stake THEN
       UPDATE public.science_games
       SET status = 'cancelled',
           end_reason = 'cancelled',
@@ -461,13 +495,19 @@ BEGIN
     END IF;
 
     UPDATE public.profiles
-    SET credits = credits - v_stake
-    WHERE id IN (v_waiting.player_a_id, v_uid);
+    SET credits = credits - v_opp_stake
+    WHERE id = v_waiting.player_a_id;
+
+    UPDATE public.profiles
+    SET credits = credits - v_my_stake
+    WHERE id = v_uid;
 
     UPDATE public.science_games
     SET player_b_id = v_uid,
-        stake = v_stake,
-        payout = v_payout,
+        stake = v_base_stake,
+        payout = v_base_payout,
+        player1_multiplier = v_opp_mult,
+        player2_multiplier = p_multiplier,
         question_ids = v_q_ids,
         current_question_index = 0,
         question_timeout_seconds = v_timeout_sec,
@@ -488,6 +528,8 @@ BEGIN
     player_a_id,
     stake,
     payout,
+    player1_multiplier,
+    player2_multiplier,
     question_ids,
     current_question_index,
     question_timeout_seconds,
@@ -499,8 +541,10 @@ BEGIN
     p_subject,
     p_difficulty,
     v_uid,
-    v_stake,
-    v_payout,
+    v_base_stake,
+    v_base_payout,
+    p_multiplier,
+    1,
     ARRAY[]::uuid[],
     0,
     v_timeout_sec,
@@ -514,7 +558,6 @@ BEGIN
 END;
 $$;
 
--- 5.2 ยกเลิกการค้นหาคู่แข่ง Science Battle
 DROP FUNCTION IF EXISTS public.science_cancel_matchmaking(uuid);
 CREATE OR REPLACE FUNCTION public.science_cancel_matchmaking(p_game_id uuid)
 RETURNS boolean
@@ -543,7 +586,6 @@ BEGIN
 END;
 $$;
 
--- 5.3 ส่งคำตอบข้อปัจจุบัน (รองรับ 3–5+ ตัวเลือกแบบ Dynamic)
 DROP FUNCTION IF EXISTS public.science_submit_answer(uuid, integer, integer);
 CREATE OR REPLACE FUNCTION public.science_submit_answer(
   p_game_id uuid,
@@ -676,7 +718,6 @@ BEGIN
 END;
 $$;
 
--- 5.4 เลื่อนไปข้อถัดไปเมื่อตอบครบทั้ง 2 ฝั่งหรือครบเวลาของโหมดนั้น (และสรุปผล+โอนเครดิตเมื่อจบข้อที่ 10)
 DROP FUNCTION IF EXISTS public.science_advance_question(uuid, integer);
 CREATE OR REPLACE FUNCTION public.science_advance_question(
   p_game_id uuid,
@@ -701,6 +742,9 @@ DECLARE
   v_total_q integer;
   v_winner_id uuid;
   v_end_reason text;
+  v_p1_mult integer;
+  v_p2_mult integer;
+  v_winner_mult integer;
   v_updated public.science_games;
 BEGIN
   IF v_uid IS NULL THEN
@@ -807,10 +851,18 @@ BEGIN
     v_end_reason := 'draw';
   END IF;
 
+  v_p1_mult := COALESCE(v_game.player1_multiplier, 1);
+  v_p2_mult := COALESCE(v_game.player2_multiplier, 1);
+
   IF NOT v_game.settled AND v_game.credits_deducted THEN
     IF v_end_reason = 'win' AND v_winner_id IS NOT NULL THEN
+      v_winner_mult := CASE
+        WHEN v_winner_id = v_game.player_a_id THEN v_p1_mult
+        ELSE v_p2_mult
+      END;
+
       UPDATE public.profiles
-      SET credits = credits + v_game.payout
+      SET credits = credits + (v_game.payout * v_winner_mult)
       WHERE id = v_winner_id;
     ELSIF v_end_reason = 'draw' THEN
       PERFORM id FROM public.profiles
@@ -819,8 +871,12 @@ BEGIN
       FOR UPDATE;
 
       UPDATE public.profiles
-      SET credits = credits + v_game.stake
-      WHERE id IN (v_game.player_a_id, v_game.player_b_id);
+      SET credits = credits + (v_game.stake * v_p1_mult)
+      WHERE id = v_game.player_a_id;
+
+      UPDATE public.profiles
+      SET credits = credits + (v_game.stake * v_p2_mult)
+      WHERE id = v_game.player_b_id;
     END IF;
   END IF;
 
@@ -841,7 +897,6 @@ BEGIN
 END;
 $$;
 
--- 5.5 ยอมแพ้ระหว่างแข่ง Science Battle (โอนรางวัลตามโหมดให้คู่แข่งทันที)
 DROP FUNCTION IF EXISTS public.science_forfeit_game(uuid);
 CREATE OR REPLACE FUNCTION public.science_forfeit_game(p_game_id uuid)
 RETURNS public.science_games
@@ -853,6 +908,7 @@ DECLARE
   v_uid uuid := auth.uid();
   v_game public.science_games;
   v_winner_id uuid;
+  v_winner_mult integer;
   v_updated public.science_games;
 BEGIN
   IF v_uid IS NULL THEN
@@ -874,15 +930,17 @@ BEGIN
 
   IF v_uid = v_game.player_a_id THEN
     v_winner_id := v_game.player_b_id;
+    v_winner_mult := COALESCE(v_game.player2_multiplier, 1);
   ELSIF v_uid = v_game.player_b_id THEN
     v_winner_id := v_game.player_a_id;
+    v_winner_mult := COALESCE(v_game.player1_multiplier, 1);
   ELSE
     RAISE EXCEPTION 'NOT_A_PLAYER';
   END IF;
 
   IF NOT v_game.settled AND v_game.credits_deducted AND v_winner_id IS NOT NULL THEN
     UPDATE public.profiles
-    SET credits = credits + v_game.payout
+    SET credits = credits + (v_game.payout * v_winner_mult)
     WHERE id = v_winner_id;
   END IF;
 
@@ -899,7 +957,7 @@ BEGIN
 END;
 $$;
 
-GRANT EXECUTE ON FUNCTION public.science_find_or_create_match(text, text) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.science_find_or_create_match(text, text, integer) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.science_cancel_matchmaking(uuid) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.science_submit_answer(uuid, integer, integer) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.science_advance_question(uuid, integer) TO authenticated;

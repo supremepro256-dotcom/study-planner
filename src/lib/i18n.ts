@@ -564,26 +564,38 @@ export const translations = {
       'เลือกวิชาและระดับความยากเพื่อจับคู่ดวล 10 ข้อแบบเรียลไทม์ (กติกา เวลา และจำนวนตัวเลือกตามระดับ)',
     sciChooseSubjectLabel: '1. เลือกวิชาที่ต้องการแข่ง',
     sciChooseDifficultyLabel: '2. เลือกระดับความยาก (เครดิต / เวลา / ตัวเลือก)',
+    sciChooseMultiplierLabel: '3. เลือกตัวคูณเครดิตของคุณ (1x / 2x / 3x)',
+    sciMultiplierCrossMatchHint:
+      'จับคู่ไวขึ้น! จับคู่เฉพาะวิชา + ระดับความยากเท่านั้น ไม่ต้องเลือกตัวคูณตรงกัน (เช่น 1x เจอ 3x ได้ทันที — หักและจ่ายรางวัลตามตัวคูณของแต่ละฝั่ง)',
+    sciMyMultiplierTag: (mult: number) => `ตัวคูณ ${mult}x`,
+    sciArenaMyPoolBadge: (mult: number, stake: number, payout: number) =>
+      `ตัวคูณของคุณ ${mult}x • ลง ${stake} → ชนะ ${payout} 🪙`,
     sciEntrySummary: (
+      mult: number,
       stake: number,
       payout: number,
       sec: number,
       choices: number | null,
     ) =>
-      `ลง ${stake} ชนะ ${payout} 🪙 • เสมอคืน ${stake} • ${sec} วิ/ข้อ • ${choices !== null ? `${choices} ตัวเลือก` : 'ตัวเลือกตามโจทย์'}`,
+      `${mult}x • ลง ${stake} ชนะ ${payout} 🪙 • เสมอคืน ${stake} • ${sec} วิ/ข้อ • ${choices !== null ? `${choices} ตัวเลือก` : 'ตัวเลือกตามโจทย์'}`,
     sciDifficultyMetaLine: (sec: number, choices: number | null) =>
       `⏱ ${sec} วิ/ข้อ • ${choices !== null ? `${choices} ตัวเลือก` : 'ตัวเลือกตามโจทย์'}`,
     sciFindMatchBtn: 'ค้นหาคู่แข่งวิทย์',
     sciRulesTitle: 'กติกาการแข่ง Science Battle',
     sciRulesList: [
-      'ง่าย: ลง 5 ชนะ 10 (เสมอคืน 5) • 10 วิ/ข้อ • 3 ตัวเลือก | ปานกลาง: ลง 10 ชนะ 15 (เสมอคืน 10) • 20 วิ/ข้อ • 4 ตัวเลือก',
-      'ยาก: ลง 15 ชนะ 30 (เสมอคืน 15) • 30 วิ/ข้อ • 5 ตัวเลือก | โจทย์พิเศษ: ลง 10 ชนะ 20 (เสมอคืน 10) • 20 วิ/ข้อ',
-      'สุ่มข้อสอบชุดเดียวกัน 10 ข้อไม่ซ้ำกันด้วย Fisher-Yates Shuffle จากคลังข้อสอบทั้งหมด (รองรับ 200+ ข้อ/ระดับ)',
-      'ตัดสินจากจำนวนข้อที่ตอบถูกมากที่สุด หากคะแนนเท่ากันผู้ที่ใช้เวลารวมน้อยกว่าจะชนะ',
+      'จับคู่จาก "วิชา + ระดับความยาก" เท่านั้น ไม่ต้องเลือกตัวคูณตรงกัน (เช่น 1x เจอ 3x ได้ทันที)',
+      'หักเครดิต จ่ายรางวัล และคืนเครดิตเมื่อเสมอ แยกตามตัวคูณ (1x / 2x / 3x) ที่แต่ละฝั่งเลือกเอง',
+      'เรตพื้นฐาน (1x): ง่าย 5→10 (10วิ/3ตัวเลือก) | ปานกลาง 10→15 (20วิ/4ตัวเลือก) | ยาก 15→30 (30วิ/5ตัวเลือก) | โจทย์พิเศษ 10→20 (20วิ)',
+      'สุ่มข้อสอบชุดเดียวกัน 10 ข้อไม่ซ้ำกันด้วย Fisher-Yates Shuffle จากคลังทั้งหมด ตัดสินจากข้อที่ถูกและเวลารวม',
     ],
     sciSearchingTitle: 'กำลังค้นหาคู่แข่งสายวิทย์...',
-    sciSearchingSub: (subject: string, diff: string, stake: number) =>
-      `จับคู่ห้องวิชา${subject} (ระดับ${diff}) • ยังไม่หัก ${stake} เครดิตจนกว่าจะพบคู่แข่ง`,
+    sciSearchingSub: (
+      subject: string,
+      diff: string,
+      mult: number,
+      stake: number,
+    ) =>
+      `จับคู่ห้องวิชา${subject} (${diff}) • จับคู่ทุกตัวคูณ (ของคุณ ${mult}x ยังไม่หัก ${stake} เครดิตจนกว่าจะพบคู่แข่ง)`,
     sciPreviewBotHint:
       'โหมดทดลองบนเครื่อง: ระบบจะจำลองคู่แข่งสายวิทย์เข้าร่วมใน 1.5 วินาที',
     sciToastMatched: (stake: number) =>
@@ -1164,26 +1176,38 @@ export const translations = {
       'Pick a subject & difficulty for a live 10-question duel (stakes, timer & choices scale by tier)',
     sciChooseSubjectLabel: '1. Choose Subject',
     sciChooseDifficultyLabel: '2. Choose Difficulty (Credits / Timer / Choices)',
+    sciChooseMultiplierLabel: '3. Choose Your Credit Multiplier (1x / 2x / 3x)',
+    sciMultiplierCrossMatchHint:
+      'Faster matches! Matchmaking uses Subject + Difficulty only — multipliers do NOT need to match (e.g., 1x can match 3x immediately; each player stakes & wins at their own rate).',
+    sciMyMultiplierTag: (mult: number) => `${mult}x Multiplier`,
+    sciArenaMyPoolBadge: (mult: number, stake: number, payout: number) =>
+      `Your ${mult}x • Entry ${stake} → Win ${payout} 🪙`,
     sciEntrySummary: (
+      mult: number,
       stake: number,
       payout: number,
       sec: number,
       choices: number | null,
     ) =>
-      `Entry ${stake} → Win ${payout} 🪙 • Draw +${stake} • ${sec}s/Q • ${choices !== null ? `${choices} choices` : 'Dynamic choices'}`,
+      `${mult}x • Entry ${stake} → Win ${payout} 🪙 • Draw +${stake} • ${sec}s/Q • ${choices !== null ? `${choices} choices` : 'Dynamic choices'}`,
     sciDifficultyMetaLine: (sec: number, choices: number | null) =>
       `⏱ ${sec}s/Q • ${choices !== null ? `${choices} choices` : 'Dynamic choices'}`,
     sciFindMatchBtn: 'Find Science Match',
     sciRulesTitle: 'Science Battle Rules',
     sciRulesList: [
-      'Easy: Entry 5 → Win 10 (Draw 5) • 10s/Q • 3 choices | Medium: Entry 10 → Win 15 (Draw 10) • 20s/Q • 4 choices',
-      'Hard: Entry 15 → Win 30 (Draw 15) • 30s/Q • 5 choices | Special: Entry 10 → Win 20 (Draw 10) • 20s/Q',
-      'Draws 10 unique shared questions via Fisher-Yates shuffle across the full question bank (200+ ready).',
-      'Most correct answers wins; if tied on score, the faster total response time wins.',
+      'Matches strictly by Subject + Difficulty — players with different multipliers (e.g. 1x vs 3x) match right away.',
+      'Entry stake, win reward, and draw refunds are calculated independently using each player’s chosen multiplier (1x / 2x / 3x).',
+      'Base 1x rates: Easy 5→10 (10s/3 choices) | Medium 10→15 (20s/4 choices) | Hard 15→30 (30s/5 choices) | Special 10→20 (20s).',
+      'Draws 10 unique shared questions via full-pool Fisher-Yates shuffle; scored by accuracy first, fastest total time breaks ties.',
     ],
     sciSearchingTitle: 'Searching for a Science Rival...',
-    sciSearchingSub: (subject: string, diff: string, stake: number) =>
-      `Matching ${subject} (${diff}) • ${stake} credits deducted only once matched`,
+    sciSearchingSub: (
+      subject: string,
+      diff: string,
+      mult: number,
+      stake: number,
+    ) =>
+      `Matching ${subject} (${diff}) across all multipliers • Your ${mult}x (${stake} credits) deducted only once matched`,
     sciPreviewBotHint:
       'Local Preview Mode: a simulated science rival will join automatically in ~1.5s.',
     sciToastMatched: (stake: number) =>

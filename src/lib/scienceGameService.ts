@@ -5,6 +5,7 @@ import type {
   ScienceAnswerEntry,
   ScienceDifficulty,
   ScienceGame,
+  ScienceMultiplier,
   ScienceQuestion,
   ScienceSubject,
   XoPlayerBrief,
@@ -14,6 +15,72 @@ import { fetchUserCredits, updateLocalPreviewUserCredits } from './dataService'
 import { isSupabaseConfigured, supabase } from './supabase'
 
 export const SCIENCE_TOTAL_QUESTIONS = 10
+
+export interface ScienceMultiplierOption {
+  value: ScienceMultiplier
+  labelTh: string
+  labelEn: string
+  badgeTh: string
+  badgeEn: string
+}
+
+export const SCIENCE_MULTIPLIER_OPTIONS: ScienceMultiplierOption[] = [
+  {
+    value: 1,
+    labelTh: '1x',
+    labelEn: '1x',
+    badgeTh: 'ปกติ',
+    badgeEn: 'Normal',
+  },
+  {
+    value: 2,
+    labelTh: '2x',
+    labelEn: '2x',
+    badgeTh: 'คูณสอง',
+    badgeEn: 'Double',
+  },
+  {
+    value: 3,
+    labelTh: '3x',
+    labelEn: '3x',
+    badgeTh: 'คูณสาม',
+    badgeEn: 'Triple',
+  },
+]
+
+export function normalizeScienceMultiplier(raw: unknown): ScienceMultiplier {
+  const n = Number(raw)
+  if (n === 2 || n === 3) return n
+  return 1
+}
+
+export function getSciencePlayerEconomy(
+  game: ScienceGame,
+  userId: string,
+): {
+  myMultiplier: ScienceMultiplier
+  oppMultiplier: ScienceMultiplier
+  myStake: number
+  myPayout: number
+  oppStake: number
+  oppPayout: number
+} {
+  const isPlayerA = game.player_a_id === userId
+  const myMultiplier: ScienceMultiplier = isPlayerA
+    ? game.player1_multiplier
+    : game.player2_multiplier
+  const oppMultiplier: ScienceMultiplier = isPlayerA
+    ? game.player2_multiplier
+    : game.player1_multiplier
+  return {
+    myMultiplier,
+    oppMultiplier,
+    myStake: game.stake * myMultiplier,
+    myPayout: game.payout * myMultiplier,
+    oppStake: game.stake * oppMultiplier,
+    oppPayout: game.payout * oppMultiplier,
+  }
+}
 
 export interface ScienceSubjectOption {
   id: ScienceSubject
@@ -170,6 +237,8 @@ export function normalizeScienceGameRow(raw: Record<string, unknown>): ScienceGa
     player_b_id: raw.player_b_id ? String(raw.player_b_id) : null,
     stake: Number(raw.stake ?? diffCfg.stake),
     payout: Number(raw.payout ?? diffCfg.payout),
+    player1_multiplier: normalizeScienceMultiplier(raw.player1_multiplier),
+    player2_multiplier: normalizeScienceMultiplier(raw.player2_multiplier),
     question_ids: Array.isArray(raw.question_ids)
       ? raw.question_ids.map((id) => String(id))
       : [],
@@ -479,11 +548,13 @@ export async function findOrCreateScienceMatch(
   userId: string,
   subject: ScienceSubject,
   difficulty: ScienceDifficulty,
+  multiplier: ScienceMultiplier = 1,
 ): Promise<ScienceGame> {
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase.rpc('science_find_or_create_match', {
       p_subject: subject,
       p_difficulty: difficulty,
+      p_multiplier: multiplier,
     })
     if (error || !data) {
       throw mapScienceRpcError(error?.message ?? 'ไม่สามารถเริ่มค้นหาคู่แข่งได้')
@@ -491,10 +562,11 @@ export async function findOrCreateScienceMatch(
     return normalizeScienceGameRow(data as Record<string, unknown>)
   }
 
-  // Local Preview Mode matchmaking with per-difficulty stake, payout, timeout & Fisher-Yates shuffle
+  // Local Preview Mode matchmaking: matches by subject + difficulty regardless of multiplier
   const diffCfg = getScienceDifficultyConfig(difficulty)
+  const myStake = diffCfg.stake * multiplier
   const credits = await fetchUserCredits(userId)
-  if (credits < diffCfg.stake) {
+  if (credits < myStake) {
     throw new Error('INSUFFICIENT_CREDITS')
   }
 
@@ -526,6 +598,8 @@ export async function findOrCreateScienceMatch(
     player_b_id: null,
     stake: diffCfg.stake,
     payout: diffCfg.payout,
+    player1_multiplier: multiplier,
+    player2_multiplier: 1,
     question_ids: [],
     current_question_index: 0,
     question_timeout_seconds: diffCfg.timeoutSeconds,
@@ -548,6 +622,13 @@ export async function findOrCreateScienceMatch(
   }
   localScienceGame = waitingGame
 
+  // Simulate cross-multiplier matching (e.g., 1x matched with 3x)
+  const otherMultipliers = ([1, 2, 3] as ScienceMultiplier[]).filter(
+    (m) => m !== multiplier,
+  )
+  const botMultiplier: ScienceMultiplier =
+    otherMultipliers[Math.floor(Math.random() * otherMultipliers.length)] ?? 1
+
   localScienceMatchTimer = window.setTimeout(() => {
     localScienceMatchTimer = null
     if (
@@ -557,11 +638,12 @@ export async function findOrCreateScienceMatch(
     ) {
       return
     }
-    updateLocalPreviewUserCredits(userId, -diffCfg.stake)
+    updateLocalPreviewUserCredits(userId, -myStake)
     const startIso = new Date().toISOString()
     const matched: ScienceGame = {
       ...localScienceGame,
       player_b_id: LOCAL_SCIENCE_BOT_OPPONENT.id,
+      player2_multiplier: botMultiplier,
       question_ids: pickedIds,
       current_question_index: 0,
       question_started_at: startIso,
@@ -759,9 +841,15 @@ export async function advanceScienceQuestion(
   }
 
   if (endReason === 'win' && winnerId === userId) {
-    updateLocalPreviewUserCredits(userId, localScienceGame.payout)
+    updateLocalPreviewUserCredits(
+      userId,
+      localScienceGame.payout * localScienceGame.player1_multiplier,
+    )
   } else if (endReason === 'draw') {
-    updateLocalPreviewUserCredits(userId, localScienceGame.stake)
+    updateLocalPreviewUserCredits(
+      userId,
+      localScienceGame.stake * localScienceGame.player1_multiplier,
+    )
   }
 
   const finished: ScienceGame = {

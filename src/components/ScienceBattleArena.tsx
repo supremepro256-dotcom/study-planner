@@ -23,6 +23,7 @@ import { usePreferences } from '../context/preferencesStore'
 import {
   LOCAL_SCIENCE_BOT_OPPONENT,
   SCIENCE_DIFFICULTY_OPTIONS,
+  SCIENCE_MULTIPLIER_OPTIONS,
   SCIENCE_SUBJECT_OPTIONS,
   SCIENCE_TOTAL_QUESTIONS,
   type ScienceRoomConnection,
@@ -34,6 +35,7 @@ import {
   findOrCreateScienceMatch,
   forfeitScienceGame,
   getScienceDifficultyConfig,
+  getSciencePlayerEconomy,
   isScienceGameStateNewerOrEqual,
   submitScienceAnswer,
 } from '../lib/scienceGameService'
@@ -43,6 +45,7 @@ import type {
   RealtimeConnectionState,
   ScienceDifficulty,
   ScienceGame,
+  ScienceMultiplier,
   ScienceQuestion,
   ScienceSubject,
   SurfaceMode,
@@ -82,6 +85,8 @@ export function ScienceBattleArena({
   const [selectedSubject, setSelectedSubject] = useState<ScienceSubject>('physics')
   const [selectedDifficulty, setSelectedDifficulty] =
     useState<ScienceDifficulty>('easy')
+  const [selectedMultiplier, setSelectedMultiplier] =
+    useState<ScienceMultiplier>(1)
   const [game, setGame] = useState<ScienceGame | null>(null)
   const [questions, setQuestions] = useState<ScienceQuestion[]>([])
   const [opponent, setOpponent] = useState<XoPlayerBrief | null>(null)
@@ -146,26 +151,30 @@ export function ScienceBattleArena({
     return code || tRef.current.sciErrorSchemaNotReady
   }, [])
 
-  const applyIncomingGameState = useCallback((incoming: ScienceGame) => {
-    const current = gameRef.current
-    if (!isScienceGameStateNewerOrEqual(current, incoming)) return
+  const applyIncomingGameState = useCallback(
+    (incoming: ScienceGame) => {
+      const current = gameRef.current
+      if (!isScienceGameStateNewerOrEqual(current, incoming)) return
 
-    gameRef.current = incoming
-    setGame(incoming)
-    setClockNowMs(Date.now())
+      gameRef.current = incoming
+      setGame(incoming)
+      setClockNowMs(Date.now())
 
-    const prevStatus = prevStatusRef.current
-    if (prevStatus !== incoming.status) {
-      prevStatusRef.current = incoming.status
-      if (incoming.status === 'playing') {
-        onNotifyRef.current(tRef.current.sciToastMatched(incoming.stake), 'success')
-        void onSyncCreditsRef.current()
-      } else if (incoming.status === 'finished') {
-        setConfirmForfeit(false)
-        void onSyncCreditsRef.current()
+      const prevStatus = prevStatusRef.current
+      if (prevStatus !== incoming.status) {
+        prevStatusRef.current = incoming.status
+        if (incoming.status === 'playing') {
+          const { myStake } = getSciencePlayerEconomy(incoming, profile.id)
+          onNotifyRef.current(tRef.current.sciToastMatched(myStake), 'success')
+          void onSyncCreditsRef.current()
+        } else if (incoming.status === 'finished') {
+          setConfirmForfeit(false)
+          void onSyncCreditsRef.current()
+        }
       }
-    }
-  }, [])
+    },
+    [profile.id],
+  )
 
   // Resume any active Science Battle room on mount
   useEffect(() => {
@@ -180,6 +189,9 @@ export function ScienceBattleArena({
           setGame(activeGame)
           setSelectedSubject(activeGame.subject)
           setSelectedDifficulty(activeGame.difficulty)
+          setSelectedMultiplier(
+            getSciencePlayerEconomy(activeGame, profile.id).myMultiplier,
+          )
           prevStatusRef.current = activeGame.status
         }
       } catch {
@@ -347,7 +359,9 @@ export function ScienceBattleArena({
     )
   }, [gameId, gameStatus, questionStartedAt, questionTimeoutSeconds, clockNowMs])
 
-  const canAfford = profile.credits >= selectedDifficultyCfg.stake
+  const mySelectedStake = selectedDifficultyCfg.stake * selectedMultiplier
+  const mySelectedPayout = selectedDifficultyCfg.payout * selectedMultiplier
+  const canAfford = profile.credits >= mySelectedStake
 
   const handleFindMatch = async () => {
     if (!canAfford || isMatchingAction) return
@@ -357,6 +371,7 @@ export function ScienceBattleArena({
         profile.id,
         selectedSubject,
         selectedDifficulty,
+        selectedMultiplier,
       )
       gameRef.current = matchedOrWaiting
       setGame(matchedOrWaiting)
@@ -366,7 +381,11 @@ export function ScienceBattleArena({
       setClockNowMs(Date.now())
       prevStatusRef.current = matchedOrWaiting.status
       if (matchedOrWaiting.status === 'playing') {
-        onNotify(t.sciToastMatched(matchedOrWaiting.stake), 'success')
+        const { myStake } = getSciencePlayerEconomy(
+          matchedOrWaiting,
+          profile.id,
+        )
+        onNotify(t.sciToastMatched(myStake), 'success')
         await onSyncCredits()
       }
     } catch (err) {
@@ -535,13 +554,18 @@ export function ScienceBattleArena({
     Math.min(100, (remainingSeconds / questionTimeoutSeconds) * 100),
   )
 
+  const matchEconomy = useMemo(
+    () => (game ? getSciencePlayerEconomy(game, profile.id) : null),
+    [game, profile.id],
+  )
+
   const finishedSummary = useMemo(() => {
-    if (!game || game.status !== 'finished') return null
+    if (!game || game.status !== 'finished' || !matchEconomy) return null
     if (game.end_reason === 'draw' || !game.winner_id) {
       return {
         tone: 'draw' as const,
-        title: t.sciResultDrawTitle(game.stake),
-        creditText: t.xoCreditRefundTag(game.stake),
+        title: t.sciResultDrawTitle(matchEconomy.myStake),
+        creditText: t.xoCreditRefundTag(matchEconomy.myStake),
       }
     }
     const iWon = game.winner_id === profile.id
@@ -556,7 +580,7 @@ export function ScienceBattleArena({
       return {
         tone: 'win' as const,
         title,
-        creditText: t.xoCreditRewardTag(game.payout),
+        creditText: t.xoCreditRewardTag(matchEconomy.myPayout),
       }
     }
     const title =
@@ -568,9 +592,9 @@ export function ScienceBattleArena({
     return {
       tone: 'lose' as const,
       title,
-      creditText: t.xoCreditLostTag(game.stake),
+      creditText: t.xoCreditLostTag(matchEconomy.myStake),
     }
-  }, [game, profile.id, t])
+  }, [game, matchEconomy, profile.id, t])
 
   if (isLoadingActive) {
     return (
@@ -605,8 +629,9 @@ export function ScienceBattleArena({
               <Coins className="h-3.5 w-3.5 shrink-0" />
               <span>
                 {t.sciEntrySummary(
-                  selectedDifficultyCfg.stake,
-                  selectedDifficultyCfg.payout,
+                  selectedMultiplier,
+                  mySelectedStake,
+                  mySelectedPayout,
                   selectedDifficultyCfg.timeoutSeconds,
                   selectedDifficultyCfg.optionCount,
                 )}
@@ -660,7 +685,9 @@ export function ScienceBattleArena({
               {SCIENCE_DIFFICULTY_OPTIONS.map((diff) => {
                 const isSelected = selectedDifficulty === diff.id
                 const isSpecial = diff.id === 'special'
-                const affordable = profile.credits >= diff.stake
+                const effectiveStake = diff.stake * selectedMultiplier
+                const effectivePayout = diff.payout * selectedMultiplier
+                const affordable = profile.credits >= effectiveStake
                 return (
                   <button
                     key={diff.id}
@@ -702,14 +729,74 @@ export function ScienceBattleArena({
                     <div className="mt-2.5 w-full space-y-1 border-t border-[#2f3437]/8 pt-2 text-xs dark:border-white/10 tabular-nums">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[#4b5258] dark:text-neutral-300">
-                          🪙 {t.xoEntryCostLabel(diff.stake)}
+                          🪙 {t.xoEntryCostLabel(effectiveStake)}
                         </span>
                         <span className="font-semibold text-emerald-700 dark:text-emerald-300">
-                          🏆 {t.xoWinRewardLabel(diff.payout)}
+                          🏆 {t.xoWinRewardLabel(effectivePayout)}
                         </span>
                       </div>
                       <p className="text-[11px] font-medium text-[#52565c] dark:text-neutral-400">
                         {t.sciDifficultyMetaLine(diff.timeoutSeconds, diff.optionCount)}
+                      </p>
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          {/* 3. Independent Credit Multiplier Picker (1x / 2x / 3x — Does NOT restrict matchmaking!) */}
+          <div className="mt-5">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5">
+              <p className="text-xs font-semibold uppercase tracking-wide text-[#4b5258] dark:text-neutral-300">
+                {t.sciChooseMultiplierLabel}
+              </p>
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-800 dark:bg-emerald-400/18 dark:text-emerald-200">
+                <Sparkles className="h-3 w-3 shrink-0" />
+                <span>1x ↔ 2x ↔ 3x</span>
+              </span>
+            </div>
+            <p className="mb-2.5 text-[11px] leading-relaxed text-[#52565c] dark:text-neutral-400">
+              {t.sciMultiplierCrossMatchHint}
+            </p>
+            <div className="grid grid-cols-3 gap-2.5">
+              {SCIENCE_MULTIPLIER_OPTIONS.map((mult) => {
+                const isSelected = selectedMultiplier === mult.value
+                const multStake = selectedDifficultyCfg.stake * mult.value
+                const multPayout = selectedDifficultyCfg.payout * mult.value
+                const affordable = profile.credits >= multStake
+                return (
+                  <button
+                    key={mult.value}
+                    id={`science-multiplier-${mult.value}x`}
+                    type="button"
+                    onClick={() => setSelectedMultiplier(mult.value)}
+                    className={`flex flex-col items-start rounded-2xl border p-3 text-left transition cursor-pointer ${
+                      isSelected
+                        ? 'border-indigo-600 bg-indigo-500/12 ring-2 ring-indigo-500/25 dark:border-indigo-400 dark:bg-indigo-400/18 dark:ring-indigo-400/30'
+                        : 'border-[#2f3437]/12 bg-white/65 hover:border-indigo-500/45 hover:bg-white/85 dark:border-white/12 dark:bg-white/[0.04] dark:hover:border-white/25 dark:hover:bg-white/[0.08]'
+                    } ${!affordable ? 'opacity-70' : ''}`}
+                  >
+                    <div className="flex w-full items-center justify-between gap-1">
+                      <span className="text-base font-extrabold text-[#1e2326] dark:text-neutral-100 tabular-nums">
+                        {lang === 'en' ? mult.labelEn : mult.labelTh}
+                      </span>
+                      {!affordable ? (
+                        <span className="rounded-full bg-red-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-red-700 dark:bg-red-500/20 dark:text-red-300">
+                          {t.xoInsufficientBadge}
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-[#2f3437]/8 px-2 py-0.5 text-[10px] font-semibold text-[#4b5258] dark:bg-white/10 dark:text-neutral-300">
+                          {lang === 'en' ? mult.badgeEn : mult.badgeTh}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-2 w-full space-y-0.5 text-[11px] tabular-nums">
+                      <p className="text-[#4b5258] dark:text-neutral-300">
+                        🪙 {t.xoEntryCostLabel(multStake)}
+                      </p>
+                      <p className="font-semibold text-emerald-700 dark:text-emerald-300">
+                        🏆 {t.xoWinRewardLabel(multPayout)}
                       </p>
                     </div>
                   </button>
@@ -727,7 +814,7 @@ export function ScienceBattleArena({
             >
               <AlertTriangle className="h-4 w-4 shrink-0" />
               <span>
-                {t.xoInsufficientWarning(selectedDifficultyCfg.stake, profile.credits)}
+                {t.xoInsufficientWarning(mySelectedStake, profile.credits)}
               </span>
             </div>
           )}
@@ -743,11 +830,12 @@ export function ScienceBattleArena({
                 •{' '}
                 {lang === 'en'
                   ? activeDifficultyMeta.labelEn
-                  : activeDifficultyMeta.labelTh}
+                  : activeDifficultyMeta.labelTh}{' '}
+                • {selectedMultiplier}x
               </span>{' '}
-              — {t.xoEntryCostLabel(selectedDifficultyCfg.stake)} →{' '}
+              — {t.xoEntryCostLabel(mySelectedStake)} →{' '}
               <span className="font-semibold text-emerald-700 dark:text-emerald-300">
-                {t.xoWinRewardLabel(selectedDifficultyCfg.payout)}
+                {t.xoWinRewardLabel(mySelectedPayout)}
               </span>{' '}
               ({t.sciDifficultyMetaLine(
                 selectedDifficultyCfg.timeoutSeconds,
@@ -800,6 +888,15 @@ export function ScienceBattleArena({
   }
 
   // ========================== SEARCHING VIEW ==========================
+  const activeEconomy = matchEconomy ?? {
+    myMultiplier: game.player1_multiplier,
+    oppMultiplier: game.player2_multiplier,
+    myStake: game.stake * game.player1_multiplier,
+    myPayout: game.payout * game.player1_multiplier,
+    oppStake: game.stake * game.player2_multiplier,
+    oppPayout: game.payout * game.player2_multiplier,
+  }
+
   if (game.status === 'waiting') {
     const subjName =
       lang === 'en' ? activeSubjectMeta.labelEn : activeSubjectMeta.labelTh
@@ -824,7 +921,12 @@ export function ScienceBattleArena({
           {t.sciSearchingTitle}
         </h2>
         <p className="mt-1.5 max-w-md text-xs leading-relaxed text-[#4b5258] dark:text-neutral-300 sm:text-sm">
-          {t.sciSearchingSub(subjName, diffName, game.stake)}
+          {t.sciSearchingSub(
+            subjName,
+            diffName,
+            activeEconomy.myMultiplier,
+            activeEconomy.myStake,
+          )}
         </p>
 
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
@@ -833,7 +935,12 @@ export function ScienceBattleArena({
             {diffName}
           </span>
           <span className="rounded-full border border-amber-300/70 bg-amber-50/90 px-3 py-1 text-xs font-semibold text-amber-900 dark:border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-200 tabular-nums">
-            🪙 {game.stake} → {game.payout} •{' '}
+            {t.sciArenaMyPoolBadge(
+              activeEconomy.myMultiplier,
+              activeEconomy.myStake,
+              activeEconomy.myPayout,
+            )}{' '}
+            •{' '}
             {t.sciDifficultyMetaLine(
               game.question_timeout_seconds,
               activeDifficultyMeta.optionCount,
@@ -893,6 +1000,19 @@ export function ScienceBattleArena({
               {lang === 'en'
                 ? activeDifficultyMeta.labelEn
                 : activeDifficultyMeta.labelTh}
+            </span>
+          </span>
+
+          <span
+            id="science-arena-my-pool"
+            className="inline-flex items-center gap-1 rounded-full border border-amber-300/75 bg-amber-50/90 px-2.5 py-1 text-[11px] font-semibold text-amber-900 dark:border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-200 tabular-nums"
+          >
+            <span>
+              {t.sciArenaMyPoolBadge(
+                activeEconomy.myMultiplier,
+                activeEconomy.myStake,
+                activeEconomy.myPayout,
+              )}
             </span>
           </span>
 
@@ -971,12 +1091,18 @@ export function ScienceBattleArena({
             textClass="text-sm"
           />
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <p className="truncate text-xs font-semibold text-[#1e2326] dark:text-neutral-100 sm:text-sm">
                 {profile.display_name}
               </p>
               <span className="shrink-0 rounded-full bg-[#2e483b]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#2e483b] dark:bg-[#68b58f]/25 dark:text-[#98e2bc]">
                 {t.xoYouTag}
+              </span>
+              <span
+                id="science-my-multiplier-badge"
+                className="shrink-0 rounded-full bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-bold text-indigo-800 dark:bg-indigo-400/20 dark:text-indigo-200 tabular-nums"
+              >
+                {activeEconomy.myMultiplier}x
               </span>
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs tabular-nums">
@@ -1029,9 +1155,17 @@ export function ScienceBattleArena({
             fallbackClass="bg-amber-500/18 text-amber-800 dark:bg-amber-400/25 dark:text-amber-200"
           />
           <div className="min-w-0 flex-1">
-            <p className="truncate text-xs font-semibold text-[#1e2326] dark:text-neutral-100 sm:text-sm">
-              {opponentBrief.display_name}
-            </p>
+            <div className="flex flex-row-reverse flex-wrap items-center gap-1.5">
+              <p className="truncate text-xs font-semibold text-[#1e2326] dark:text-neutral-100 sm:text-sm">
+                {opponentBrief.display_name}
+              </p>
+              <span
+                id="science-opp-multiplier-badge"
+                className="shrink-0 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-900 dark:bg-amber-400/25 dark:text-amber-200 tabular-nums"
+              >
+                {activeEconomy.oppMultiplier}x
+              </span>
+            </div>
             <div className="mt-1 flex flex-row-reverse flex-wrap items-center gap-2 text-xs tabular-nums">
               <span
                 id="science-opp-score"
