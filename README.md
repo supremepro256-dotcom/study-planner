@@ -9,7 +9,7 @@
 - **Study Planner:** เพิ่ม / แก้ไข / ลบ รายการอ่านหนังสือ แยกตามหมวดหมู่วิชา และติ๊กถูกขีดฆ่าเมื่อทำเสร็จ
 - **ความสำเร็จประจำวัน (Daily Habits):** เพิ่ม / ลบ และติ๊กถูกกิจวัตรแต่ละวัน (เช่น ดื่มน้ำ 8 ขวด, ออกกำลังกาย, นอนก่อน 4 ทุ่ม) พร้อมแถบเลือกดูย้อนหลัง 7 วัน บันทึกลงตาราง `daily_habits`
 - **Dashboard & กราฟซ้อนกัน:** กราฟ Donut Chart + แถบ Progress Bar และกราฟ `ComposedChart` ซ้อนเปรียบเทียบ % ความสำเร็จของ **การอ่านหนังสือ** กับ **ความสำเร็จประจำวัน** พร้อมตัวเลข % สรุปรวมแบบเรียลไทม์
-- **เพื่อน & แชทสไตล์ LINE (Real-time) พร้อมการแจ้งเตือน:** มี Friend ID ประจำตัว (`STU-XXXX`), ค้นหาและเพิ่มเพื่อนด้วย ID/อีเมล, ดู `% ความสำเร็จการอ่านหนังสือ` ของเพื่อน, แชทเรียลไทม์สไตล์ LINE พร้อมจุดแดงแจ้งเตือนข้อความใหม่, ป๊อปอัป Toast มุมขวาบน + เสียงแจ้งเตือน Web Audio API และ Web Notification API สำหรับเบราว์เซอร์/Android PWA
+- **เพื่อน & แชทสไตล์ LINE (Real-time) พร้อมส่งรูปภาพต้นฉบับและการแจ้งเตือน:** มี Friend ID ประจำตัว (`STU-XXXX`), ค้นหาและเพิ่มเพื่อนด้วย ID/อีเมล, ดู `% ความสำเร็จการอ่านหนังสือ` ของเพื่อน, แชทเรียลไทม์สไตล์ LINE รองรับการ **ส่งรูปภาพคุณภาพต้นฉบับไม่ลดคุณภาพ (Original Quality)** ผ่าน Supabase Storage Bucket `chat-images` พร้อม Full-screen Lightbox และดาวน์โหลดไฟล์ต้นฉบับ รวมถึงจุดแดงแจ้งเตือน, ป๊อปอัป Toast + เสียงแจ้งเตือน Web Audio API และ Web Push Notification
 - **พื้นหลังธรรมชาติเปลี่ยนทุกวัน & วิดีโอธรรมชาติ (Ambient Videos):** เลือกโหมดพื้นหลังได้ 3 แบบในกล่องตั้งค่าหน้าจอมุมบนขวา — ภาพนิ่งเปลี่ยนทุกวันจาก Unsplash, วิดีโอธรรมชาติ HD เคลื่อนไหววนลูปไม่มีเสียง 5 บรรยากาศ (ภูเขาและหมอก, แม่น้ำและน้ำตก, หน้าผาและคลื่นทะเล, แสงออโรล่า, ป่าฝน) พร้อมปุ่มสุ่มฉาก และโหมดปิดการเคลื่อนไหวประหยัดแบตเตอรี่ รวมถึงแถบปรับความสว่างพื้นหลังและความโปร่งแสงของการ์ด
 - **นาฬิกาและตัวจับเวลาอ่านหนังสือ (Clock & Background Timer):** การ์ดนาฬิกาดิจิทัลมินิมอล (`ชั่วโมง:นาที` พร้อมสวิตช์เปิด-ปิดหน่วยวินาที) และโหมด Pomodoro / จับเวลาเดินหน้า พร้อมระบบ **Background Sync** ที่คำนวณจาก `Date.now()` ใน `localStorage` ให้เวลาเดินตรงเป๊ะแม้พับจอหรือปิดแอป
 - **คู่มือสอนใช้งานครั้งแรก (Onboarding Tour) & ป้ายความปลอดภัย:** แนะนำวิธีใช้งานทีละขั้นตอนเมื่อเข้าสู่ระบบครั้งแรก พร้อมปุ่ม `?` มุมบนขวาสำหรับเปิดดูซ้ำ และป้ายยืนยันการเข้ารหัส/ความเป็นส่วนตัวทั้งในหน้าล็อกอินและแถบด้านล่าง
@@ -30,8 +30,8 @@ VITE_SUPABASE_ANON_KEY=[วาง Publishable หรือ anon key ของค
 VITE_VAPID_PUBLIC_KEY=[วาง VAPID Public Key ของคุณที่นี่]
 ```
 
-### 3. สร้าง/อัปเดตฐานข้อมูลและ Web Push ใน Supabase
-1. เปิด **SQL Editor** ใน Supabase Dashboard แล้วรัน [`schema.sql`](./schema.sql) และ [`push_schema.sql`](./push_schema.sql) เพื่อสร้างตาราง `profiles`, `tasks`, `daily_habits`, `friendships`, `messages`, และ `push_subscriptions` พร้อม RLS
+### 3. สร้าง/อัปเดตฐานข้อมูล, Storage และ Web Push ใน Supabase
+1. เปิด **SQL Editor** ใน Supabase Dashboard แล้วรัน [`schema.sql`](./schema.sql), [`push_schema.sql`](./push_schema.sql) และ [`chat_images_schema.sql`](./chat_images_schema.sql) เพื่อสร้างตาราง, คอลัมน์ `messages.image_url`, Storage Bucket `chat-images` และ RLS Policies ทั้งหมด
 2. สร้าง Supabase Edge Function ชื่อ `send-push` จาก [`supabase/functions/send-push/index.ts`](./supabase/functions/send-push/index.ts) ตั้งค่า Secrets (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`) และผูก Database Webhook บนตาราง `public.messages` (เหตุการณ์ `INSERT`)
 
 *(สำหรับปุ่มเข้าสู่ระบบด้วย Google ให้เปิดใช้ Google Provider ที่ Supabase Dashboard → Authentication → Providers → Google และตั้งค่า Redirect URL เป็นโดเมนของเว็บ)*

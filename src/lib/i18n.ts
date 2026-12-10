@@ -361,6 +361,20 @@ export const translations = {
     clockPomodoroDoneToast: 'ครบเวลา Pomodoro แล้ว! พักสายตาสักครู่ก่อนเริ่มรอบถัดไป',
     clockActiveTimerBanner: (label: string, time: string) =>
       `${label}กำลังทำงาน: ${time}`,
+    // Original-Quality Chat Images & Lightbox
+    chatAttachImageAria: 'แนบรูปภาพคุณภาพต้นฉบับ',
+    chatAttachImageTitle: 'ส่งรูปภาพต้นฉบับ (ไม่ลดคุณภาพ)',
+    chatOriginalQualityBadge: 'ต้นฉบับ • ไม่ลดคุณภาพ',
+    chatUploadingImage: 'กำลังอัปโหลดรูปต้นฉบับ...',
+    chatRemovePendingImage: 'ลบรูปภาพที่เลือก',
+    chatImageCaptionPlaceholder: 'เพิ่มคำอธิบายรูปภาพ (ไม่บังคับ)...',
+    chatImageViewFull: 'ดูภาพขนาดเต็ม',
+    chatImageDownloadOriginal: 'ดาวน์โหลดต้นฉบับ',
+    chatImageOpenNewTab: 'เปิดในแท็บใหม่',
+    chatImageSentPreview: '📷 ส่งรูปภาพต้นฉบับ',
+    chatImageInvalidType: 'กรุณาเลือกไฟล์รูปภาพเท่านั้น (PNG, JPG, WEBP ฯลฯ)',
+    chatImageTooLarge: 'ไฟล์รูปภาพมีขนาดใหญ่เกิน 50 MB',
+    chatImageAlt: 'รูปภาพในแชท',
   },
   en: {
     pageTitle: 'Study Planner — Minimalist Study & Daily Habits',
@@ -703,6 +717,20 @@ export const translations = {
     clockPomodoroDoneToast: 'Pomodoro session complete! Take a short breather.',
     clockActiveTimerBanner: (label: string, time: string) =>
       `${label} running: ${time}`,
+    // Original-Quality Chat Images & Lightbox
+    chatAttachImageAria: 'Attach original quality photo',
+    chatAttachImageTitle: 'Send original quality photo (no compression)',
+    chatOriginalQualityBadge: 'Original • No Compression',
+    chatUploadingImage: 'Uploading original photo...',
+    chatRemovePendingImage: 'Remove selected photo',
+    chatImageCaptionPlaceholder: 'Add a caption (optional)...',
+    chatImageViewFull: 'View full size',
+    chatImageDownloadOriginal: 'Download Original',
+    chatImageOpenNewTab: 'Open in new tab',
+    chatImageSentPreview: '📷 Sent an original photo',
+    chatImageInvalidType: 'Please select an image file only (PNG, JPG, WEBP, etc.)',
+    chatImageTooLarge: 'Image file exceeds the 50 MB limit',
+    chatImageAlt: 'Chat image',
   },
 } as const
 

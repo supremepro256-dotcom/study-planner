@@ -20,6 +20,7 @@ interface MessageRecord {
   sender_id?: string
   receiver_id?: string
   content?: string
+  image_url?: string | null
   created_at?: string
 }
 
@@ -31,6 +32,7 @@ interface WebhookPayload {
   sender_id?: string
   receiver_id?: string
   content?: string
+  image_url?: string | null
 }
 
 Deno.serve(async (req: Request) => {
@@ -68,13 +70,15 @@ Deno.serve(async (req: Request) => {
 
     const body = (await req.json()) as WebhookPayload
     const record: MessageRecord = body.record ?? body
+    const textContent = (record.content ?? '').trim()
+    const hasImage = Boolean(record.image_url?.trim())
 
-    if (!record.sender_id || !record.receiver_id || !record.content) {
+    if (!record.sender_id || !record.receiver_id || (!textContent && !hasImage)) {
       return new Response(
         JSON.stringify({
           ok: true,
           skipped: true,
-          reason: 'Missing sender_id, receiver_id, or content',
+          reason: 'Missing sender_id, receiver_id, or message body/image',
         }),
         {
           status: 200,
@@ -125,10 +129,9 @@ Deno.serve(async (req: Request) => {
     }
 
     // 3. เตรียม Payload สำหรับ Service Worker (src/sw.ts)
+    const rawPreview = textContent || '📷 ส่งรูปภาพต้นฉบับให้คุณ'
     const previewText =
-      record.content.length > 140
-        ? `${record.content.slice(0, 137)}...`
-        : record.content
+      rawPreview.length > 140 ? `${rawPreview.slice(0, 137)}...` : rawPreview
 
     const pushPayload = JSON.stringify({
       title: `ข้อความใหม่จาก ${senderName}`,

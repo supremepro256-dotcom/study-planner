@@ -448,15 +448,32 @@ $$;
 
 GRANT EXECUTE ON FUNCTION public.find_user_by_friend_query(text) TO authenticated;
 
--- ตาราง messages (ข้อความแชท 1-ต่อ-1 ระหว่างเพื่อน)
+-- ตาราง messages (ข้อความแชท 1-ต่อ-1 ระหว่างเพื่อน รองรับทั้งข้อความและรูปภาพต้นฉบับ)
 CREATE TABLE IF NOT EXISTS public.messages (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   sender_id uuid NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
   receiver_id uuid NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
-  content text NOT NULL CHECK (char_length(trim(content)) > 0),
+  content text NOT NULL DEFAULT '',
+  image_url text,
   is_read boolean NOT NULL DEFAULT false,
-  created_at timestamptz NOT NULL DEFAULT timezone('utc', now())
+  created_at timestamptz NOT NULL DEFAULT timezone('utc', now()),
+  CONSTRAINT messages_content_or_image_check CHECK (
+    char_length(trim(COALESCE(content, ''))) > 0
+    OR char_length(trim(COALESCE(image_url, ''))) > 0
+  )
 );
+
+-- เผื่อกรณีมีตาราง messages อยู่แล้ว ให้อัปเดตคอลัมน์ image_url และ constraint อย่างปลอดภัย
+ALTER TABLE public.messages ADD COLUMN IF NOT EXISTS image_url text;
+ALTER TABLE public.messages ALTER COLUMN content SET DEFAULT '';
+ALTER TABLE public.messages DROP CONSTRAINT IF EXISTS messages_content_check;
+ALTER TABLE public.messages DROP CONSTRAINT IF EXISTS messages_content_or_image_check;
+ALTER TABLE public.messages
+  ADD CONSTRAINT messages_content_or_image_check
+  CHECK (
+    char_length(trim(COALESCE(content, ''))) > 0
+    OR char_length(trim(COALESCE(image_url, ''))) > 0
+  );
 
 CREATE INDEX IF NOT EXISTS idx_messages_pair_created
   ON public.messages (LEAST(sender_id, receiver_id), GREATEST(sender_id, receiver_id), created_at ASC);
@@ -517,3 +534,38 @@ BEGIN
   END IF;
 END;
 $$;
+
+-- ----------------------------------------------------------------------------
+-- 8. Supabase Storage Bucket สำหรับส่งรูปภาพแชทคุณภาพต้นฉบับ (chat-images)
+-- ----------------------------------------------------------------------------
+INSERT INTO storage.buckets (id, name, public, file_size_limit)
+VALUES ('chat-images', 'chat-images', true, 52428800)
+ON CONFLICT (id) DO UPDATE
+SET public = true,
+    file_size_limit = EXCLUDED.file_size_limit;
+
+DROP POLICY IF EXISTS "Chat images are viewable by authenticated users and public URLs" ON storage.objects;
+CREATE POLICY "Chat images are viewable by authenticated users and public URLs"
+  ON storage.objects
+  FOR SELECT
+  USING (bucket_id = 'chat-images');
+
+DROP POLICY IF EXISTS "Authenticated users can upload chat images" ON storage.objects;
+CREATE POLICY "Authenticated users can upload chat images"
+  ON storage.objects
+  FOR INSERT
+  TO authenticated
+  WITH CHECK (
+    bucket_id = 'chat-images'
+    AND (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+DROP POLICY IF EXISTS "Users can delete their own chat images" ON storage.objects;
+CREATE POLICY "Users can delete their own chat images"
+  ON storage.objects
+  FOR DELETE
+  TO authenticated
+  USING (
+    bucket_id = 'chat-images'
+    AND (storage.foldername(name))[1] = auth.uid()::text
+  );

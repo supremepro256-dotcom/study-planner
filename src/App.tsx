@@ -432,6 +432,9 @@ export function App() {
           const senderName =
             senderRelation?.friend.display_name ||
             (document.documentElement.lang === 'en' ? 'Friend' : 'เพื่อน')
+          const previewText =
+            incoming.content.trim() ||
+            (incoming.image_url ? tRef.current.chatImageSentPreview : '')
 
           if (isViewingThisChat && !isTabBackgrounded) {
             void markConversationAsRead(userId, incoming.sender_id)
@@ -441,7 +444,7 @@ export function App() {
                   ? {
                       ...r,
                       unread_count: 0,
-                      last_message: incoming.content,
+                      last_message: previewText,
                       last_message_at: incoming.created_at,
                     }
                   : r,
@@ -455,7 +458,7 @@ export function App() {
                   ? {
                       ...r,
                       unread_count: r.unread_count + 1,
-                      last_message: incoming.content,
+                      last_message: previewText,
                       last_message_at: incoming.created_at,
                     }
                   : r,
@@ -473,7 +476,7 @@ export function App() {
                 id: `${incoming.id}-${Date.now()}`,
                 friendId: incoming.sender_id,
                 friendName: senderName,
-                content: incoming.content,
+                content: previewText,
                 createdAt: incoming.created_at,
               })
             }
@@ -485,7 +488,7 @@ export function App() {
             ) {
               void showBrowserChatNotification({
                 title: tRef.current.browserNotificationTitle(senderName),
-                body: incoming.content,
+                body: previewText,
                 tag: `chat-${incoming.sender_id}`,
                 onClick: () => handleOpenChatByFriendId(incoming.sender_id),
               })
@@ -899,23 +902,29 @@ export function App() {
     }
   }
 
-  const handleSendChatMessage = async (content: string) => {
+  const handleSendChatMessage = async (
+    content: string,
+    imageFile?: File | null,
+  ) => {
     if (!profile || !activeChatFriend) return
     try {
       const sent = await sendChatMessage(
         profile.id,
         activeChatFriend.id,
         content,
+        imageFile,
       )
       setChatMessages((prev) =>
         prev.some((m) => m.id === sent.id) ? prev : [...prev, sent],
       )
+      const preview =
+        sent.content.trim() || (sent.image_url ? t.chatImageSentPreview : '')
       setRelations((prev) =>
         prev.map((r) =>
           r.friend.id === activeChatFriend.id
             ? {
                 ...r,
-                last_message: sent.content,
+                last_message: preview,
                 last_message_at: sent.created_at,
               }
             : r,

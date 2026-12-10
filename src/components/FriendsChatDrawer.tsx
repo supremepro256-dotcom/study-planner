@@ -51,7 +51,7 @@ interface FriendsChatDrawerProps {
   onCancelRequest: (relation: FriendRelation) => Promise<void>
   onOpenChat: (friend: FriendProfile) => void
   onBackToFriends: () => void
-  onSendMessage: (content: string) => Promise<void>
+  onSendMessage: (content: string, imageFile?: File | null) => Promise<void>
 }
 
 export function FriendsChatDrawer({
