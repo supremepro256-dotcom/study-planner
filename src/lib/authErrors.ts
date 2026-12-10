@@ -30,7 +30,25 @@ export function translateErrorMessage(error: unknown): string {
     return 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาตรวจสอบอินเทอร์เน็ตหรือค่า .env'
   }
   if (lower.includes('row-level security') || lower.includes('permission denied')) {
-    return 'ไม่มีสิทธิ์เข้าถึงข้อมูล กรุณาตรวจสอบการรันไฟล์ schema.sql และ RLS ใน Supabase'
+    return 'ไม่มีสิทธิ์เข้าถึงข้อมูล (RLS) กรุณารันคำสั่ง SQL ปลดล็อกสิทธิ์ใน Supabase SQL Editor'
+  }
+  if (
+    lower.includes('idx_friendships_unique_pair') ||
+    lower.includes('duplicate key value')
+  ) {
+    return 'มีคำขอเป็นเพื่อนหรือเป็นเพื่อนกับบัญชีนี้อยู่แล้ว'
+  }
+  if (
+    lower.includes('find_user_by_friend_query') ||
+    lower.includes('could not find the function')
+  ) {
+    return 'ยังไม่ได้สร้างฟังก์ชันค้นหาเพื่อนใน Supabase กรุณารันคำสั่ง SQL fix_friends_rls.sql ก่อน'
+  }
+  if (
+    lower.includes('relation "public.friendships" does not exist') ||
+    lower.includes('friendships') && lower.includes('does not exist')
+  ) {
+    return 'ยังไม่ได้สร้างตาราง friendships ใน Supabase กรุณารันคำสั่ง SQL ก่อน'
   }
 
   return raw

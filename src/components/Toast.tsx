@@ -14,12 +14,21 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
   return (
     <div
       aria-live="polite"
-      className="pointer-events-none fixed bottom-4 left-4 right-4 z-50 flex flex-col items-center gap-2 sm:left-4 sm:right-auto sm:items-start"
+      data-testid="toast-container"
+      className="pointer-events-none fixed bottom-4 left-4 right-4 z-[80] flex flex-col items-center gap-2 sm:left-4 sm:right-auto sm:items-start"
     >
       {toasts.map((toast) => (
         <div
           key={toast.id}
-          className="pointer-events-auto animate-fade-up flex max-w-sm items-center gap-2.5 rounded-xl border border-white/10 bg-[#252a28] px-3.5 py-2.5 text-sm text-white shadow-lg dark:border-white/15 dark:bg-[#1a201e]"
+          role={toast.type === 'error' ? 'alert' : 'status'}
+          data-toast-type={toast.type}
+          className={`pointer-events-auto animate-fade-up flex max-w-sm items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-sm text-white shadow-xl ${
+            toast.type === 'error'
+              ? 'border-red-400/45 bg-[#2f1619]'
+              : toast.type === 'success'
+                ? 'border-emerald-400/35 bg-[#1d2d25]'
+                : 'border-white/15 bg-[#252a28] dark:bg-[#1a201e]'
+          }`}
         >
           {toast.type === 'success' && (
             <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />

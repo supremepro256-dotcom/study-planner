@@ -33,7 +33,7 @@ VITE_CLOUDINARY_UPLOAD_PRESET=[วาง Cloudinary Unsigned Upload Preset ข�
 ```
 
 ### 3. สร้าง/อัปเดตฐานข้อมูล, Storage และ Web Push ใน Supabase
-1. เปิด **SQL Editor** ใน Supabase Dashboard แล้วรัน [`schema.sql`](./schema.sql), [`push_schema.sql`](./push_schema.sql), [`chat_images_schema.sql`](./chat_images_schema.sql) และ [`media_avatar_schema.sql`](./media_avatar_schema.sql) เพื่อสร้างตาราง, คอลัมน์ `profiles.avatar_url`, `messages.media_url / media_type / file_name`, Storage Bucket `avatars` และ RLS Policies ทั้งหมด
+1. เปิด **SQL Editor** ใน Supabase Dashboard แล้วรัน [`schema.sql`](./schema.sql), [`push_schema.sql`](./push_schema.sql), [`chat_images_schema.sql`](./chat_images_schema.sql), [`media_avatar_schema.sql`](./media_avatar_schema.sql) และ [`fix_friends_rls.sql`](./fix_friends_rls.sql) เพื่อสร้างตาราง, ปลดล็อกสิทธิ์ RLS สำหรับค้นหาและส่งคำขอเพื่อนแบบเรียลไทม์, คอลัมน์ `profiles.avatar_url`, `messages.media_url / media_type / file_name` และ Storage Bucket `avatars`
 2. สร้าง Supabase Edge Function ชื่อ `send-push` จาก [`supabase/functions/send-push/index.ts`](./supabase/functions/send-push/index.ts) ตั้งค่า Secrets (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`) และผูก Database Webhook บนตาราง `public.messages` (เหตุการณ์ `INSERT`)
 
 *(สำหรับปุ่มเข้าสู่ระบบด้วย Google ให้เปิดใช้ Google Provider ที่ Supabase Dashboard → Authentication → Providers → Google และตั้งค่า Redirect URL เป็นโดเมนของเว็บ)*

@@ -264,13 +264,18 @@ export function App() {
       try {
         const list = await fetchFriendRelations(userId)
         setRelations(list)
-      } catch {
-        // Keep UI graceful even if social SQL tables haven't been run yet
+      } catch (err) {
+        if (!silent) {
+          addToast(
+            err instanceof Error ? err.message : tRef.current.toastFriendLoadError,
+            'error',
+          )
+        }
       } finally {
         if (!silent) setIsLoadingRelations(false)
       }
     },
-    [],
+    [addToast],
   )
 
   const loadWorkspaceDataForUser = useCallback(
@@ -422,11 +427,18 @@ export function App() {
     [handleOpenChatWithFriend],
   )
 
-  // Real-time Supabase Subscription for Chat Messages, Unread Badges, Toast, Sound & Web Notifications
+  const handleOpenChatByFriendIdRef = useRef(handleOpenChatByFriendId)
   useEffect(() => {
-    if (!profile) return
+    handleOpenChatByFriendIdRef.current = handleOpenChatByFriendId
+  }, [handleOpenChatByFriendId])
 
-    const userId = profile.id
+  const activeUserId = profile?.id ?? null
+
+  // Real-time Supabase Subscription for Chat Messages, Friend Requests, Unread Badges, Toast & Sound
+  useEffect(() => {
+    if (!activeUserId) return
+
+    const userId = activeUserId
     const unsubscribe = subscribeToSocialRealtime(userId, {
       onMessageInsert: (incoming) => {
         const currentFriend = activeChatFriendRef.current
@@ -513,7 +525,8 @@ export function App() {
                 title: tRef.current.browserNotificationTitle(senderName),
                 body: previewText,
                 tag: `chat-${incoming.sender_id}`,
-                onClick: () => handleOpenChatByFriendId(incoming.sender_id),
+                onClick: () =>
+                  handleOpenChatByFriendIdRef.current(incoming.sender_id),
               })
             }
           }
@@ -526,18 +539,46 @@ export function App() {
           prev.map((m) => (m.id === updated.id ? updated : m)),
         )
       },
-      onFriendshipChange: () => {
+      onFriendshipChange: (change) => {
         void refreshFriendRelations(userId, true)
+
+        if (
+          change?.eventType === 'INSERT' &&
+          change.addresseeId === userId &&
+          change.status === 'pending'
+        ) {
+          if (soundEnabledRef.current) {
+            playChatNotificationSound()
+          }
+          addToast(tRef.current.toastIncomingFriendRequest, 'info')
+        } else if (
+          change?.eventType === 'UPDATE' &&
+          change.requesterId === userId &&
+          change.status === 'accepted'
+        ) {
+          if (soundEnabledRef.current) {
+            playChatNotificationSound()
+          }
+          addToast(tRef.current.toastFriendRequestAcceptedByPeer, 'success')
+        }
       },
     })
 
-    return unsubscribe
-  }, [
-    profile,
-    refreshFriendRelations,
-    pushChatToast,
-    handleOpenChatByFriendId,
-  ])
+    // Sync friend requests automatically when returning to the tab (handles mobile WebSocket sleep)
+    const handleVisibilityOrFocus = () => {
+      if (!document.hidden) {
+        void refreshFriendRelations(userId, true)
+      }
+    }
+    window.addEventListener('focus', handleVisibilityOrFocus)
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus)
+
+    return () => {
+      unsubscribe()
+      window.removeEventListener('focus', handleVisibilityOrFocus)
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus)
+    }
+  }, [activeUserId, refreshFriendRelations, pushChatToast, addToast])
 
   const handleToggleSurfaceMode = () => {
     setSurfaceMode((prev) => {
@@ -873,20 +914,42 @@ export function App() {
 
   const handleSearchFriend = async (query: string) => {
     if (!profile) return null
-    return searchFriendByQuery(profile.id, query)
+    try {
+      return await searchFriendByQuery(profile.id, query)
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : t.toastFriendSearchError
+      addToast(msg, 'error')
+      throw err
+    }
   }
 
   const handleSendFriendRequest = async (friend: FriendProfile) => {
     if (!profile) return
     try {
-      await sendFriendRequest(profile.id, friend.id)
-      addToast(t.toastFriendRequestSent(friend.display_name))
+      const outcome = await sendFriendRequest(profile.id, friend.id)
+      if (outcome === 'sent') {
+        addToast(t.toastFriendRequestSent(friend.display_name), 'success')
+      } else if (outcome === 'already_friends') {
+        addToast(t.toastFriendAlreadyFriends(friend.display_name), 'info')
+      } else if (outcome === 'already_pending_outgoing') {
+        addToast(
+          t.toastFriendAlreadyPendingOutgoing(friend.display_name),
+          'info',
+        )
+      } else if (outcome === 'already_pending_incoming') {
+        addToast(
+          t.toastFriendAlreadyPendingIncoming(friend.display_name),
+          'info',
+        )
+      }
       await refreshFriendRelations(profile.id, true)
     } catch (err) {
       addToast(
         err instanceof Error ? err.message : 'ไม่สามารถส่งคำขอเป็นเพื่อนได้',
         'error',
       )
+      throw err
     }
   }
 

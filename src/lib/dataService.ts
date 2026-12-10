@@ -218,22 +218,49 @@ export async function syncSupabaseProfile(user: User): Promise<{
   const today = getLocalDateString()
 
   if (!existing) {
-    const newRow = {
+    const newRow: Record<string, unknown> = {
       id: user.id,
       display_name: fallbackName,
-      avatar_url: metaAvatar,
+      friend_code: fallbackFriendCode,
       streak_count: 1,
       longest_streak: 1,
       last_login_date: today,
     }
-    const { data: inserted, error: insertError } = await supabase
+    if (metaAvatar) {
+      newRow.avatar_url = metaAvatar
+    }
+    let { data: inserted, error: insertError } = await supabase
       .from('profiles')
       .upsert(newRow, { onConflict: 'id' })
       .select('*')
       .single()
 
-    if (insertError) {
-      throw new Error(translateErrorMessage(insertError.message))
+    if (
+      insertError &&
+      /avatar_url|friend_code/i.test(insertError.message)
+    ) {
+      const retry = await supabase
+        .from('profiles')
+        .upsert(
+          {
+            id: user.id,
+            display_name: fallbackName,
+            streak_count: 1,
+            longest_streak: 1,
+            last_login_date: today,
+          },
+          { onConflict: 'id' },
+        )
+        .select('*')
+        .single()
+      inserted = retry.data
+      insertError = retry.error
+    }
+
+    if (insertError || !inserted) {
+      throw new Error(
+        translateErrorMessage(insertError?.message ?? 'ไม่สามารถสร้างโปรไฟล์ได้'),
+      )
     }
 
     return {
@@ -260,30 +287,56 @@ export async function syncSupabaseProfile(user: User): Promise<{
     existing.last_login_date,
   )
 
+  const missingFriendCode =
+    !existing.friend_code || !String(existing.friend_code).trim()
   const needsUpdate =
     calc.status !== 'same_day' ||
     !existing.display_name ||
-    existing.streak_count !== calc.streak_count
+    existing.streak_count !== calc.streak_count ||
+    missingFriendCode
 
   let finalRow = existing
 
   if (needsUpdate) {
-    const { data: updated, error: updateError } = await supabase
+    const updatePayload: Record<string, unknown> = {
+      display_name: existing.display_name?.trim() || fallbackName,
+      streak_count: calc.streak_count,
+      longest_streak: calc.longest_streak,
+      last_login_date: calc.last_login_date,
+    }
+    if (missingFriendCode) {
+      updatePayload.friend_code = fallbackFriendCode
+    }
+
+    let { data: updated, error: updateError } = await supabase
       .from('profiles')
-      .update({
-        display_name: existing.display_name?.trim() || fallbackName,
-        streak_count: calc.streak_count,
-        longest_streak: calc.longest_streak,
-        last_login_date: calc.last_login_date,
-      })
+      .update(updatePayload)
       .eq('id', user.id)
       .select('*')
       .single()
 
+    if (
+      updateError &&
+      missingFriendCode &&
+      /friend_code/i.test(updateError.message)
+    ) {
+      delete updatePayload.friend_code
+      const retry = await supabase
+        .from('profiles')
+        .update(updatePayload)
+        .eq('id', user.id)
+        .select('*')
+        .single()
+      updated = retry.data
+      updateError = retry.error
+    }
+
     if (updateError) {
       throw new Error(translateErrorMessage(updateError.message))
     }
-    finalRow = updated
+    if (updated) {
+      finalRow = updated
+    }
   }
 
   const streakNotice =

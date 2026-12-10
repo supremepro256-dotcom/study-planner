@@ -208,6 +208,20 @@ const previewBroadcast =
 // ---------------------------------------------------------------------------
 // Public Social API (Supabase first-class + Local Preview fallback)
 // ---------------------------------------------------------------------------
+export type SendFriendRequestOutcome =
+  | 'sent'
+  | 'already_friends'
+  | 'already_pending_outgoing'
+  | 'already_pending_incoming'
+
+export interface FriendshipRealtimeEvent {
+  eventType: 'INSERT' | 'UPDATE' | 'DELETE'
+  friendshipId?: string
+  requesterId?: string
+  addresseeId?: string
+  status?: string
+}
+
 export async function fetchFriendRelations(
   userId: string,
 ): Promise<FriendRelation[]> {
@@ -234,30 +248,81 @@ export async function fetchFriendRelations(
       ),
     )
 
-    const [{ data: profiles, error: profError }, { data: recentMsgs }] =
-      await Promise.all([
-        supabase
-          .from('profiles')
-          .select(
-            'id, display_name, avatar_url, friend_code, streak_count, study_progress',
-          )
-          .in('id', peerIds),
-        supabase
-          .from('messages')
-          .select(
-            'id, sender_id, receiver_id, content, image_url, media_url, media_type, file_name, is_read, created_at',
-          )
-          .or(`sender_id.eq.${userId},receiver_id.eq.${userId}`)
-          .order('created_at', { ascending: false })
-          .limit(250),
-      ])
+    // Fetch peer profiles gracefully (retry without avatar_url if media_avatar_schema.sql hasn't been run yet)
+    type PeerProfileRow = {
+      id: string
+      display_name?: string | null
+      avatar_url?: string | null
+      friend_code?: string | null
+      streak_count?: number | null
+      study_progress?: number | null
+    }
 
-    if (profError) {
-      throw new Error(translateErrorMessage(profError.message))
+    let profileRows: PeerProfileRow[] = []
+    const firstProfRes = await supabase
+      .from('profiles')
+      .select(
+        'id, display_name, avatar_url, friend_code, streak_count, study_progress',
+      )
+      .in('id', peerIds)
+
+    if (firstProfRes.error) {
+      if (/avatar_url/i.test(firstProfRes.error.message)) {
+        const retryProf = await supabase
+          .from('profiles')
+          .select('id, display_name, friend_code, streak_count, study_progress')
+          .in('id', peerIds)
+        if (retryProf.error) {
+          throw new Error(translateErrorMessage(retryProf.error.message))
+        }
+        profileRows = (retryProf.data ?? []) as PeerProfileRow[]
+      } else {
+        throw new Error(translateErrorMessage(firstProfRes.error.message))
+      }
+    } else {
+      profileRows = (firstProfRes.data ?? []) as PeerProfileRow[]
+    }
+
+    // Fetch recent messages independently so any messages schema mismatch never hides friend requests
+    type RecentMsgRow = {
+      id: string
+      sender_id: string
+      receiver_id: string
+      content?: string | null
+      image_url?: string | null
+      media_url?: string | null
+      media_type?: string | null
+      file_name?: string | null
+      is_read?: boolean | null
+      created_at: string
+    }
+
+    let recentMsgs: RecentMsgRow[] = []
+    const firstMsgRes = await supabase
+      .from('messages')
+      .select(
+        'id, sender_id, receiver_id, content, image_url, media_url, media_type, file_name, is_read, created_at',
+      )
+      .or(`sender_id.eq.${userId},receiver_id.eq.${userId}`)
+      .order('created_at', { ascending: false })
+      .limit(250)
+
+    if (!firstMsgRes.error) {
+      recentMsgs = (firstMsgRes.data ?? []) as RecentMsgRow[]
+    } else if (/media_url|media_type|file_name|image_url/i.test(firstMsgRes.error.message)) {
+      const retryMsgRes = await supabase
+        .from('messages')
+        .select('id, sender_id, receiver_id, content, is_read, created_at')
+        .or(`sender_id.eq.${userId},receiver_id.eq.${userId}`)
+        .order('created_at', { ascending: false })
+        .limit(250)
+      if (!retryMsgRes.error) {
+        recentMsgs = (retryMsgRes.data ?? []) as RecentMsgRow[]
+      }
     }
 
     const profileMap = new Map<string, FriendProfile>()
-    for (const p of profiles ?? []) {
+    for (const p of profileRows) {
       profileMap.set(p.id, {
         id: p.id,
         display_name: p.display_name || 'ผู้เรียน',
@@ -274,7 +339,7 @@ export async function fetchFriendRelations(
       { content: string; created_at: string }
     >()
 
-    for (const m of recentMsgs ?? []) {
+    for (const m of recentMsgs) {
       const peerId = m.sender_id === userId ? m.receiver_id : m.sender_id
       if (!lastMsgByPeer.has(peerId)) {
         const preview = formatMediaPreviewFallback(
@@ -384,25 +449,84 @@ export async function searchFriendByQuery(
   if (!clean) return null
 
   if (isSupabaseConfigured && supabase) {
-    const { data, error } = await supabase.rpc('find_user_by_friend_query', {
-      search_query: clean,
-    })
+    // 1. Primary secure RPC (supports exact match on BOTH friend_code and auth.users.email)
+    const { data: rpcData, error: rpcError } = await supabase.rpc(
+      'find_user_by_friend_query',
+      { search_query: clean },
+    )
 
-    if (error) {
-      throw new Error(translateErrorMessage(error.message))
+    if (!rpcError) {
+      const row = Array.isArray(rpcData) ? rpcData[0] : rpcData
+      if (row) {
+        return {
+          id: row.id,
+          display_name: row.display_name || 'ผู้เรียน',
+          avatar_url: row.avatar_url ?? null,
+          friend_code: row.friend_code || 'STU-0000',
+          streak_count: row.streak_count ?? 1,
+          study_progress: row.study_progress ?? 0,
+        }
+      }
     }
 
-    const row = Array.isArray(data) ? data[0] : data
-    if (!row) return null
+    // 2. Direct profiles table lookup fallback by Friend Code (uses unlocked profiles SELECT RLS)
+    if (!clean.includes('@')) {
+      type DirectProfileRow = {
+        id: string
+        display_name?: string | null
+        avatar_url?: string | null
+        friend_code?: string | null
+        streak_count?: number | null
+        study_progress?: number | null
+      }
 
-    return {
-      id: row.id,
-      display_name: row.display_name || 'ผู้เรียน',
-      avatar_url: row.avatar_url ?? null,
-      friend_code: row.friend_code || 'STU-0000',
-      streak_count: row.streak_count ?? 1,
-      study_progress: row.study_progress ?? 0,
+      let directRow: DirectProfileRow | null = null
+      let directError: { message: string } | null = null
+
+      const firstDirect = await supabase
+        .from('profiles')
+        .select(
+          'id, display_name, avatar_url, friend_code, streak_count, study_progress',
+        )
+        .neq('id', currentUserId)
+        .ilike('friend_code', clean)
+        .limit(1)
+        .maybeSingle()
+
+      if (firstDirect.error && /avatar_url/i.test(firstDirect.error.message)) {
+        const retryDirect = await supabase
+          .from('profiles')
+          .select('id, display_name, friend_code, streak_count, study_progress')
+          .neq('id', currentUserId)
+          .ilike('friend_code', clean)
+          .limit(1)
+          .maybeSingle()
+        directRow = (retryDirect.data as DirectProfileRow | null) ?? null
+        directError = retryDirect.error
+      } else {
+        directRow = (firstDirect.data as DirectProfileRow | null) ?? null
+        directError = firstDirect.error
+      }
+
+      if (!directError && directRow) {
+        return {
+          id: directRow.id,
+          display_name: directRow.display_name || 'ผู้เรียน',
+          avatar_url: directRow.avatar_url ?? null,
+          friend_code: directRow.friend_code || 'STU-0000',
+          streak_count: directRow.streak_count ?? 1,
+          study_progress: directRow.study_progress ?? 0,
+        }
+      }
+
+      if (rpcError && directError) {
+        throw new Error(translateErrorMessage(directError.message))
+      }
+    } else if (rpcError) {
+      throw new Error(translateErrorMessage(rpcError.message))
     }
+
+    return null
   }
 
   const all = getLocalAllProfiles()
@@ -429,22 +553,28 @@ export async function searchFriendByQuery(
 export async function sendFriendRequest(
   requesterId: string,
   addresseeId: string,
-): Promise<void> {
+): Promise<SendFriendRequestOutcome> {
   if (requesterId === addresseeId) {
     throw new Error('ไม่สามารถเพิ่มบัญชีของตัวเองเป็นเพื่อนได้')
   }
 
   if (isSupabaseConfigured && supabase) {
-    const { data: existing } = await supabase
+    const { data: existing, error: existingError } = await supabase
       .from('friendships')
-      .select('id, status, requester_id')
+      .select('id, status, requester_id, addressee_id')
       .or(
         `and(requester_id.eq.${requesterId},addressee_id.eq.${addresseeId}),and(requester_id.eq.${addresseeId},addressee_id.eq.${requesterId})`,
       )
       .maybeSingle()
 
+    if (existingError) {
+      throw new Error(translateErrorMessage(existingError.message))
+    }
+
     if (existing) {
-      if (existing.status === 'accepted') return
+      if (existing.status === 'accepted') {
+        return 'already_friends'
+      }
       if (existing.status === 'rejected') {
         const { error: delError } = await supabase
           .from('friendships')
@@ -452,19 +582,30 @@ export async function sendFriendRequest(
           .eq('id', existing.id)
         if (delError) throw new Error(translateErrorMessage(delError.message))
       } else {
-        return
+        return existing.requester_id === requesterId
+          ? 'already_pending_outgoing'
+          : 'already_pending_incoming'
       }
     }
 
-    const { error } = await supabase.from('friendships').insert({
-      requester_id: requesterId,
-      addressee_id: addresseeId,
-      status: 'pending',
-    })
-    if (error) {
-      throw new Error(translateErrorMessage(error.message))
+    const { data: inserted, error } = await supabase
+      .from('friendships')
+      .insert({
+        requester_id: requesterId,
+        addressee_id: addresseeId,
+        status: 'pending',
+      })
+      .select('id, requester_id, addressee_id, status')
+      .single()
+
+    if (error || !inserted) {
+      throw new Error(
+        translateErrorMessage(
+          error?.message ?? 'ไม่สามารถบันทึกคำขอเป็นเพื่อนได้ (ตรวจสอบ RLS)',
+        ),
+      )
     }
-    return
+    return 'sent'
   }
 
   const friendships = readJson<LocalFriendshipRow[]>(LOCAL_FRIENDSHIPS_KEY, [])
@@ -476,21 +617,37 @@ export async function sendFriendRequest(
 
   const now = new Date().toISOString()
   if (existingIdx !== -1) {
-    if (friendships[existingIdx].status === 'rejected') {
+    const current = friendships[existingIdx]
+    if (current.status === 'accepted') return 'already_friends'
+    if (current.status === 'rejected') {
       friendships[existingIdx] = {
-        ...friendships[existingIdx],
+        ...current,
         requester_id: requesterId,
         addressee_id: addresseeId,
         status: 'pending',
         updated_at: now,
       }
       writeJson(LOCAL_FRIENDSHIPS_KEY, friendships)
+      previewBroadcast?.postMessage({
+        type: 'friendships_changed',
+        event: {
+          eventType: 'INSERT',
+          friendshipId: current.id,
+          requesterId,
+          addresseeId,
+          status: 'pending',
+        } satisfies FriendshipRealtimeEvent,
+      })
+      return 'sent'
     }
-    return
+    return current.requester_id === requesterId
+      ? 'already_pending_outgoing'
+      : 'already_pending_incoming'
   }
 
+  const newId = createUuid()
   friendships.unshift({
-    id: createUuid(),
+    id: newId,
     requester_id: requesterId,
     addressee_id: addresseeId,
     status: 'pending',
@@ -498,7 +655,17 @@ export async function sendFriendRequest(
     updated_at: now,
   })
   writeJson(LOCAL_FRIENDSHIPS_KEY, friendships)
-  previewBroadcast?.postMessage({ type: 'friendships_changed' })
+  previewBroadcast?.postMessage({
+    type: 'friendships_changed',
+    event: {
+      eventType: 'INSERT',
+      friendshipId: newId,
+      requesterId,
+      addresseeId,
+      status: 'pending',
+    } satisfies FriendshipRealtimeEvent,
+  })
+  return 'sent'
 }
 
 export async function respondToFriendRequest(
@@ -515,22 +682,39 @@ export async function respondToFriendRequest(
       return
     }
 
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from('friendships')
       .update({ status: 'accepted' })
       .eq('id', friendshipId)
+      .select('id, status')
+      .maybeSingle()
     if (error) {
       throw new Error(translateErrorMessage(error.message))
+    }
+    if (!data) {
+      throw new Error(
+        'ไม่สามารถยอมรับคำขอได้ กรุณารันคำสั่ง SQL ปลดล็อกสิทธิ์ RLS ของตาราง friendships',
+      )
     }
     return
   }
 
   const friendships = readJson<LocalFriendshipRow[]>(LOCAL_FRIENDSHIPS_KEY, [])
+  const target = friendships.find((f) => f.id === friendshipId)
   if (decision === 'rejected') {
     writeJson(
       LOCAL_FRIENDSHIPS_KEY,
       friendships.filter((f) => f.id !== friendshipId),
     )
+    previewBroadcast?.postMessage({
+      type: 'friendships_changed',
+      event: {
+        eventType: 'DELETE',
+        friendshipId,
+        requesterId: target?.requester_id,
+        addresseeId: target?.addressee_id,
+      } satisfies FriendshipRealtimeEvent,
+    })
   } else {
     const next = friendships.map((f) =>
       f.id === friendshipId
@@ -538,8 +722,17 @@ export async function respondToFriendRequest(
         : f,
     )
     writeJson(LOCAL_FRIENDSHIPS_KEY, next)
+    previewBroadcast?.postMessage({
+      type: 'friendships_changed',
+      event: {
+        eventType: 'UPDATE',
+        friendshipId,
+        requesterId: target?.requester_id,
+        addresseeId: target?.addressee_id,
+        status: 'accepted',
+      } satisfies FriendshipRealtimeEvent,
+    })
   }
-  previewBroadcast?.postMessage({ type: 'friendships_changed' })
 }
 
 export async function removeFriendship(friendshipId: string): Promise<void> {
@@ -555,11 +748,20 @@ export async function removeFriendship(friendshipId: string): Promise<void> {
   }
 
   const friendships = readJson<LocalFriendshipRow[]>(LOCAL_FRIENDSHIPS_KEY, [])
+  const target = friendships.find((f) => f.id === friendshipId)
   writeJson(
     LOCAL_FRIENDSHIPS_KEY,
     friendships.filter((f) => f.id !== friendshipId),
   )
-  previewBroadcast?.postMessage({ type: 'friendships_changed' })
+  previewBroadcast?.postMessage({
+    type: 'friendships_changed',
+    event: {
+      eventType: 'DELETE',
+      friendshipId,
+      requesterId: target?.requester_id,
+      addresseeId: target?.addressee_id,
+    } satisfies FriendshipRealtimeEvent,
+  })
 }
 
 // ---------------------------------------------------------------------------
@@ -856,12 +1058,27 @@ export function subscribeToSocialRealtime(
   handlers: {
     onMessageInsert: (message: ChatMessage) => void
     onMessageUpdate: (message: ChatMessage) => void
-    onFriendshipChange: () => void
+    onFriendshipChange: (change?: FriendshipRealtimeEvent) => void
   },
 ): () => void {
   if (isSupabaseConfigured && supabase) {
+    const emitFriendship = (
+      eventType: 'INSERT' | 'UPDATE' | 'DELETE',
+      raw: Record<string, unknown> | null | undefined,
+    ) => {
+      handlers.onFriendshipChange({
+        eventType,
+        friendshipId: typeof raw?.id === 'string' ? raw.id : undefined,
+        requesterId:
+          typeof raw?.requester_id === 'string' ? raw.requester_id : undefined,
+        addresseeId:
+          typeof raw?.addressee_id === 'string' ? raw.addressee_id : undefined,
+        status: typeof raw?.status === 'string' ? raw.status : undefined,
+      })
+    }
+
     const channel: RealtimeChannel = supabase
-      .channel(`social-realtime-${userId}`)
+      .channel(`social-realtime-${userId}-${Date.now()}`)
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'messages' },
@@ -898,11 +1115,80 @@ export function subscribeToSocialRealtime(
           }
         },
       )
+      // Incoming friend requests sent TO this user (instant popup without page refresh)
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'friendships' },
-        () => {
-          handlers.onFriendshipChange()
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'friendships',
+          filter: `addressee_id=eq.${userId}`,
+        },
+        (payload) => {
+          emitFriendship('INSERT', payload.new as Record<string, unknown>)
+        },
+      )
+      // Outgoing friend requests sent BY this user (sync across devices/tabs)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'friendships',
+          filter: `requester_id=eq.${userId}`,
+        },
+        (payload) => {
+          emitFriendship('INSERT', payload.new as Record<string, unknown>)
+        },
+      )
+      // Friend request accepted/updated where this user is the requester
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'friendships',
+          filter: `requester_id=eq.${userId}`,
+        },
+        (payload) => {
+          emitFriendship('UPDATE', payload.new as Record<string, unknown>)
+        },
+      )
+      // Friend request updated where this user is the addressee
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'friendships',
+          filter: `addressee_id=eq.${userId}`,
+        },
+        (payload) => {
+          emitFriendship('UPDATE', payload.new as Record<string, unknown>)
+        },
+      )
+      // Friend request canceled, rejected, or unfriended
+      .on(
+        'postgres_changes',
+        {
+          event: 'DELETE',
+          schema: 'public',
+          table: 'friendships',
+        },
+        (payload) => {
+          const oldRow = payload.old as Record<string, unknown> | null
+          const reqId =
+            typeof oldRow?.requester_id === 'string'
+              ? oldRow.requester_id
+              : undefined
+          const addrId =
+            typeof oldRow?.addressee_id === 'string'
+              ? oldRow.addressee_id
+              : undefined
+          // Refresh if this row belongs to user OR if REPLICA IDENTITY wasn't FULL (oldRow only has id)
+          if ((!reqId && !addrId) || reqId === userId || addrId === userId) {
+            emitFriendship('DELETE', oldRow)
+          }
         },
       )
       .subscribe()
@@ -916,7 +1202,7 @@ export function subscribeToSocialRealtime(
   const onMsg = (event: MessageEvent) => {
     const payload = event.data as
       | { type: 'message_inserted'; message: ChatMessage }
-      | { type: 'friendships_changed' }
+      | { type: 'friendships_changed'; event?: FriendshipRealtimeEvent }
       | { type: 'messages_read' }
       | undefined
     if (!payload) return
@@ -926,10 +1212,9 @@ export function subscribeToSocialRealtime(
         payload.message.receiver_id === userId)
     ) {
       handlers.onMessageInsert(payload.message)
-    } else if (
-      payload.type === 'friendships_changed' ||
-      payload.type === 'messages_read'
-    ) {
+    } else if (payload.type === 'friendships_changed') {
+      handlers.onFriendshipChange(payload.event)
+    } else if (payload.type === 'messages_read') {
       handlers.onFriendshipChange()
     }
   }
@@ -947,13 +1232,30 @@ export function subscribeToSocialRealtime(
     }
   }
 
+  const onCustomIncomingFriendship = (event: Event) => {
+    const custom = event as CustomEvent<FriendshipRealtimeEvent>
+    const detail = custom.detail
+    if (!detail) return
+    if (detail.addresseeId === userId || detail.requesterId === userId) {
+      handlers.onFriendshipChange(detail)
+    }
+  }
+
   previewBroadcast?.addEventListener('message', onMsg)
   window.addEventListener('study_planner_preview_incoming_message', onCustomIncoming)
+  window.addEventListener(
+    'study_planner_preview_friendship_change',
+    onCustomIncomingFriendship,
+  )
   return () => {
     previewBroadcast?.removeEventListener('message', onMsg)
     window.removeEventListener(
       'study_planner_preview_incoming_message',
       onCustomIncoming,
+    )
+    window.removeEventListener(
+      'study_planner_preview_friendship_change',
+      onCustomIncomingFriendship,
     )
   }
 }

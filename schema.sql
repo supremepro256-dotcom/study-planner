@@ -372,41 +372,39 @@ DROP POLICY IF EXISTS "Users can view their own friendships" ON public.friendshi
 CREATE POLICY "Users can view their own friendships"
   ON public.friendships
   FOR SELECT
+  TO authenticated
   USING (auth.uid() = requester_id OR auth.uid() = addressee_id);
 
 DROP POLICY IF EXISTS "Users can send friend requests" ON public.friendships;
 CREATE POLICY "Users can send friend requests"
   ON public.friendships
   FOR INSERT
+  TO authenticated
   WITH CHECK (auth.uid() = requester_id AND requester_id <> addressee_id);
 
 DROP POLICY IF EXISTS "Users can update their friendships" ON public.friendships;
 CREATE POLICY "Users can update their friendships"
   ON public.friendships
   FOR UPDATE
-  USING (auth.uid() = addressee_id OR auth.uid() = requester_id)
-  WITH CHECK (auth.uid() = addressee_id OR auth.uid() = requester_id);
+  TO authenticated
+  USING (auth.uid() = requester_id OR auth.uid() = addressee_id)
+  WITH CHECK (auth.uid() = requester_id OR auth.uid() = addressee_id);
 
 DROP POLICY IF EXISTS "Users can delete their friendships" ON public.friendships;
 CREATE POLICY "Users can delete their friendships"
   ON public.friendships
   FOR DELETE
+  TO authenticated
   USING (auth.uid() = requester_id OR auth.uid() = addressee_id);
 
--- อัปเดต RLS ของ profiles ให้สามารถดูข้อมูลชื่อ, friend_code, streak และ % ของเพื่อน/ผู้ส่งคำขอได้
+-- อัปเดต RLS ของ profiles ให้ผู้ใช้ที่ล็อกอินค้นหาเพื่อนด้วย Friend Code และดูชื่อ/รูปโปรไฟล์ของเพื่อนหรือผู้ส่งคำขอได้
 DROP POLICY IF EXISTS "Users can view their own profile" ON public.profiles;
-CREATE POLICY "Users can view their own profile"
+DROP POLICY IF EXISTS "Authenticated users can view profiles for friend discovery" ON public.profiles;
+CREATE POLICY "Authenticated users can view profiles for friend discovery"
   ON public.profiles
   FOR SELECT
-  USING (
-    auth.uid() = id
-    OR EXISTS (
-      SELECT 1
-      FROM public.friendships f
-      WHERE (f.requester_id = auth.uid() AND f.addressee_id = public.profiles.id)
-         OR (f.addressee_id = auth.uid() AND f.requester_id = public.profiles.id)
-    )
-  );
+  TO authenticated
+  USING (true);
 
 -- ฟังก์ชันค้นหาเพื่อนด้วย Friend ID (เช่น STU-1234) หรืออีเมล อย่างปลอดภัย (Exact match)
 CREATE OR REPLACE FUNCTION public.find_user_by_friend_query(search_query text)
@@ -512,7 +510,10 @@ CREATE POLICY "Receivers can mark messages as read"
   USING (auth.uid() = receiver_id)
   WITH CHECK (auth.uid() = receiver_id);
 
--- เปิดใช้งาน Supabase Realtime สำหรับตาราง messages และ friendships (ปลอดภัยเมื่อรันซ้ำ)
+-- เปิดใช้งาน Supabase Realtime และ REPLICA IDENTITY FULL สำหรับตาราง messages และ friendships (ปลอดภัยเมื่อรันซ้ำ)
+ALTER TABLE public.friendships REPLICA IDENTITY FULL;
+ALTER TABLE public.messages REPLICA IDENTITY FULL;
+
 DO $$
 BEGIN
   IF NOT EXISTS (

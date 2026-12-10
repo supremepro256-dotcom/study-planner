@@ -90,6 +90,7 @@ export function FriendsChatDrawer({
   const [isSearching, setIsSearching] = useState(false)
   const [searchResult, setSearchResult] = useState<FriendProfile | null>(null)
   const [searchFeedback, setSearchFeedback] = useState<string | null>(null)
+  const [searchFeedbackIsError, setSearchFeedbackIsError] = useState(false)
   const [busyActionId, setBusyActionId] = useState<string | null>(null)
 
   useEffect(() => {
@@ -161,11 +162,13 @@ export function FriendsChatDrawer({
 
     setSearchResult(null)
     setSearchFeedback(null)
+    setSearchFeedbackIsError(false)
 
     if (
       clean.toUpperCase() === profile.friend_code.toUpperCase() ||
       clean.toLowerCase() === profile.email.toLowerCase()
     ) {
+      setSearchFeedbackIsError(true)
       setSearchFeedback(t.friendCannotAddSelf)
       return
     }
@@ -174,13 +177,15 @@ export function FriendsChatDrawer({
     try {
       const found = await onSearchFriend(clean)
       if (!found) {
+        setSearchFeedbackIsError(false)
         setSearchFeedback(t.friendNotFound)
       } else {
         setSearchResult(found)
       }
     } catch (err) {
+      setSearchFeedbackIsError(true)
       setSearchFeedback(
-        err instanceof Error ? err.message : t.friendNotFound,
+        err instanceof Error ? err.message : t.toastFriendSearchError,
       )
     } finally {
       setIsSearching(false)
@@ -192,8 +197,15 @@ export function FriendsChatDrawer({
 
   const handleAddFoundFriend = async (friend: FriendProfile) => {
     setBusyActionId(friend.id)
+    setSearchFeedback(null)
+    setSearchFeedbackIsError(false)
     try {
       await onSendFriendRequest(friend)
+    } catch (err) {
+      setSearchFeedbackIsError(true)
+      setSearchFeedback(
+        err instanceof Error ? err.message : 'ไม่สามารถส่งคำขอเป็นเพื่อนได้',
+      )
     } finally {
       setBusyActionId(null)
     }
@@ -440,7 +452,12 @@ export function FriendsChatDrawer({
                 {searchFeedback && (
                   <p
                     id="friend-search-feedback"
-                    className="mt-2.5 rounded-xl bg-[#f7f6f3] px-3 py-2 text-xs text-[#6b6f76] dark:bg-white/[0.05] dark:text-[#a4aaa7]"
+                    role={searchFeedbackIsError ? 'alert' : 'status'}
+                    className={`mt-2.5 rounded-xl px-3 py-2 text-xs ${
+                      searchFeedbackIsError
+                        ? 'border border-red-200 bg-red-50 font-medium text-red-700 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300'
+                        : 'bg-[#f7f6f3] text-[#6b6f76] dark:bg-white/[0.05] dark:text-[#a4aaa7]'
+                    }`}
                   >
                     {searchFeedback}
                   </p>

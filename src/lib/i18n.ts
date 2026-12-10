@@ -234,6 +234,15 @@ export const translations = {
     chatRealtimeBadge: 'เรียลไทม์',
     toastFriendIdCopied: (code: string) => `คัดลอก Friend ID (${code}) แล้ว`,
     toastFriendRequestSent: (name: string) => `ส่งคำขอเป็นเพื่อนถึง ${name} แล้ว`,
+    toastFriendAlreadyFriends: (name: string) => `คุณกับ ${name} เป็นเพื่อนกันอยู่แล้ว`,
+    toastFriendAlreadyPendingOutgoing: (name: string) =>
+      `คุณส่งคำขอเป็นเพื่อนถึง ${name} ไปแล้ว กำลังรอการตอบรับ`,
+    toastFriendAlreadyPendingIncoming: (name: string) =>
+      `${name} ส่งคำขอเป็นเพื่อนมาหาคุณแล้ว สามารถกดยอมรับได้เลย`,
+    toastIncomingFriendRequest: 'มีคำขอเป็นเพื่อนใหม่เข้ามา! กดที่ "เพื่อน & แชท" เพื่อดูและยอมรับ',
+    toastFriendRequestAcceptedByPeer: 'เพื่อนของคุณยอมรับคำขอเป็นเพื่อนแล้ว! เริ่มแชทได้เลย',
+    toastFriendSearchError: 'ค้นหาเพื่อนไม่สำเร็จ กรุณาลองใหม่อีกครั้ง',
+    toastFriendLoadError: 'ไม่สามารถโหลดข้อมูลเพื่อนและคำขอเพื่อนได้',
     toastFriendAccepted: (name: string) => `ยอมรับ ${name} เป็นเพื่อนแล้ว!`,
     toastFriendRejected: 'ปฏิเสธคำขอเป็นเพื่อนแล้ว',
     toastFriendRequestCanceled: 'ยกเลิกคำขอเป็นเพื่อนแล้ว',
@@ -641,6 +650,15 @@ export const translations = {
     chatRealtimeBadge: 'Live',
     toastFriendIdCopied: (code: string) => `Copied Friend ID (${code})`,
     toastFriendRequestSent: (name: string) => `Sent friend request to ${name}`,
+    toastFriendAlreadyFriends: (name: string) => `You and ${name} are already friends`,
+    toastFriendAlreadyPendingOutgoing: (name: string) =>
+      `Friend request already sent to ${name} — waiting for acceptance`,
+    toastFriendAlreadyPendingIncoming: (name: string) =>
+      `${name} already sent you a friend request — you can accept it now`,
+    toastIncomingFriendRequest: 'New friend request received! Open "Friends & Chat" to accept',
+    toastFriendRequestAcceptedByPeer: 'Your friend request was accepted! You can chat now',
+    toastFriendSearchError: 'Unable to search for friend. Please try again.',
+    toastFriendLoadError: 'Unable to load friends and friend requests',
     toastFriendAccepted: (name: string) => `You and ${name} are now friends!`,
     toastFriendRejected: 'Friend request declined',
     toastFriendRequestCanceled: 'Friend request canceled',
