@@ -806,19 +806,19 @@ export function LineChatView({
                 <div key={msg.id}>
                   {showDateDivider && (
                     <div className="my-3 flex justify-center">
-                      <span className="rounded-full bg-black/15 px-3 py-0.5 text-[11px] font-medium text-white backdrop-blur-xs dark:bg-white/10 dark:text-[#c7cdca]">
+                      <span className="rounded-full bg-black/25 px-3 py-0.5 text-[11px] font-medium text-white backdrop-blur-xs dark:bg-white/12 dark:text-neutral-200">
                         {formatChatDayDivider(msg.created_at, lang)}
                       </span>
                     </div>
                   )}
 
                   {isMine ? (
-                    /* My Message Bubble — Right-aligned LINE Green */
+                    /* My Message Bubble — Right-aligned LINE Green (crisp dark ink in Light, crisp white ink in Dark) */
                     <div
                       data-sender="me"
                       className="flex items-end justify-end gap-1.5"
                     >
-                      <div className="flex flex-col items-end pb-0.5 text-[10px] leading-tight text-[#5e6c78] dark:text-[#7f8a86] tabular-nums">
+                      <div className="flex flex-col items-end pb-0.5 text-[10px] leading-tight text-neutral-600 dark:text-neutral-400 tabular-nums">
                         {msg.is_read && (
                           <span className="font-medium text-[#2E6F53] dark:text-[#68b58f]">
                             {t.chatReadLabel}
@@ -827,7 +827,7 @@ export function LineChatView({
                         <span>{formatChatTime(msg.created_at)}</span>
                       </div>
                       <div
-                        className={`max-w-[80%] break-words rounded-2xl rounded-tr-[4px] bg-[#9FE870] text-sm leading-relaxed text-[#1B2B1E] shadow-xs dark:bg-[#2B7A4F] dark:text-white ${
+                        className={`max-w-[80%] break-words rounded-2xl rounded-tr-[4px] bg-[#9FE870] text-sm leading-relaxed text-neutral-900 shadow-xs dark:bg-[#1F6F45] dark:text-white ${
                           hasMedia ? 'p-1.5' : 'px-3.5 py-2'
                         }`}
                       >
@@ -835,7 +835,7 @@ export function LineChatView({
                       </div>
                     </div>
                   ) : (
-                    /* Friend Message Bubble — Left-aligned Clean White / Dark Card */
+                    /* Friend Message Bubble — Left-aligned Crisp White (Light) / Neutral-800 (Dark) */
                     <div
                       data-sender="friend"
                       className="flex items-end justify-start gap-2"
@@ -847,18 +847,18 @@ export function LineChatView({
                             avatarUrl={friend.avatar_url}
                             sizeClass="h-7 w-7 shadow-2xs"
                             textClass="text-xs"
-                            fallbackClass="bg-white text-[#2e483b] dark:bg-[#242c29] dark:text-[#86d1ab]"
+                            fallbackClass="bg-white text-[#2e483b] dark:bg-neutral-800 dark:text-[#86d1ab]"
                           />
                         )}
                       </div>
                       <div
-                        className={`max-w-[80%] break-words rounded-2xl rounded-tl-[4px] bg-white text-sm leading-relaxed text-[#2f3437] shadow-xs dark:bg-[#232a27] dark:text-[#eceeed] ${
+                        className={`max-w-[80%] break-words rounded-2xl rounded-tl-[4px] border border-black/[0.05] bg-white text-sm leading-relaxed text-neutral-900 shadow-xs dark:border-white/10 dark:bg-neutral-800 dark:text-white ${
                           hasMedia ? 'p-1.5' : 'px-3.5 py-2'
                         }`}
                       >
                         {renderBubbleContent()}
                       </div>
-                      <span className="pb-0.5 text-[10px] text-[#5e6c78] dark:text-[#7f8a86] tabular-nums">
+                      <span className="pb-0.5 text-[10px] text-neutral-600 dark:text-neutral-400 tabular-nums">
                         {formatChatTime(msg.created_at)}
                       </span>
                     </div>
@@ -1022,7 +1022,7 @@ export function LineChatView({
       {/* Bottom LINE-style Message Composer: Image + Video/Audio/Doc Menu + Mic + Input + Send */}
       <form
         onSubmit={handleSubmit}
-        className="flex items-center gap-1.5 border-t border-[#2f3437]/10 bg-white px-2.5 py-2.5 dark:border-white/10 dark:bg-[#191f1d] sm:gap-2 sm:px-3 safe-bottom"
+        className="flex items-center gap-1.5 border-t border-neutral-200 bg-[#f8faf9] px-2.5 py-2.5 dark:border-white/10 dark:bg-neutral-900 sm:gap-2 sm:px-3 safe-bottom"
       >
         {/* Hidden File Inputs for all 4 types */}
         <input
@@ -1069,7 +1069,7 @@ export function LineChatView({
           className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition cursor-pointer disabled:opacity-45 ${
             pendingMedia?.mediaType === 'image'
               ? 'border-[#2e483b]/35 bg-[#eef3f0] text-[#2e483b] dark:border-[#5cb58a]/40 dark:bg-[#4d9a76]/20 dark:text-[#86d1ab]'
-              : 'border-[#2f3437]/12 bg-[#f5f6f7] text-[#52565c] hover:bg-[#e9ecef] hover:text-[#1e2326] dark:border-white/12 dark:bg-white/[0.06] dark:text-[#b4bab7] dark:hover:bg-white/[0.12] dark:hover:text-white'
+              : 'border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700 dark:hover:text-white'
           }`}
         >
           <ImagePlus className="h-4 w-4" />
@@ -1090,7 +1090,7 @@ export function LineChatView({
               mediaMenuOpen ||
               (pendingMedia && pendingMedia.mediaType !== 'image')
                 ? 'border-[#2e483b]/35 bg-[#eef3f0] text-[#2e483b] dark:border-[#5cb58a]/40 dark:bg-[#4d9a76]/20 dark:text-[#86d1ab]'
-                : 'border-[#2f3437]/12 bg-[#f5f6f7] text-[#52565c] hover:bg-[#e9ecef] hover:text-[#1e2326] dark:border-white/12 dark:bg-white/[0.06] dark:text-[#b4bab7] dark:hover:bg-white/[0.12] dark:hover:text-white'
+                : 'border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700 dark:hover:text-white'
             }`}
           >
             <Paperclip className="h-4 w-4" />
@@ -1189,7 +1189,7 @@ export function LineChatView({
           className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition cursor-pointer disabled:opacity-45 ${
             isRecording
               ? 'border-red-500 bg-red-500 text-white shadow-xs hover:bg-red-600'
-              : 'border-[#2f3437]/12 bg-[#f5f6f7] text-[#52565c] hover:bg-[#e9ecef] hover:text-[#1e2326] dark:border-white/12 dark:bg-white/[0.06] dark:text-[#b4bab7] dark:hover:bg-white/[0.12] dark:hover:text-white'
+              : 'border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700 dark:hover:text-white'
           }`}
         >
           {isRecording ? (
@@ -1199,7 +1199,7 @@ export function LineChatView({
           )}
         </button>
 
-        {/* Message Text Input */}
+        {/* Message Text Input (explicit high-contrast Light & Dark Mode including :focus) */}
         <input
           id="chat-message-input"
           type="text"
@@ -1212,7 +1212,7 @@ export function LineChatView({
           }
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          className="min-w-0 flex-1 rounded-full border border-[#2f3437]/12 bg-[#f5f6f7] px-3.5 py-2 text-sm text-[#2f3437] placeholder-[#8b8e93] outline-none transition focus:border-[#2E8B57] focus:bg-white disabled:opacity-60 dark:border-white/12 dark:bg-white/[0.06] dark:text-[#eceeed] dark:placeholder-[#787e7b] dark:focus:border-[#4D9A76]"
+          className="min-w-0 flex-1 rounded-full border border-neutral-300 bg-white px-3.5 py-2 text-sm text-neutral-900 placeholder-neutral-400 caret-neutral-900 outline-none transition focus:border-[#2E8B57] focus:bg-white disabled:opacity-60 dark:border-neutral-700 dark:bg-neutral-800 dark:text-white dark:placeholder-neutral-400 dark:caret-white dark:focus:border-[#4D9A76] dark:focus:bg-neutral-800"
         />
 
         {/* Send Button */}

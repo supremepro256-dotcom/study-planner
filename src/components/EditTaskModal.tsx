@@ -126,7 +126,7 @@ export function EditTaskModal({
               autoFocus
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              className="w-full rounded-xl border border-[#2f3437]/15 bg-[#faf9f7] px-3.5 py-2.5 text-sm text-[#2f3437] outline-none transition focus:border-[#2e483b] focus:bg-white focus:ring-2 focus:ring-[#2e483b]/15 dark:border-white/12 dark:bg-white/[0.05] dark:text-[#eceeed] dark:focus:border-[#4d9a76]"
+              className="w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-sm text-neutral-900 placeholder-neutral-400 outline-none transition focus:border-[#2e483b] focus:bg-white focus:ring-2 focus:ring-[#2e483b]/15 dark:border-neutral-700 dark:bg-neutral-800 dark:text-white dark:placeholder-neutral-400 dark:focus:border-[#4d9a76] dark:focus:bg-neutral-800"
             />
           </div>
 
@@ -146,7 +146,7 @@ export function EditTaskModal({
                   placeholder={t.customSubjectPlaceholder}
                   value={customSubject}
                   onChange={(e) => setCustomSubject(e.target.value)}
-                  className="flex-1 rounded-xl border border-[#2e483b]/40 bg-white px-3.5 py-2 text-sm text-[#2f3437] outline-none dark:border-[#4d9a76]/40 dark:bg-[#232927] dark:text-[#eceeed]"
+                  className="flex-1 rounded-xl border border-[#2e483b]/40 bg-white px-3.5 py-2 text-sm text-neutral-900 placeholder-neutral-400 outline-none dark:border-[#4d9a76]/40 dark:bg-neutral-800 dark:text-white dark:placeholder-neutral-400"
                 />
                 <button
                   type="button"
@@ -170,7 +170,7 @@ export function EditTaskModal({
                     setSubject(e.target.value)
                   }
                 }}
-                className="w-full rounded-xl border border-[#2f3437]/15 bg-[#faf9f7] px-3.5 py-2.5 text-sm text-[#2f3437] outline-none transition focus:border-[#2e483b] focus:bg-white dark:border-white/12 dark:bg-[#232927] dark:text-[#eceeed] cursor-pointer"
+                className="w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-sm text-neutral-900 outline-none transition focus:border-[#2e483b] focus:bg-white dark:border-neutral-700 dark:bg-neutral-800 dark:text-white dark:focus:border-[#4d9a76] dark:focus:bg-neutral-800 cursor-pointer"
               >
                 {subjectOptions.map((item) => (
                   <option key={item} value={item}>
@@ -196,7 +196,7 @@ export function EditTaskModal({
               placeholder={t.notesModalPlaceholder}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              className="w-full resize-none rounded-xl border border-[#2f3437]/15 bg-[#faf9f7] px-3.5 py-2 text-sm text-[#2f3437] outline-none transition focus:border-[#2e483b] focus:bg-white dark:border-white/12 dark:bg-white/[0.05] dark:text-[#eceeed]"
+              className="w-full resize-none rounded-xl border border-neutral-300 bg-white px-3.5 py-2 text-sm text-neutral-900 placeholder-neutral-400 outline-none transition focus:border-[#2e483b] focus:bg-white dark:border-neutral-700 dark:bg-neutral-800 dark:text-white dark:placeholder-neutral-400 dark:focus:border-[#4d9a76] dark:focus:bg-neutral-800"
             />
           </div>
 
@@ -214,7 +214,7 @@ export function EditTaskModal({
                 type="date"
                 value={dueDate}
                 onChange={(e) => setDueDate(e.target.value)}
-                className="flex-1 rounded-xl border border-[#2f3437]/15 bg-[#faf9f7] px-3.5 py-2 text-sm text-[#2f3437] outline-none transition focus:border-[#2e483b] focus:bg-white dark:border-white/12 dark:bg-white/[0.05] dark:text-[#eceeed] dark:[color-scheme:dark]"
+                className="flex-1 rounded-xl border border-neutral-300 bg-white px-3.5 py-2 text-sm text-neutral-900 outline-none transition focus:border-[#2e483b] focus:bg-white dark:border-neutral-700 dark:bg-neutral-800 dark:text-white dark:focus:border-[#4d9a76] dark:focus:bg-neutral-800 dark:[color-scheme:dark]"
               />
               {dueDate && (
                 <button

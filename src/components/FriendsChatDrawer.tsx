@@ -426,7 +426,7 @@ export function FriendsChatDrawer({
                       placeholder={t.addFriendPlaceholder}
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      className="w-full rounded-xl border border-[#2f3437]/12 bg-[#faf9f7] py-2 pl-8 pr-3 text-xs text-[#2f3437] placeholder-[#9b9a97] outline-none transition focus:border-[#2e483b] focus:bg-white dark:border-white/12 dark:bg-white/[0.05] dark:text-[#eceeed] dark:placeholder-[#787e7b] dark:focus:border-[#4d9a76]"
+                      className="w-full rounded-xl border border-neutral-300 bg-white py-2 pl-8 pr-3 text-xs text-neutral-900 placeholder-neutral-400 caret-neutral-900 outline-none transition focus:border-[#2e483b] focus:bg-white dark:border-neutral-700 dark:bg-neutral-800 dark:text-white dark:placeholder-neutral-400 dark:caret-white dark:focus:border-[#4d9a76] dark:focus:bg-neutral-800"
                     />
                   </div>
                   <button

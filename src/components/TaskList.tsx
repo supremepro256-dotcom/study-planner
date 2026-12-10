@@ -214,7 +214,7 @@ export function TaskList({
                 placeholder={t.searchPlaceholder}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full rounded-lg border border-[#1e2326]/12 bg-white/55 py-1.5 pl-8 pr-8 text-xs text-[#1e2326] placeholder-[#687076] outline-none transition focus:border-[#2e483b] focus:bg-white/85 dark:border-white/12 dark:bg-white/[0.06] dark:text-neutral-100 dark:placeholder-neutral-400 dark:focus:border-[#4d9a76]"
+                className="w-full rounded-lg border border-[#1e2326]/12 bg-white/75 py-1.5 pl-8 pr-8 text-xs text-neutral-900 placeholder-neutral-400 outline-none transition focus:border-[#2e483b] focus:bg-white dark:border-neutral-700 dark:bg-neutral-800/90 dark:text-white dark:placeholder-neutral-400 dark:focus:border-[#4d9a76] dark:focus:bg-neutral-800"
               />
               {searchQuery && (
                 <button
