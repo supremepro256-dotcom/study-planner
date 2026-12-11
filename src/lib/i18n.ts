@@ -643,6 +643,7 @@ export const translations = {
       'หากยังไม่มีผู้เล่นจริงเข้ามาใน 15 วินาที ระบบจะเปิดห้องแข่งกับ AI ทันที (หักและจ่ายเครดิตเหมือนแข่งกับคนจริง)',
     botMatchedToast: (stake: number) =>
       `ไม่พบผู้เล่นออนไลน์ใน 15 วิ — เริ่มแข่งกับ 🤖 StudyBot แล้ว! (หัก ${stake} เครดิต)`,
+    botPreparingMatchLabel: 'กำลังสุ่มข้อสอบและเตรียมห้องแข่งกับ 🤖 StudyBot...',
     botOpponentBadge: 'AI Bot',
     // Permanent Achievements (100 / 300 / 500 / 1000 Credits)
     achBtnLabel: 'ความสำเร็จ',
@@ -1380,6 +1381,7 @@ export const translations = {
       'If no live player joins within 15s, an AI match starts automatically with identical credit stakes & rewards.',
     botMatchedToast: (stake: number) =>
       `No online rival found in 15s — matched with 🤖 StudyBot! (-${stake} credits)`,
+    botPreparingMatchLabel: 'Drawing 10 questions & preparing 🤖 StudyBot match...',
     botOpponentBadge: 'AI Bot',
     // Permanent Achievements (100 / 300 / 500 / 1000 Credits)
     achBtnLabel: 'Achievements',

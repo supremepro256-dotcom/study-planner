@@ -205,12 +205,23 @@ function parseJsonArray(raw: unknown): unknown[] {
       }
     }
     if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+      try {
+        const parsedObj: unknown = JSON.parse(trimmed)
+        if (parsedObj && typeof parsedObj === 'object' && !Array.isArray(parsedObj)) {
+          return Object.values(parsedObj as Record<string, unknown>)
+        }
+      } catch {
+        // Postgres text[] / uuid[] literal format: {a,b,c}
+      }
       return trimmed
         .slice(1, -1)
         .split(',')
         .map((item) => item.trim().replace(/^["']|["']$/g, ''))
         .filter((item) => item.length > 0 && item.toLowerCase() !== 'null')
     }
+  }
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    return Object.values(raw as Record<string, unknown>)
   }
   return []
 }
@@ -429,6 +440,27 @@ function clearLocalScienceTimers(): void {
   }
 }
 
+export function resetLocalScienceBotSession(): void {
+  clearLocalScienceTimers()
+  activeBotOrLocalScienceGame = null
+  activeBotQuestionsById = new Map()
+}
+
+export function isValidScienceQuestion(q: ScienceQuestion | null | undefined): q is ScienceQuestion {
+  if (!q) return false
+  if (!q.id || !q.id.trim()) return false
+  if (!q.question || !q.question.trim()) return false
+  if (!Array.isArray(q.options) || q.options.length < 2) return false
+  if (
+    !Number.isInteger(q.correct_index) ||
+    q.correct_index < 0 ||
+    q.correct_index >= q.options.length
+  ) {
+    return false
+  }
+  return true
+}
+
 export function fisherYatesShuffle<T>(items: T[]): T[] {
   const copy = [...items]
   for (let i = copy.length - 1; i > 0; i -= 1) {
@@ -596,37 +628,27 @@ async function fetchAllMatchingQuestionIds(
   // 1. Exact lowercase query: subject = 'physics'|'chemistry'|'biology' & difficulty = 'easy'|'medium'|'hard'|'special'
   let allIds = await fetchPagedIds(
     (from, to) =>
-      from === 0
-        ? client
-            .from('science_questions')
-            .select('id')
-            .eq('subject', normSubject)
-            .eq('difficulty', normDifficulty)
-        : client
-            .from('science_questions')
-            .select('id')
-            .eq('subject', normSubject)
-            .eq('difficulty', normDifficulty)
-            .range(from, to),
+      client
+        .from('science_questions')
+        .select('id')
+        .eq('subject', normSubject)
+        .eq('difficulty', normDifficulty)
+        .order('id', { ascending: true })
+        .range(from, to),
     `${normSubject}/${normDifficulty}`,
   )
 
-  // 2. Case-insensitive fallback if any rows in DB were inserted with uppercase letters
+  // 2. Case-insensitive & stray-whitespace fallback if any rows in DB differ in casing/spacing
   if (allIds.length < SCIENCE_TOTAL_QUESTIONS) {
     const fallbackIds = await fetchPagedIds(
       (from, to) =>
-        from === 0
-          ? client
-              .from('science_questions')
-              .select('id')
-              .ilike('subject', normSubject)
-              .ilike('difficulty', normDifficulty)
-          : client
-              .from('science_questions')
-              .select('id')
-              .ilike('subject', normSubject)
-              .ilike('difficulty', normDifficulty)
-              .range(from, to),
+        client
+          .from('science_questions')
+          .select('id')
+          .ilike('subject', `%${normSubject}%`)
+          .ilike('difficulty', `%${normDifficulty}%`)
+          .order('id', { ascending: true })
+          .range(from, to),
       `${normSubject}/${normDifficulty} ilike`,
     )
     if (fallbackIds.length > allIds.length) {
@@ -634,24 +656,37 @@ async function fetchAllMatchingQuestionIds(
     }
   }
 
-  // 3. Cross-subject fallback for 'special' if fewer than 10 in the chosen subject
+  // 3. Cross-subject fallback for 'special' mode (works whether subject is NULL, 'all', 'special', or mixed across subjects)
   if (normDifficulty === 'special' && allIds.length < SCIENCE_TOTAL_QUESTIONS) {
     const specialIds = await fetchPagedIds(
       (from, to) =>
-        from === 0
-          ? client
-              .from('science_questions')
-              .select('id')
-              .eq('difficulty', 'special')
-          : client
-              .from('science_questions')
-              .select('id')
-              .eq('difficulty', 'special')
-              .range(from, to),
+        client
+          .from('science_questions')
+          .select('id')
+          .eq('difficulty', 'special')
+          .order('id', { ascending: true })
+          .range(from, to),
       'special all subjects',
     )
     if (specialIds.length > allIds.length) {
       allIds = specialIds
+    }
+
+    // Case-insensitive / whitespace-tolerant fallback for 'special'
+    if (allIds.length < SCIENCE_TOTAL_QUESTIONS) {
+      const specialIlikeIds = await fetchPagedIds(
+        (from, to) =>
+          client
+            .from('science_questions')
+            .select('id')
+            .ilike('difficulty', '%special%')
+            .order('id', { ascending: true })
+            .range(from, to),
+        'special all subjects ilike',
+      )
+      if (specialIlikeIds.length > allIds.length) {
+        allIds = specialIlikeIds
+      }
     }
   }
 
@@ -719,7 +754,8 @@ async function diagnoseScienceQuestionsPool(
 
 /**
  * Fetches ALL matching question IDs (NO LIMIT 10!) from Supabase `science_questions`
- * or local bank, runs Fisher-Yates shuffle, and preloads 10 unique questions for StudyBot.
+ * or local bank, runs full-pool Fisher-Yates shuffle, and STRICTLY loads & validates
+ * 10 complete playable questions BEFORE any credits are charged.
  */
 async function drawShuffledBotQuestions(
   subject: ScienceSubject,
@@ -740,16 +776,48 @@ async function drawShuffledBotQuestions(
       throw new Error(`SCIENCE_QUESTIONS_NOT_READY|${diag}`)
     }
 
-    const pickedIds = fisherYatesShuffle(allIds).slice(0, SCIENCE_TOTAL_QUESTIONS)
-    const fullQuestions = await fetchScienceQuestionsByIds(pickedIds, {
-      throwOnError: true,
-    })
-    if (fullQuestions.length === 0) {
+    const shuffledIds = fisherYatesShuffle(allIds)
+    const validated: ScienceQuestion[] = []
+    const seenIds = new Set<string>()
+    let cursor = 0
+    const MAX_ATTEMPTS = 3
+
+    // Fetch a small buffer (15 first, then top-up if any row has malformed options)
+    // so we guarantee 10 complete, valid questions before charging any credits.
+    for (
+      let attempt = 0;
+      attempt < MAX_ATTEMPTS &&
+      validated.length < SCIENCE_TOTAL_QUESTIONS &&
+      cursor < shuffledIds.length;
+      attempt += 1
+    ) {
+      const remainingNeeded = SCIENCE_TOTAL_QUESTIONS - validated.length
+      const batchSize = attempt === 0 ? Math.max(remainingNeeded + 5, 15) : remainingNeeded + 5
+      const batchIds = shuffledIds.slice(cursor, cursor + batchSize)
+      cursor += batchIds.length
+      if (batchIds.length === 0) break
+
+      const fetched = await fetchScienceQuestionsByIds(batchIds, {
+        throwOnError: true,
+        skipLocalCache: true,
+      })
+      for (const q of fetched) {
+        const key = q.id.trim().toLowerCase()
+        if (!seenIds.has(key) && isValidScienceQuestion(q)) {
+          seenIds.add(key)
+          validated.push(q)
+          if (validated.length >= SCIENCE_TOTAL_QUESTIONS) break
+        }
+      }
+    }
+
+    if (validated.length < SCIENCE_TOTAL_QUESTIONS) {
       throw new Error(
-        `SCIENCE_QUESTIONS_NOT_READY|โหลดรายละเอียดข้อสอบไม่สำเร็จ (${normSubject}/${normDifficulty}, สุ่มได้ ${pickedIds.length} ข้อ แต่ดึงรายละเอียดได้ 0 ข้อ)`,
+        `SCIENCE_QUESTIONS_NOT_READY|โหลดข้อสอบที่สมบูรณ์ไม่ครบ ${SCIENCE_TOTAL_QUESTIONS} ข้อ (ได้ ${validated.length} ข้อ สำหรับ ${normSubject}/${normDifficulty}) — ไม่มีการหักเครดิต`,
       )
     }
-    return fullQuestions
+
+    return validated.slice(0, SCIENCE_TOTAL_QUESTIONS)
   }
 
   // Local Preview Mode pool (full-pool Fisher-Yates)
@@ -757,41 +825,74 @@ async function drawShuffledBotQuestions(
     normDifficulty === 'special'
       ? SCIENCE_QUESTION_BANK.filter(
           (q) =>
+            isValidScienceQuestion(q) &&
             q.subject === normSubject &&
             (q.difficulty === 'special' ||
               q.difficulty === 'medium' ||
               q.difficulty === 'hard'),
         )
       : SCIENCE_QUESTION_BANK.filter(
-          (q) => q.subject === normSubject && q.difficulty === normDifficulty,
+          (q) =>
+            isValidScienceQuestion(q) &&
+            q.subject === normSubject &&
+            q.difficulty === normDifficulty,
         )
-  return fisherYatesShuffle(pool).slice(0, SCIENCE_TOTAL_QUESTIONS)
+
+  const picked = fisherYatesShuffle(pool).slice(0, SCIENCE_TOTAL_QUESTIONS)
+  if (picked.length < SCIENCE_TOTAL_QUESTIONS) {
+    throw new Error(
+      `SCIENCE_QUESTIONS_NOT_READY|พบข้อสอบในคลังตัวอย่างไม่ครบ ${SCIENCE_TOTAL_QUESTIONS} ข้อ (พบ ${picked.length} ข้อ สำหรับ ${normSubject}/${normDifficulty}) — ไม่มีการหักเครดิต`,
+    )
+  }
+  return picked
 }
 
 /**
  * Starts an AI StudyBot Science Battle match (triggered automatically after 15s wait).
- * Draws 10 shuffled questions from the user's real question bank and deducts exact stake.
+ * STRICT ORDER:
+ *   1. Draw, fetch, and validate all 10 complete questions FIRST (0 credits charged on failure).
+ *   2. Verify the caller hasn't cancelled/unmounted before charging.
+ *   3. Atomically deduct exact stake ONLY after all 10 questions are 100% ready in memory.
+ *   4. Stamp a brand-new `question_started_at = now()` right after charge so Q1 gets 100% timer.
  */
 export async function startScienceBotMatch(
   userId: string,
   subject: ScienceSubject,
   difficulty: ScienceDifficulty,
   multiplier: ScienceMultiplier = 1,
+  options?: { shouldAbortBeforeCharge?: () => boolean },
 ): Promise<{ game: ScienceGame; preloadedQuestions: ScienceQuestion[] }> {
   const normSubject = normalizeScienceSubject(subject)
   const normDifficulty = normalizeScienceDifficulty(difficulty)
   const diffCfg = getScienceDifficultyConfig(normDifficulty)
   const myStake = diffCfg.stake * multiplier
 
-  // Draw & preload all 10 questions FIRST so we never charge credits if question bank isn't ready
+  // Step 1: Draw, fetch, and strictly validate all 10 complete questions FIRST (ZERO credits deducted yet!)
   const preloadedQuestions = await drawShuffledBotQuestions(
     normSubject,
     normDifficulty,
   )
+  if (preloadedQuestions.length < SCIENCE_TOTAL_QUESTIONS) {
+    throw new Error(
+      `SCIENCE_QUESTIONS_NOT_READY|ได้ข้อสอบไม่ครบ ${SCIENCE_TOTAL_QUESTIONS} ข้อ (พบ ${preloadedQuestions.length} ข้อ) — ไม่มีการหักเครดิต`,
+    )
+  }
+
+  // Step 2: Never deduct credits if user cancelled search or left screen while questions were loading
+  if (options?.shouldAbortBeforeCharge?.()) {
+    throw new Error('BOT_MATCH_ABORTED')
+  }
+
   const pickedIds = preloadedQuestions.map((q) => q.id)
 
-  // Atomically verify & deduct stake from real credits
+  // Step 3: Atomically verify & deduct stake ONLY NOW that all 10 questions are 100% ready
   await adjustBotMatchCredits(userId, -myStake)
+
+  // Step 4: Defense-in-depth — if user unmounted/cancelled while credit RPC was in flight, refund immediately
+  if (options?.shouldAbortBeforeCharge?.()) {
+    await adjustBotMatchCredits(userId, myStake).catch(() => {})
+    throw new Error('BOT_MATCH_ABORTED')
+  }
 
   clearLocalScienceTimers()
   activeBotQuestionsById = new Map(
@@ -802,6 +903,7 @@ export async function startScienceBotMatch(
   const botMultiplier: ScienceMultiplier =
     botMultipliers[Math.floor(Math.random() * botMultipliers.length)] ?? 1
 
+  // Step 5: Stamp a brand-new fresh Q1 start timestamp AFTER all async calls finish
   const nowIso = new Date().toISOString()
   const botGame: ScienceGame = {
     id: `bot-sci-${Date.now()}`,
@@ -908,10 +1010,20 @@ export async function fetchScienceGameById(
 
 export async function fetchScienceQuestionsByIds(
   ids: string[],
-  options?: { throwOnError?: boolean },
+  options?: { throwOnError?: boolean; skipLocalCache?: boolean },
 ): Promise<ScienceQuestion[]> {
   const cleanIds = parseQuestionIds(ids)
   if (cleanIds.length === 0) return []
+
+  // If all requested IDs are already loaded in our active Bot memory cache, serve immediately without redundant network calls
+  if (!options?.skipLocalCache && activeBotQuestionsById.size > 0) {
+    const cached = cleanIds
+      .map((id) => activeBotQuestionsById.get(id.toLowerCase()))
+      .filter((q): q is ScienceQuestion => isValidScienceQuestion(q))
+    if (cached.length === cleanIds.length) {
+      return cached
+    }
+  }
 
   if (isSupabaseConfigured && supabase) {
     const { data, error } = await supabase
@@ -938,15 +1050,18 @@ export async function fetchScienceQuestionsByIds(
         .map((opt) => String(opt ?? '').trim())
         .filter((opt) => opt.length > 0)
       const normalizedId = String(row.id).trim().toLowerCase()
-      byId.set(normalizedId, {
+      const candidate: ScienceQuestion = {
         id: String(row.id).trim(),
         subject: normalizeScienceSubject(row.subject),
         difficulty: normalizeScienceDifficulty(row.difficulty),
-        question: String(row.question ?? ''),
+        question: String(row.question ?? '').trim(),
         options: optionsList,
         correct_index: Number(row.correct_index ?? 0),
         explanation: String(row.explanation ?? ''),
-      })
+      }
+      if (isValidScienceQuestion(candidate)) {
+        byId.set(normalizedId, candidate)
+      }
     }
 
     return cleanIds
@@ -960,7 +1075,7 @@ export async function fetchScienceQuestionsByIds(
   )
   return cleanIds
     .map((id) => byId.get(id.toLowerCase()))
-    .filter((q): q is ScienceQuestion => Boolean(q))
+    .filter((q): q is ScienceQuestion => isValidScienceQuestion(q))
 }
 
 export async function findOrCreateScienceMatch(

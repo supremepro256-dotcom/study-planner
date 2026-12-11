@@ -169,7 +169,9 @@ export function MiniGameView({
     null,
   )
 
-  // Refs to prevent stale closures across Realtime listeners & timers
+  // Refs to prevent stale closures & waiting-room cancellation race across Realtime listeners & timers
+  const isMountedRef = useRef(true)
+  const xoBotTransitioningRoomIdRef = useRef<string | null>(null)
   const gameRef = useRef<XoGame | null>(null)
   const xoConnRef = useRef<XoRoomConnection | null>(null)
   const scienceWaitingIdRef = useRef<string | null>(null)
@@ -183,6 +185,13 @@ export function MiniGameView({
   const tRef = useRef(t)
   const onNotifyRef = useRef(onNotify)
   const onProfileEconomyUpdatedRef = useRef(onProfileEconomyUpdated)
+
+  useEffect(() => {
+    isMountedRef.current = true
+    return () => {
+      isMountedRef.current = false
+    }
+  }, [])
 
   useEffect(() => {
     gameRef.current = game
@@ -332,6 +341,13 @@ export function MiniGameView({
 
   const applyIncomingXoState = useCallback(
     (incoming: XoGame) => {
+      if (
+        xoBotTransitioningRoomIdRef.current &&
+        incoming.id === xoBotTransitioningRoomIdRef.current &&
+        incoming.status === 'cancelled'
+      ) {
+        return
+      }
       const current = gameRef.current
       if (!isXoGameStateNewerOrEqual(current, incoming)) return
 
@@ -471,10 +487,10 @@ export function MiniGameView({
     ) {
       return
     }
-    let disposed = false
+    let timerStopped = false
 
     const intervalId = window.setInterval(() => {
-      if (disposed) return
+      if (timerStopped || !isMountedRef.current) return
       const now = Date.now()
       setClockNowMs(now)
 
@@ -485,23 +501,38 @@ export function MiniGameView({
       const latest = gameRef.current
       if (!latest || latest.id !== gameId || latest.status !== 'waiting') return
       xoBotSpawnTriggeredForIdRef.current = gameId
+      xoBotTransitioningRoomIdRef.current = gameId
+
+      if (xoConnRef.current) {
+        xoConnRef.current.unsubscribe()
+        xoConnRef.current = null
+      }
 
       void (async () => {
         try {
           const cancelled = await cancelXoMatchmaking(gameId).catch(() => false)
-          if (disposed) return
+          if (!isMountedRef.current) {
+            xoBotTransitioningRoomIdRef.current = null
+            return
+          }
 
           // Race guard: if a real player joined at 14.9s, enter that real match instead!
           if (!cancelled) {
             const fresh = await fetchXoGameById(gameId).catch(() => null)
-            if (!disposed && fresh && fresh.status === 'playing') {
+            if (!isMountedRef.current) {
+              xoBotTransitioningRoomIdRef.current = null
+              return
+            }
+            if (fresh && fresh.status === 'playing') {
+              xoBotTransitioningRoomIdRef.current = null
               applyIncomingXoState(fresh)
               return
             }
           }
 
           const botGame = await startXoBotMatch(profile.id, latest.multiplier)
-          if (disposed) return
+          xoBotTransitioningRoomIdRef.current = null
+          if (!isMountedRef.current) return
 
           gameRef.current = botGame
           setGame(botGame)
@@ -516,7 +547,8 @@ export function MiniGameView({
           )
           await syncCreditsFromStore()
         } catch (err) {
-          if (disposed) return
+          xoBotTransitioningRoomIdRef.current = null
+          if (!isMountedRef.current) return
           gameRef.current = null
           setGame(null)
           setXoSearchStartedAtMs(null)
@@ -528,7 +560,7 @@ export function MiniGameView({
     }, 250)
 
     return () => {
-      disposed = true
+      timerStopped = true
       window.clearInterval(intervalId)
     }
   }, [

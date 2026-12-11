@@ -41,7 +41,9 @@ import {
   forfeitScienceGame,
   getScienceDifficultyConfig,
   getSciencePlayerEconomy,
+  isScienceBotGameId,
   isScienceGameStateNewerOrEqual,
+  resetLocalScienceBotSession,
   startScienceBotMatch,
   submitScienceAnswer,
 } from '../lib/scienceGameService'
@@ -103,6 +105,7 @@ export function ScienceBattleArena({
   const [isLoadingActive, setIsLoadingActive] = useState(true)
   const [isMatchingAction, setIsMatchingAction] = useState(false)
   const [isCancelling, setIsCancelling] = useState(false)
+  const [isSpawningBot, setIsSpawningBot] = useState(false)
   const [isSubmittingAnswer, setIsSubmittingAnswer] = useState(false)
   const [confirmForfeit, setConfirmForfeit] = useState(false)
   const [isForfeiting, setIsForfeiting] = useState(false)
@@ -123,7 +126,11 @@ export function ScienceBattleArena({
   const [lobbyError, setLobbyError] = useState<string | null>(null)
   const [questionLoadError, setQuestionLoadError] = useState<string | null>(null)
 
-  // Refs to prevent stale closures inside Realtime handlers & timers
+  // Refs to prevent stale closures & Realtime race conditions across waiting -> Bot handoff
+  const isMountedRef = useRef(true)
+  const searchGenerationRef = useRef(0)
+  const botTransitioningRoomIdRef = useRef<string | null>(null)
+  const loadedQuestionsRef = useRef(loadedQuestions)
   const gameRef = useRef<ScienceGame | null>(null)
   const roomConnRef = useRef<ScienceRoomConnection | null>(null)
   const pendingMatchStartBroadcastRef = useRef<ScienceGame | null>(null)
@@ -135,8 +142,20 @@ export function ScienceBattleArena({
   const onSyncCreditsRef = useRef(onSyncCredits)
 
   useEffect(() => {
+    isMountedRef.current = true
+    return () => {
+      isMountedRef.current = false
+      searchGenerationRef.current += 1
+    }
+  }, [])
+
+  useEffect(() => {
     gameRef.current = game
   }, [game])
+
+  useEffect(() => {
+    loadedQuestionsRef.current = loadedQuestions
+  }, [loadedQuestions])
 
   useEffect(() => {
     tRef.current = t
@@ -193,7 +212,25 @@ export function ScienceBattleArena({
 
   const applyIncomingGameState = useCallback(
     (incoming: ScienceGame) => {
+      // CRITICAL RACE GUARD #1: Ignore 'cancelled' echo from the waiting room we just cancelled to launch StudyBot
+      if (
+        botTransitioningRoomIdRef.current &&
+        incoming.id === botTransitioningRoomIdRef.current &&
+        incoming.status === 'cancelled'
+      ) {
+        return
+      }
+
       const current = gameRef.current
+      // CRITICAL RACE GUARD #2: Never let a stale waiting-room event overwrite an active StudyBot match
+      if (
+        current &&
+        isScienceBotGameId(current.id) &&
+        incoming.id !== current.id
+      ) {
+        return
+      }
+
       if (!isScienceGameStateNewerOrEqual(current, incoming)) return
 
       // Never wipe valid question_ids if a partial realtime payload arrives without them
@@ -213,6 +250,9 @@ export function ScienceBattleArena({
       if (prevStatus !== merged.status) {
         prevStatusRef.current = merged.status
         if (merged.status === 'playing') {
+          if (isScienceBotGameId(merged.id)) {
+            setServerClockOffsetMs(0)
+          }
           const { myStake } = getSciencePlayerEconomy(merged, profile.id)
           onNotifyRef.current(tRef.current.sciToastMatched(myStake), 'success')
           void onSyncCreditsRef.current()
@@ -300,6 +340,15 @@ export function ScienceBattleArena({
     const ids = questionIdsKey.split(',').filter(Boolean)
     if (ids.length === 0) return
 
+    // Skip redundant Supabase fetch if all 10 questions are ALREADY preloaded in state (e.g. StudyBot match)
+    if (
+      loadedQuestionsRef.current.gameId === gameId &&
+      loadedQuestionsRef.current.items.length >= ids.length &&
+      loadedQuestionsRef.current.settled
+    ) {
+      return
+    }
+
     let active = true
     let retryTimer: number | null = null
     let attempts = 0
@@ -311,11 +360,13 @@ export function ScienceBattleArena({
           setQuestionLoadError(null)
           const isComplete = loaded.length >= ids.length
           if (loaded.length > 0) {
-            setLoadedQuestions({
+            const nextLoaded = {
               gameId,
               items: loaded,
               settled: isComplete || attempts >= 2,
-            })
+            }
+            loadedQuestionsRef.current = nextLoaded
+            setLoadedQuestions(nextLoaded)
           }
           // Retry automatically if network returned partial/empty results
           if (!isComplete && attempts < 8) {
@@ -343,13 +394,17 @@ export function ScienceBattleArena({
     }
   }, [gameId, questionIdsKey, questionReloadNonce])
 
-  // 15-Second Auto-Bot Fallback: if no human joins within 15s, safely cancel waiting queue & launch 🤖 StudyBot
+  // 15-Second Auto-Bot Fallback:
+  //   1. Unsubscribe waiting room channel BEFORE cancelling so 'cancelled' Realtime echo CANNOT kick user to Lobby.
+  //   2. Cancel waiting room cleanly (or enter live PvP match if a real human joined at the last millisecond).
+  //   3. Load & strictly validate all 10 questions BEFORE deducting any credits.
+  //   4. Reset clock offset & advance timers cleanly and enter Q1 immediately with fresh question_started_at = now().
   useEffect(() => {
     if (!gameId || gameStatus !== 'waiting' || !searchStartedAtMs) return
-    let disposed = false
+    let timerStopped = false
 
     const intervalId = window.setInterval(() => {
-      if (disposed) return
+      if (timerStopped || !isMountedRef.current) return
       const now = Date.now()
       setClockNowMs(now)
 
@@ -359,38 +414,94 @@ export function ScienceBattleArena({
 
       const latest = gameRef.current
       if (!latest || latest.id !== gameId || latest.status !== 'waiting') return
+
       botSpawnTriggeredForIdRef.current = gameId
+      botTransitioningRoomIdRef.current = gameId
+      const transitionGen = searchGenerationRef.current
+      setIsSpawningBot(true)
+
+      // Stop waiting-room Realtime & 1s polling immediately BEFORE cancelling so the DB 'cancelled'
+      // echo cannot race into applyIncomingGameState and bounce the user back to the Lobby!
+      if (roomConnRef.current) {
+        roomConnRef.current.unsubscribe()
+        roomConnRef.current = null
+      }
+
+      const isAborted = () =>
+        !isMountedRef.current || searchGenerationRef.current !== transitionGen
 
       void (async () => {
         try {
+          // Step 1: Cancel the old waiting room cleanly in Supabase first
           const cancelled = await cancelScienceMatchmaking(gameId).catch(
             () => false,
           )
-          if (disposed) return
+          if (isAborted()) {
+            botTransitioningRoomIdRef.current = null
+            if (isMountedRef.current) setIsSpawningBot(false)
+            return
+          }
 
-          // Race guard: if a real player matched at the last millisecond, enter that live match instead!
+          // Race guard: if a real human player joined at the exact last millisecond, enter that live match instead!
           if (!cancelled) {
             const fresh = await fetchScienceGameById(gameId).catch(() => null)
-            if (!disposed && fresh && fresh.status === 'playing') {
+            if (isAborted()) {
+              botTransitioningRoomIdRef.current = null
+              if (isMountedRef.current) setIsSpawningBot(false)
+              return
+            }
+            if (fresh && fresh.status === 'playing') {
+              botTransitioningRoomIdRef.current = null
+              setIsSpawningBot(false)
+              if (fresh.question_ids.length > 0) {
+                const preloadedPvp = await fetchScienceQuestionsByIds(
+                  fresh.question_ids,
+                ).catch(() => [])
+                if (preloadedPvp.length > 0 && isMountedRef.current) {
+                  const nextLoaded = {
+                    gameId: fresh.id,
+                    items: preloadedPvp,
+                    settled: preloadedPvp.length >= fresh.question_ids.length,
+                  }
+                  loadedQuestionsRef.current = nextLoaded
+                  setLoadedQuestions(nextLoaded)
+                }
+              }
+              syncServerClockOffset(fresh.updated_at)
+              lastAdvanceAttemptRef.current = 0
+              setSearchStartedAtMs(null)
               applyIncomingGameState(fresh)
               return
             }
           }
 
+          // Step 2 & 3: Draw & strictly validate all 10 questions FIRST, then deduct stake ONLY if 100% ready
           const { game: botGame, preloadedQuestions } =
             await startScienceBotMatch(
               profile.id,
               latest.subject,
               latest.difficulty,
               latest.player1_multiplier,
+              { shouldAbortBeforeCharge: isAborted },
             )
-          if (disposed) return
+          if (isAborted()) {
+            botTransitioningRoomIdRef.current = null
+            if (isMountedRef.current) setIsSpawningBot(false)
+            return
+          }
 
-          setLoadedQuestions({
+          // Step 4: Atomically commit all 10 questions, reset all timers/clock offset, and enter Q1 immediately!
+          botTransitioningRoomIdRef.current = null
+          setIsSpawningBot(false)
+          setServerClockOffsetMs(0)
+          lastAdvanceAttemptRef.current = 0
+          const nextLoaded = {
             gameId: botGame.id,
             items: preloadedQuestions,
             settled: true,
-          })
+          }
+          loadedQuestionsRef.current = nextLoaded
+          setLoadedQuestions(nextLoaded)
           setQuestionLoadError(null)
           setLobbyError(null)
           gameRef.current = botGame
@@ -398,6 +509,7 @@ export function ScienceBattleArena({
           setOpponent(STUDY_BOT_SCIENCE_OPPONENT)
           setOptimisticChoice(null)
           setPeerBroadcastAnswer(null)
+          setConfirmForfeit(false)
           setSearchStartedAtMs(null)
           setClockNowMs(Date.now())
           prevStatusRef.current = 'playing'
@@ -405,7 +517,13 @@ export function ScienceBattleArena({
           onNotifyRef.current(tRef.current.botMatchedToast(myStake), 'success')
           await onSyncCreditsRef.current()
         } catch (err) {
-          if (disposed) return
+          botTransitioningRoomIdRef.current = null
+          if (!isMountedRef.current) return
+          setIsSpawningBot(false)
+          const rawMsg = err instanceof Error ? err.message : String(err ?? '')
+          if (rawMsg === 'BOT_MATCH_ABORTED') {
+            return
+          }
           const msg = mapLocalizedError(err)
           gameRef.current = null
           setGame(null)
@@ -419,7 +537,7 @@ export function ScienceBattleArena({
     }, 250)
 
     return () => {
-      disposed = true
+      timerStopped = true
       window.clearInterval(intervalId)
     }
   }, [
@@ -429,6 +547,7 @@ export function ScienceBattleArena({
     profile.id,
     applyIncomingGameState,
     mapLocalizedError,
+    syncServerClockOffset,
   ])
 
   const botCountdownSec = useMemo(() => {
@@ -538,6 +657,10 @@ export function ScienceBattleArena({
   const roundCompletedAt = game?.round_completed_at ?? null
   const questionTimeoutSeconds =
     game?.question_timeout_seconds ?? selectedDifficultyCfg.timeoutSeconds
+  const isBotMatch = isScienceBotGameId(gameId)
+  // Client-side StudyBot games always stamp question_started_at with local Date.now(),
+  // so never apply Supabase server clock offset to Bot countdowns!
+  const effectiveClockOffsetMs = isBotMatch ? 0 : serverClockOffsetMs
 
   useEffect(() => {
     // STRICT GUARD: Do NOT tick down or auto-advance if the questions are not loaded yet!
@@ -555,7 +678,7 @@ export function ScienceBattleArena({
 
     const intervalId = window.setInterval(() => {
       const now = Date.now()
-      const syncedNow = now - serverClockOffsetMs
+      const syncedNow = now - effectiveClockOffsetMs
       setClockNowMs(now)
 
       const latest = gameRef.current
@@ -581,7 +704,9 @@ export function ScienceBattleArena({
           lastAdvanceAttemptRef.current = now
           void advanceScienceQuestion(gameId, currentQIndex, profile.id)
             .then((advanced) => {
-              syncServerClockOffset(advanced.updated_at)
+              if (!isScienceBotGameId(advanced.id)) {
+                syncServerClockOffset(advanced.updated_at)
+              }
               applyIncomingGameState(advanced)
               roomConnRef.current?.broadcastGameState(advanced)
             })
@@ -601,7 +726,7 @@ export function ScienceBattleArena({
     roundCompletedAt,
     questionTimeoutSeconds,
     areQuestionsReady,
-    serverClockOffsetMs,
+    effectiveClockOffsetMs,
     profile.id,
     applyIncomingGameState,
     syncServerClockOffset,
@@ -619,7 +744,7 @@ export function ScienceBattleArena({
     }
     const startMs = Date.parse(questionStartedAt)
     if (Number.isNaN(startMs)) return questionTimeoutSeconds
-    const syncedNow = clockNowMs - serverClockOffsetMs
+    const syncedNow = clockNowMs - effectiveClockOffsetMs
     const elapsedSec = (syncedNow - startMs) / 1000
     return Math.max(
       0,
@@ -632,7 +757,7 @@ export function ScienceBattleArena({
     questionTimeoutSeconds,
     areQuestionsReady,
     clockNowMs,
-    serverClockOffsetMs,
+    effectiveClockOffsetMs,
   ])
 
   const mySelectedStake = selectedDifficultyCfg.stake * selectedMultiplier
@@ -641,6 +766,9 @@ export function ScienceBattleArena({
 
   const handleFindMatch = async () => {
     if (!canAfford || isMatchingAction) return
+    searchGenerationRef.current += 1
+    botTransitioningRoomIdRef.current = null
+    setIsSpawningBot(false)
     setIsMatchingAction(true)
     setLobbyError(null)
     setQuestionLoadError(null)
@@ -651,7 +779,9 @@ export function ScienceBattleArena({
         selectedDifficulty,
         selectedMultiplier,
       )
-      syncServerClockOffset(matchedOrWaiting.updated_at)
+      if (!isScienceBotGameId(matchedOrWaiting.id)) {
+        syncServerClockOffset(matchedOrWaiting.updated_at)
+      }
 
       if (matchedOrWaiting.status === 'playing') {
         // Queue instant Realtime Broadcast so Player 1 jumps into the arena immediately
@@ -670,11 +800,13 @@ export function ScienceBattleArena({
             return []
           })
           if (preloaded.length > 0) {
-            setLoadedQuestions({
+            const nextLoaded = {
               gameId: matchedOrWaiting.id,
               items: preloaded,
               settled: preloaded.length >= matchedOrWaiting.question_ids.length,
-            })
+            }
+            loadedQuestionsRef.current = nextLoaded
+            setLoadedQuestions(nextLoaded)
           }
         }
       }
@@ -684,6 +816,7 @@ export function ScienceBattleArena({
       setConfirmForfeit(false)
       setOptimisticChoice(null)
       setPeerBroadcastAnswer(null)
+      lastAdvanceAttemptRef.current = 0
       const now = Date.now()
       setClockNowMs(now)
       setSearchStartedAtMs(matchedOrWaiting.status === 'waiting' ? now : null)
@@ -708,7 +841,11 @@ export function ScienceBattleArena({
   }
 
   const handleCancelSearch = async () => {
-    if (!game || game.status !== 'waiting' || isCancelling) return
+    if (!game || game.status !== 'waiting' || isCancelling || isSpawningBot) {
+      return
+    }
+    searchGenerationRef.current += 1
+    botTransitioningRoomIdRef.current = null
     setIsCancelling(true)
     try {
       await cancelScienceMatchmaking(game.id)
@@ -743,7 +880,7 @@ export function ScienceBattleArena({
 
     const isCorrect = choiceIndex === currentQuestion.correct_index
     const startedMs = Date.parse(active.question_started_at ?? '') || Date.now()
-    const syncedNow = Date.now() - serverClockOffsetMs
+    const syncedNow = Date.now() - (isScienceBotGameId(active.id) ? 0 : serverClockOffsetMs)
     const elapsedMs = Math.min(
       active.question_timeout_seconds * 1000,
       Math.max(150, Math.round(syncedNow - startedMs)),
@@ -769,7 +906,9 @@ export function ScienceBattleArena({
     setIsSubmittingAnswer(true)
     try {
       const updated = await submitScienceAnswer(active.id, qIndex, choiceIndex)
-      syncServerClockOffset(updated.updated_at)
+      if (!isScienceBotGameId(updated.id)) {
+        syncServerClockOffset(updated.updated_at)
+      }
       applyIncomingGameState(updated)
       roomConnRef.current?.broadcastGameState(updated)
     } catch (err) {
@@ -795,9 +934,18 @@ export function ScienceBattleArena({
   }
 
   const handlePlayAgain = () => {
+    searchGenerationRef.current += 1
+    botTransitioningRoomIdRef.current = null
+    botSpawnTriggeredForIdRef.current = null
+    lastAdvanceAttemptRef.current = 0
+    setIsSpawningBot(false)
+    setServerClockOffsetMs(0)
+    resetLocalScienceBotSession()
     gameRef.current = null
     setGame(null)
-    setLoadedQuestions({ gameId: '', items: [], settled: false })
+    const emptyLoaded = { gameId: '', items: [], settled: false }
+    loadedQuestionsRef.current = emptyLoaded
+    setLoadedQuestions(emptyLoaded)
     setOpponent(null)
     setOptimisticChoice(null)
     setPeerBroadcastAnswer(null)
@@ -1335,18 +1483,28 @@ export function ScienceBattleArena({
         >
           <div className="flex items-center justify-between gap-2 text-xs font-semibold text-indigo-900 dark:text-indigo-200">
             <span className="inline-flex items-center gap-1.5">
-              <Bot className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-300" />
-              <span>{t.botMatchCountdownLabel(botCountdownSec)}</span>
+              {isSpawningBot ? (
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-indigo-600 dark:text-indigo-300" />
+              ) : (
+                <Bot className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-300" />
+              )}
+              <span>
+                {isSpawningBot
+                  ? t.botPreparingMatchLabel
+                  : t.botMatchCountdownLabel(botCountdownSec)}
+              </span>
             </span>
-            <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 text-[11px] font-bold tabular-nums">
-              {botCountdownSec}s
-            </span>
+            {!isSpawningBot && (
+              <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 text-[11px] font-bold tabular-nums">
+                {botCountdownSec}s
+              </span>
+            )}
           </div>
           <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-indigo-900/10 dark:bg-white/12">
             <div
               className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-emerald-500 transition-all duration-300"
               style={{
-                width: `${Math.max(0, Math.min(100, (botCountdownSec / SCIENCE_BOT_FALLBACK_SECONDS) * 100))}%`,
+                width: `${isSpawningBot ? 100 : Math.max(0, Math.min(100, (botCountdownSec / SCIENCE_BOT_FALLBACK_SECONDS) * 100))}%`,
               }}
             />
           </div>
@@ -1358,9 +1516,9 @@ export function ScienceBattleArena({
         <button
           id="science-cancel-search-btn"
           type="button"
-          disabled={isCancelling}
+          disabled={isCancelling || isSpawningBot}
           onClick={() => void handleCancelSearch()}
-          className="mt-6 inline-flex items-center gap-2 rounded-xl border border-red-300/80 bg-red-50/90 px-5 py-2.5 text-sm font-semibold text-red-700 transition hover:bg-red-100 disabled:opacity-50 dark:border-red-500/35 dark:bg-red-500/15 dark:text-red-300 dark:hover:bg-red-500/25 cursor-pointer"
+          className="mt-6 inline-flex items-center gap-2 rounded-xl border border-red-300/80 bg-red-50/90 px-5 py-2.5 text-sm font-semibold text-red-700 transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-500/35 dark:bg-red-500/15 dark:text-red-300 dark:hover:bg-red-500/25 cursor-pointer"
         >
           {isCancelling ? (
             <>
