@@ -29,7 +29,6 @@ import {
   markAchievementsSeen,
   mergePermanentAchievements,
   readLocalSeenAchievements,
-  readPeakCredits,
 } from '../lib/achievements'
 import {
   claimDailyFreeCredits,
@@ -136,11 +135,6 @@ export function MiniGameView({
         profile.unlocked_achievements,
       ),
     [profile.id, profile.credits, profile.unlocked_achievements],
-  )
-
-  const peakCredits = useMemo(
-    () => readPeakCredits(profile.id, profile.credits),
-    [profile.id, profile.credits],
   )
 
   const unseenUnlockedCount = useMemo(
@@ -1742,7 +1736,6 @@ export function MiniGameView({
       <AchievementsModal
         isOpen={isAchievementsOpen}
         currentCredits={profile.credits}
-        peakCredits={peakCredits}
         unlockedIds={unlockedAchievements}
         onClose={() => setIsAchievementsOpen(false)}
       />

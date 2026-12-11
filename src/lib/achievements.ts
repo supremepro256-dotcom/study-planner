@@ -23,8 +23,8 @@ export const ACHIEVEMENT_TIERS: AchievementDefinition[] = [
     targetCredits: 100,
     titleTh: 'นักสะสมมือใหม่',
     titleEn: 'Rookie Collector',
-    descTh: 'สะสมเครดิตแตะครบ 100 เครดิต',
-    descEn: 'Reach 100 credits total',
+    descTh: 'มีเครดิตปัจจุบันครบ 100 เครดิต',
+    descEn: 'Reach 100 current credits',
     accentBg: 'from-amber-700/20 to-orange-500/15',
     accentBorder: 'border-amber-600/40 dark:border-amber-500/35',
   },
@@ -34,8 +34,8 @@ export const ACHIEVEMENT_TIERS: AchievementDefinition[] = [
     targetCredits: 300,
     titleTh: 'เซียนมินิเกม',
     titleEn: 'Mini-Game Pro',
-    descTh: 'สะสมเครดิตแตะครบ 300 เครดิต',
-    descEn: 'Reach 300 credits total',
+    descTh: 'มีเครดิตปัจจุบันครบ 300 เครดิต',
+    descEn: 'Reach 300 current credits',
     accentBg: 'from-slate-400/25 to-zinc-300/15',
     accentBorder: 'border-slate-400/50 dark:border-slate-300/35',
   },
@@ -45,8 +45,8 @@ export const ACHIEVEMENT_TIERS: AchievementDefinition[] = [
     targetCredits: 500,
     titleTh: 'มหาเศรษฐีเครดิต',
     titleEn: 'Credit Tycoon',
-    descTh: 'สะสมเครดิตแตะครบ 500 เครดิต',
-    descEn: 'Reach 500 credits total',
+    descTh: 'มีเครดิตปัจจุบันครบ 500 เครดิต',
+    descEn: 'Reach 500 current credits',
     accentBg: 'from-amber-400/25 to-yellow-300/20',
     accentBorder: 'border-amber-400/60 dark:border-amber-300/40',
   },
@@ -56,8 +56,8 @@ export const ACHIEVEMENT_TIERS: AchievementDefinition[] = [
     targetCredits: 1000,
     titleTh: 'ตำนานไร้พ่าย',
     titleEn: 'Grandmaster Legend',
-    descTh: 'สะสมเครดิตแตะครบ 1,000 เครดิต',
-    descEn: 'Reach 1,000 credits total',
+    descTh: 'มีเครดิตปัจจุบันครบ 1,000 เครดิต',
+    descEn: 'Reach 1,000 current credits',
     accentBg: 'from-violet-500/20 via-fuchsia-500/15 to-amber-400/20',
     accentBorder: 'border-violet-400/60 dark:border-violet-300/45',
   },
@@ -71,10 +71,6 @@ function unlockedKey(userId: string): string {
 
 function seenKey(userId: string): string {
   return `study_planner_achievements_seen_${userId}`
-}
-
-function peakCreditsKey(userId: string): string {
-  return `study_planner_achievements_peak_${userId}`
 }
 
 export function normalizeAchievementIds(raw: unknown): AchievementId[] {
@@ -159,21 +155,6 @@ export function markAchievementsSeen(
   return merged
 }
 
-export function readPeakCredits(userId: string, currentCredits: number): number {
-  let peak = currentCredits
-  try {
-    const raw = window.localStorage.getItem(peakCreditsKey(userId))
-    const stored = raw ? Number(raw) : 0
-    if (Number.isFinite(stored) && stored > peak) {
-      peak = stored
-    }
-    window.localStorage.setItem(peakCreditsKey(userId), String(peak))
-  } catch {
-    // ignore storage errors
-  }
-  return peak
-}
-
 /**
  * Permanently merges unlocked achievements from Supabase profile, localStorage,
  * and current credits so unlocked milestones are NEVER lost even if credits drop later.
@@ -195,6 +176,5 @@ export function mergePermanentAchievements(
   if (ordered.length !== localIds.length) {
     writeLocalUnlockedAchievements(userId, ordered)
   }
-  readPeakCredits(userId, currentCredits)
   return ordered
 }

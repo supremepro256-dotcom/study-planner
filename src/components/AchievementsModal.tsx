@@ -10,7 +10,6 @@ import {
 interface AchievementsModalProps {
   isOpen: boolean
   currentCredits: number
-  peakCredits: number
   unlockedIds: AchievementId[]
   onClose: () => void
 }
@@ -18,7 +17,6 @@ interface AchievementsModalProps {
 export function AchievementsModal({
   isOpen,
   currentCredits,
-  peakCredits,
   unlockedIds,
   onClose,
 }: AchievementsModalProps) {
@@ -38,7 +36,7 @@ export function AchievementsModal({
   const unlockedSet = new Set<AchievementId>(unlockedIds)
   const unlockedCount = unlockedIds.length
   const totalCount = ACHIEVEMENT_TIERS.length
-  const effectiveProgressCredits = Math.max(currentCredits, peakCredits)
+  const safeCurrentCredits = Math.max(0, currentCredits)
 
   return createPortal(
     <div
@@ -90,7 +88,7 @@ export function AchievementsModal({
           <span className="inline-flex items-center gap-1.5 font-semibold text-amber-800 dark:text-amber-300 tabular-nums">
             <span>🪙</span>
             <span>
-              {t.achCurrentCreditsLabel(currentCredits.toLocaleString())}
+              {t.achCurrentCreditsLabel(safeCurrentCredits.toLocaleString())}
             </span>
           </span>
           <span className="inline-flex items-center gap-1 text-[11px] text-[#52565c] dark:text-neutral-400">
@@ -105,7 +103,7 @@ export function AchievementsModal({
             const isUnlocked = unlockedSet.has(tier.id)
             const displayedCredits = isUnlocked
               ? tier.targetCredits
-              : Math.min(tier.targetCredits, effectiveProgressCredits)
+              : Math.min(tier.targetCredits, safeCurrentCredits)
             const pct = isUnlocked
               ? 100
               : Math.min(

@@ -648,7 +648,7 @@ export const translations = {
     achBtnLabel: 'ความสำเร็จ',
     achModalTitle: 'ความสำเร็จ (Achievements)',
     achModalSubtitle: (unlocked: number, total: number) =>
-      `ปลดล็อกแล้ว ${unlocked} จาก ${total} ระดับ — สะสมเครดิตให้ถึงเป้าหมายเพื่อปลดล็อกถาวร`,
+      `ปลดล็อกแล้ว ${unlocked} จาก ${total} ระดับ — มีเครดิตปัจจุบันถึงเป้าหมายเพื่อปลดล็อกถาวร`,
     achCurrentCreditsLabel: (formatted: string) => `เครดิตปัจจุบัน: ${formatted} เครดิต`,
     achPermanentNote: 'ปลดล็อกแล้วเก็บถาวร ไม่หลุดแม้ใช้เครดิตลดลง',
     achStatusUnlocked: 'ปลดล็อกแล้ว',
@@ -1288,7 +1288,7 @@ export const translations = {
     achBtnLabel: 'Achievements',
     achModalTitle: 'Achievements',
     achModalSubtitle: (unlocked: number, total: number) =>
-      `${unlocked} of ${total} unlocked — hit credit milestones to unlock permanently`,
+      `${unlocked} of ${total} unlocked — reach current credit milestones to unlock permanently`,
     achCurrentCreditsLabel: (formatted: string) =>
       `Current Credits: ${formatted} credits`,
     achPermanentNote: 'Unlocked milestones stay permanent even if credits drop later',
