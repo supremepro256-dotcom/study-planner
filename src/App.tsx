@@ -1,5 +1,6 @@
 import { Download, Loader2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AdminPanelView } from './components/AdminPanelView'
 import { AdvancedSettingsModal } from './components/AdvancedSettingsModal'
 import { AuthScreen } from './components/AuthScreen'
 import {
@@ -154,9 +155,36 @@ export function App() {
   const [editingTask, setEditingTask] = useState<StudyTask | null>(null)
   const [profileModalOpen, setProfileModalOpen] = useState(false)
   const [advancedSettingsOpen, setAdvancedSettingsOpen] = useState(false)
-  const [activeSection, setActiveSection] = useState<AppSection>('planner')
+  const [activeSection, setActiveSection] = useState<AppSection>(() => {
+    if (
+      typeof window !== 'undefined' &&
+      window.location.pathname.replace(/\/+$/, '') === '/admin'
+    ) {
+      return 'admin'
+    }
+    return 'planner'
+  })
   const [onboardingOpen, setOnboardingOpen] = useState(false)
   const [toasts, setToasts] = useState<ToastMessage[]>([])
+
+  const handleSelectSection = useCallback((section: AppSection) => {
+    setActiveSection(section)
+    if (typeof window === 'undefined') return
+    const currentPath = window.location.pathname.replace(/\/+$/, '') || '/'
+    const targetPath = section === 'admin' ? '/admin' : '/'
+    if (currentPath !== targetPath) {
+      window.history.pushState({ section }, '', targetPath)
+    }
+  }, [])
+
+  useEffect(() => {
+    const onPopState = () => {
+      const path = window.location.pathname.replace(/\/+$/, '') || '/'
+      setActiveSection(path === '/admin' ? 'admin' : 'planner')
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
 
   // Friends, LINE-style Chat & Web Push Notifications state
   const [friendsDrawerOpen, setFriendsDrawerOpen] = useState(false)
@@ -666,63 +694,36 @@ export function App() {
     }
   }, [activeUserId, refreshFriendRelations, pushChatToast, addToast])
 
-  // Real-time Credits & Daily Claim sync (updates immediately on match settlement or daily claim)
+  // Real-time Profile Economy sync (credits, gems, quotas, achievements, admin status)
   useEffect(() => {
     if (!activeUserId) return
-    return subscribeToProfileCredits(
-      activeUserId,
-      (nextCredits, nextDailyDate) => {
-        setProfile((prev) => {
-          if (!prev) return prev
-          const updatedDaily =
-            nextDailyDate !== undefined
-              ? nextDailyDate
-              : prev.last_daily_credit_date
-          if (
-            prev.credits === nextCredits &&
-            prev.last_daily_credit_date === updatedDaily
-          ) {
-            return prev
-          }
-          return {
-            ...prev,
-            credits: nextCredits,
-            last_daily_credit_date: updatedDaily,
-          }
-        })
-      },
-    )
-  }, [activeUserId])
-
-  const handleCreditsUpdated = useCallback(
-    (
-      nextCredits: number,
-      lastDailyCreditDate?: string | null,
-      unlockedAchievements?: string[],
-    ) => {
+    return subscribeToProfileCredits(activeUserId, (patch) => {
       setProfile((prev) => {
         if (!prev) return prev
-        const updatedDaily =
-          lastDailyCreditDate !== undefined
-            ? lastDailyCreditDate
-            : prev.last_daily_credit_date
-        const updatedAchievements =
-          unlockedAchievements !== undefined
-            ? unlockedAchievements
-            : prev.unlocked_achievements
-        if (
-          prev.credits === nextCredits &&
-          prev.last_daily_credit_date === updatedDaily &&
-          prev.unlocked_achievements === updatedAchievements
-        ) {
-          return prev
+        let changed = false
+        for (const [key, value] of Object.entries(patch)) {
+          if (value !== undefined && prev[key as keyof UserProfile] !== value) {
+            changed = true
+            break
+          }
         }
-        return {
-          ...prev,
-          credits: nextCredits,
-          last_daily_credit_date: updatedDaily,
-          unlocked_achievements: updatedAchievements,
+        return changed ? { ...prev, ...patch } : prev
+      })
+    })
+  }, [activeUserId])
+
+  const handleProfileEconomyUpdated = useCallback(
+    (patch: Partial<UserProfile>) => {
+      setProfile((prev) => {
+        if (!prev) return prev
+        let changed = false
+        for (const [key, value] of Object.entries(patch)) {
+          if (value !== undefined && prev[key as keyof UserProfile] !== value) {
+            changed = true
+            break
+          }
         }
+        return changed ? { ...prev, ...patch } : prev
       })
     },
     [],
@@ -845,7 +846,10 @@ export function App() {
     streakNotice?: string | null,
   ) => {
     setProfile(authedProfile)
-    setActiveSection('planner')
+    const isAdminRoute =
+      typeof window !== 'undefined' &&
+      window.location.pathname.replace(/\/+$/, '') === '/admin'
+    handleSelectSection(isAdminRoute ? 'admin' : 'planner')
     setSelectedSubject('ทั้งหมด')
     if (!hasSeenOnboardingTour()) {
       setOnboardingOpen(true)
@@ -876,7 +880,7 @@ export function App() {
       setChatToasts([])
       setFriendsDrawerOpen(false)
       setOnboardingOpen(false)
-      setActiveSection('planner')
+      handleSelectSection('planner')
       setSelectedSubject('ทั้งหมด')
       addToast(t.toastSignedOut, 'info')
     } catch (err) {
@@ -1283,7 +1287,7 @@ export function App() {
             canInstallPwa={canInstall}
             socialBadgeCount={socialBadgeCount}
             webPushStatus={webPushStatus}
-            onSelectSection={setActiveSection}
+            onSelectSection={handleSelectSection}
             onEnableWebPush={handleEnableWebPush}
             onOpenFriendsDrawer={handleOpenFriendsDrawer}
             onOpenOnboardingTour={() => setOnboardingOpen(true)}
@@ -1295,12 +1299,26 @@ export function App() {
           />
 
           <main className="mx-auto w-full max-w-5xl flex-1 space-y-5 px-4 py-6 sm:px-6 sm:py-8 safe-bottom">
-            {activeSection === 'minigame' ? (
+            {activeSection === 'admin' ? (
+              <AdminPanelView
+                profile={profile}
+                surfaceMode={surfaceMode}
+                onBackToPlanner={() => handleSelectSection('planner')}
+                onSelfEconomyChanged={(credits, gems, unlocked) =>
+                  handleProfileEconomyUpdated({
+                    credits,
+                    gems,
+                    unlocked_achievements: unlocked,
+                  })
+                }
+                onNotify={addToast}
+              />
+            ) : activeSection === 'minigame' ? (
               <MiniGameView
                 profile={profile}
                 surfaceMode={surfaceMode}
-                onBackToPlanner={() => setActiveSection('planner')}
-                onCreditsUpdated={handleCreditsUpdated}
+                onBackToPlanner={() => handleSelectSection('planner')}
+                onProfileEconomyUpdated={handleProfileEconomyUpdated}
                 onNotify={addToast}
               />
             ) : (

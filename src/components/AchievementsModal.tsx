@@ -1,15 +1,17 @@
-import { CheckCircle2, Lock, Sparkles, Trophy, X } from 'lucide-react'
-import { useEffect } from 'react'
+import { CheckCircle2, Flame, Lock, Sparkles, Trophy, X } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { usePreferences } from '../context/preferencesStore'
 import {
   ACHIEVEMENT_TIERS,
+  type AchievementCategory,
   type AchievementId,
 } from '../lib/achievements'
 
 interface AchievementsModalProps {
   isOpen: boolean
   currentCredits: number
+  loginStreak: number
   unlockedIds: AchievementId[]
   onClose: () => void
 }
@@ -17,10 +19,13 @@ interface AchievementsModalProps {
 export function AchievementsModal({
   isOpen,
   currentCredits,
+  loginStreak,
   unlockedIds,
   onClose,
 }: AchievementsModalProps) {
   const { lang, t } = usePreferences()
+  const [activeCategory, setActiveCategory] =
+    useState<AchievementCategory>('credits')
 
   useEffect(() => {
     if (!isOpen) return
@@ -37,6 +42,19 @@ export function AchievementsModal({
   const unlockedCount = unlockedIds.length
   const totalCount = ACHIEVEMENT_TIERS.length
   const safeCurrentCredits = Math.max(0, currentCredits)
+  const safeStreak = Math.max(0, loginStreak)
+
+  const creditTiers = ACHIEVEMENT_TIERS.filter((item) => item.category === 'credits')
+  const streakTiers = ACHIEVEMENT_TIERS.filter((item) => item.category === 'streak')
+  const creditUnlockedCount = creditTiers.filter((item) =>
+    unlockedSet.has(item.id),
+  ).length
+  const streakUnlockedCount = streakTiers.filter((item) =>
+    unlockedSet.has(item.id),
+  ).length
+
+  const visibleTiers =
+    activeCategory === 'streak' ? streakTiers : creditTiers
 
   return createPortal(
     <div
@@ -83,33 +101,80 @@ export function AchievementsModal({
           </button>
         </div>
 
-        {/* Summary Strip */}
+        {/* Summary Strip (Current Credits + Login Streak + Permanent Unlock Note) */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#2f3437]/8 bg-[#2f3437]/[0.025] px-5 py-2.5 text-xs dark:border-white/8 dark:bg-white/[0.03]">
-          <span className="inline-flex items-center gap-1.5 font-semibold text-amber-800 dark:text-amber-300 tabular-nums">
-            <span>🪙</span>
-            <span>
-              {t.achCurrentCreditsLabel(safeCurrentCredits.toLocaleString())}
+          <div className="flex flex-wrap items-center gap-3 tabular-nums">
+            <span className="inline-flex items-center gap-1 font-semibold text-amber-800 dark:text-amber-300">
+              <span>🪙</span>
+              <span>
+                {t.achCurrentCreditsLabel(safeCurrentCredits.toLocaleString())}
+              </span>
             </span>
-          </span>
+            <span className="inline-flex items-center gap-1 font-semibold text-orange-700 dark:text-orange-300">
+              <Flame className="h-3.5 w-3.5" />
+              <span>{t.achCurrentStreakLabel(safeStreak)}</span>
+            </span>
+          </div>
           <span className="inline-flex items-center gap-1 text-[11px] text-[#52565c] dark:text-neutral-400">
             <Sparkles className="h-3.5 w-3.5 text-amber-500" />
             <span>{t.achPermanentNote}</span>
           </span>
         </div>
 
-        {/* 4 Achievement Tier Cards */}
+        {/* Category Filter Tabs: Credits (8) vs Login Streak (3) */}
+        <div className="grid shrink-0 grid-cols-2 gap-2 border-b border-[#2f3437]/8 px-5 py-2.5 dark:border-white/8">
+          <button
+            id="achievements-tab-credits"
+            type="button"
+            onClick={() => setActiveCategory('credits')}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition cursor-pointer ${
+              activeCategory === 'credits'
+                ? 'bg-[#2e483b] text-white shadow-xs dark:bg-[#3f765b]'
+                : 'bg-[#2f3437]/6 text-[#4b5258] hover:bg-[#2f3437]/10 dark:bg-white/[0.06] dark:text-neutral-300 dark:hover:bg-white/10'
+            }`}
+          >
+            <span>🪙</span>
+            <span>{t.achTabCredits}</span>
+            <span className="rounded-full bg-black/15 px-1.5 py-0.5 text-[10px] tabular-nums dark:bg-white/15">
+              {creditUnlockedCount}/{creditTiers.length}
+            </span>
+          </button>
+
+          <button
+            id="achievements-tab-streak"
+            type="button"
+            onClick={() => setActiveCategory('streak')}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition cursor-pointer ${
+              activeCategory === 'streak'
+                ? 'bg-[#2e483b] text-white shadow-xs dark:bg-[#3f765b]'
+                : 'bg-[#2f3437]/6 text-[#4b5258] hover:bg-[#2f3437]/10 dark:bg-white/[0.06] dark:text-neutral-300 dark:hover:bg-white/10'
+            }`}
+          >
+            <span>🔥</span>
+            <span>{t.achTabStreak}</span>
+            <span className="rounded-full bg-black/15 px-1.5 py-0.5 text-[10px] tabular-nums dark:bg-white/15">
+              {streakUnlockedCount}/{streakTiers.length}
+            </span>
+          </button>
+        </div>
+
+        {/* Achievement Tier Cards */}
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-5">
-          {ACHIEVEMENT_TIERS.map((tier) => {
+          {visibleTiers.map((tier) => {
             const isUnlocked = unlockedSet.has(tier.id)
-            const displayedCredits = isUnlocked
-              ? tier.targetCredits
-              : Math.min(tier.targetCredits, safeCurrentCredits)
+            const currentMetric =
+              tier.category === 'streak' ? safeStreak : safeCurrentCredits
+            const displayedValue = isUnlocked
+              ? tier.targetValue
+              : Math.min(tier.targetValue, currentMetric)
             const pct = isUnlocked
               ? 100
               : Math.min(
                   100,
-                  Math.round((displayedCredits / tier.targetCredits) * 100),
+                  Math.round((displayedValue / tier.targetValue) * 100),
                 )
+            const unitLabel =
+              tier.category === 'streak' ? `🔥 ${t.achDaysUnit}` : '🪙'
 
             return (
               <div
@@ -159,8 +224,8 @@ export function AchievementsModal({
                     <div className="mt-3 space-y-1">
                       <div className="flex items-center justify-between text-[11px] font-semibold tabular-nums">
                         <span className="text-[#4b5258] dark:text-neutral-300">
-                          {displayedCredits.toLocaleString()} /{' '}
-                          {tier.targetCredits.toLocaleString()} 🪙
+                          {displayedValue.toLocaleString()} /{' '}
+                          {tier.targetValue.toLocaleString()} {unitLabel}
                         </span>
                         <span
                           className={
@@ -177,7 +242,9 @@ export function AchievementsModal({
                           className={`h-full rounded-full transition-all duration-500 ${
                             isUnlocked
                               ? 'bg-gradient-to-r from-emerald-500 to-amber-400'
-                              : 'bg-amber-500/75 dark:bg-amber-400/75'
+                              : tier.category === 'streak'
+                                ? 'bg-orange-500/80 dark:bg-orange-400/80'
+                                : 'bg-amber-500/75 dark:bg-amber-400/75'
                           }`}
                           style={{ width: `${pct}%` }}
                         />

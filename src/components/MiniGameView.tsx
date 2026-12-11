@@ -14,6 +14,7 @@ import {
   Loader2,
   RotateCcw,
   ShieldCheck,
+  ShoppingBag,
   Sparkles,
   Swords,
   Trophy,
@@ -32,10 +33,10 @@ import {
 } from '../lib/achievements'
 import {
   claimDailyFreeCredits,
-  fetchUserCreditStatus,
   syncPermanentAchievements,
 } from '../lib/dataService'
 import { getLocalDateString } from '../lib/date'
+import { fetchProfileEconomy, getXoQuotaStatus } from '../lib/economyService'
 import {
   cancelScienceMatchmaking,
   fetchActiveScienceGame,
@@ -74,17 +75,14 @@ import type {
 } from '../types'
 import { AchievementsModal } from './AchievementsModal'
 import { ScienceBattleArena } from './ScienceBattleArena'
+import { ShopView } from './ShopView'
 import { UserAvatar } from './UserAvatar'
 
 interface MiniGameViewProps {
   profile: UserProfile
   surfaceMode: SurfaceMode
   onBackToPlanner: () => void
-  onCreditsUpdated: (
-    nextCredits: number,
-    lastDailyCreditDate?: string | null,
-    unlockedAchievements?: string[],
-  ) => void
+  onProfileEconomyUpdated: (patch: Partial<UserProfile>) => void
   onNotify: (message: string, type?: ToastMessage['type']) => void
 }
 
@@ -110,21 +108,26 @@ export function MiniGameView({
   profile,
   surfaceMode,
   onBackToPlanner,
-  onCreditsUpdated,
+  onProfileEconomyUpdated,
   onNotify,
 }: MiniGameViewProps) {
   const { lang, t } = usePreferences()
   const surfaceClass = surfaceMode === 'glass' ? 'glass-panel' : 'solid-panel'
 
-  // App Grid Home ('hub') vs individual game screen ('xo' | 'science')
+  // App Grid Home ('hub') vs individual screen ('xo' | 'science' | 'shop')
   const [selectedGame, setSelectedGame] = useState<'hub' | MiniGameTab>('hub')
   const [isClaimingDaily, setIsClaimingDaily] = useState(false)
   const [dailyNowMs, setDailyNowMs] = useState<number>(() => Date.now())
 
-  // Achievements state (permanent unlocks persisted to Supabase + localStorage)
+  // Achievements state (11 permanent tiers: 8 current credits + 3 login streak)
   const [isAchievementsOpen, setIsAchievementsOpen] = useState(false)
   const [seenAchievements, setSeenAchievements] = useState<AchievementId[]>(() =>
     readLocalSeenAchievements(profile.id),
+  )
+
+  const currentLoginStreak = Math.max(
+    profile.login_streak ?? 1,
+    profile.streak_count ?? 1,
   )
 
   const unlockedAchievements = useMemo(
@@ -133,8 +136,14 @@ export function MiniGameView({
         profile.id,
         profile.credits,
         profile.unlocked_achievements,
+        currentLoginStreak,
       ),
-    [profile.id, profile.credits, profile.unlocked_achievements],
+    [
+      profile.id,
+      profile.credits,
+      profile.unlocked_achievements,
+      currentLoginStreak,
+    ],
   )
 
   const unseenUnlockedCount = useMemo(
@@ -173,7 +182,7 @@ export function MiniGameView({
   const langRef = useRef(lang)
   const tRef = useRef(t)
   const onNotifyRef = useRef(onNotify)
-  const onCreditsUpdatedRef = useRef(onCreditsUpdated)
+  const onProfileEconomyUpdatedRef = useRef(onProfileEconomyUpdated)
 
   useEffect(() => {
     gameRef.current = game
@@ -189,10 +198,10 @@ export function MiniGameView({
   }, [onNotify])
 
   useEffect(() => {
-    onCreditsUpdatedRef.current = onCreditsUpdated
-  }, [onCreditsUpdated])
+    onProfileEconomyUpdatedRef.current = onProfileEconomyUpdated
+  }, [onProfileEconomyUpdated])
 
-  // Notify & permanently sync to Supabase whenever a new credit milestone is reached
+  // Notify & permanently sync to Supabase whenever a new credit or streak milestone is reached
   useEffect(() => {
     const newlyUnlocked = unlockedAchievements.filter(
       (id) => !prevUnlockedRef.current.has(id),
@@ -218,13 +227,12 @@ export function MiniGameView({
         profile.id,
         profile.credits,
         profile.unlocked_achievements,
+        currentLoginStreak,
       ).then((synced) => {
         if (active && synced.length > dbCount) {
-          onCreditsUpdatedRef.current(
-            profile.credits,
-            profile.last_daily_credit_date,
-            synced,
-          )
+          onProfileEconomyUpdatedRef.current({
+            unlocked_achievements: synced,
+          })
         }
       })
       return () => {
@@ -234,8 +242,8 @@ export function MiniGameView({
   }, [
     profile.id,
     profile.credits,
-    profile.last_daily_credit_date,
     profile.unlocked_achievements,
+    currentLoginStreak,
     unlockedAchievements,
   ])
 
@@ -269,14 +277,10 @@ export function MiniGameView({
 
   const syncCreditsFromStore = useCallback(async () => {
     try {
-      const status = await fetchUserCreditStatus(profile.id)
-      onCreditsUpdatedRef.current(
-        status.credits,
-        status.lastDailyCreditDate,
-        status.unlockedAchievements,
-      )
+      const economy = await fetchProfileEconomy(profile.id)
+      onProfileEconomyUpdatedRef.current(economy)
     } catch {
-      // ignore transient credit refresh errors
+      // ignore transient economy refresh errors
     }
   }, [profile.id])
 
@@ -289,8 +293,13 @@ export function MiniGameView({
         profile.id,
         result.credits,
         profile.unlocked_achievements,
+        currentLoginStreak,
       )
-      onCreditsUpdated(result.credits, result.lastDailyCreditDate, mergedUnlocked)
+      onProfileEconomyUpdated({
+        credits: result.credits,
+        last_daily_credit_date: result.lastDailyCreditDate,
+        unlocked_achievements: mergedUnlocked,
+      })
       setDailyNowMs(Date.now())
       if (result.claimed) {
         onNotify(t.dailyCreditClaimedToast, 'success')
@@ -312,6 +321,9 @@ export function MiniGameView({
   const mapLocalizedXoError = useCallback((err: unknown): string => {
     const code = err instanceof Error ? err.message : ''
     if (code === 'INSUFFICIENT_CREDITS') return tRef.current.xoErrorInsufficient
+    if (code === 'XO_QUOTA_EXHAUSTED') {
+      return tRef.current.xoErrorQuotaExhausted
+    }
     if (code === 'NOT_YOUR_TURN') return tRef.current.xoErrorNotYourTurn
     if (code === 'CELL_OCCUPIED') return tRef.current.xoErrorCellOccupied
     if (code === 'XO_SCHEMA_NOT_READY') return tRef.current.xoErrorSchemaNotReady
@@ -344,24 +356,20 @@ export function MiniGameView({
     [syncCreditsFromStore],
   )
 
-  // Resume active XO or Science Battle match & refresh live credit status on mount
+  // Resume active XO or Science Battle match & refresh full live economy status on mount
   useEffect(() => {
     let mounted = true
     async function init() {
       setIsLoadingActive(true)
       try {
-        const [activeXo, activeScience, creditStatus] = await Promise.all([
+        const [activeXo, activeScience, economy] = await Promise.all([
           fetchActiveXoGame(profile.id).catch(() => null),
           fetchActiveScienceGame(profile.id).catch(() => null),
-          fetchUserCreditStatus(profile.id).catch(() => null),
+          fetchProfileEconomy(profile.id).catch(() => null),
         ])
         if (!mounted) return
-        if (creditStatus) {
-          onCreditsUpdatedRef.current(
-            creditStatus.credits,
-            creditStatus.lastDailyCreditDate,
-            creditStatus.unlockedAchievements,
-          )
+        if (economy) {
+          onProfileEconomyUpdatedRef.current(economy)
         }
         if (activeXo) {
           gameRef.current = activeXo
@@ -617,10 +625,17 @@ export function MiniGameView({
     [selectedMultiplier],
   )
 
+  const selectedQuota = useMemo(
+    () => getXoQuotaStatus(profile, selectedMultiplier, todayStr),
+    [profile, selectedMultiplier, todayStr],
+  )
+
   const canAffordSelected = profile.credits >= selectedTier.stake
+  const hasSelectedQuota =
+    selectedQuota.unlimited || selectedQuota.totalRemaining > 0
 
   const handleFindMatch = async () => {
-    if (!canAffordSelected || isMatchingAction) return
+    if (!canAffordSelected || !hasSelectedQuota || isMatchingAction) return
     setIsMatchingAction(true)
     try {
       const matchedOrWaiting = await findOrCreateXoMatch(
@@ -913,7 +928,7 @@ export function MiniGameView({
           </div>
         </div>
 
-        {/* Credits Balance + 🏆 Achievements Button + Daily Free Credits (+5/day) */}
+        {/* Credits Balance + 💎 Gems Balance + 🛍️ Shop + 🏆 Achievements + Daily Free Credits (+5/day) */}
         <div className="flex flex-wrap items-center gap-2.5">
           <div
             id="minigame-credits-badge"
@@ -935,7 +950,54 @@ export function MiniGameView({
             </div>
           </div>
 
-          {/* 🏆 Achievements Button right next to Credits */}
+          {/* 💎 Gems Balance right next to Credits */}
+          <div
+            id="minigame-gems-badge"
+            className="inline-flex items-center gap-2.5 rounded-2xl border border-cyan-300/80 bg-cyan-50/90 px-3.5 py-2 shadow-xs backdrop-blur-md dark:border-cyan-400/35 dark:bg-cyan-500/15"
+          >
+            <span
+              aria-hidden="true"
+              className="flex h-8 w-8 items-center justify-center rounded-xl bg-cyan-400/25 text-lg dark:bg-cyan-400/20"
+            >
+              💎
+            </span>
+            <div className="leading-tight">
+              <p className="text-[10px] font-medium uppercase tracking-wide text-cyan-800/80 dark:text-cyan-300/80">
+                {t.yourGemsLabel}
+              </p>
+              <p className="text-base font-bold text-cyan-900 dark:text-cyan-200 tabular-nums">
+                {(profile.gems ?? 0).toLocaleString()} {t.gemsUnit}
+              </p>
+            </div>
+          </div>
+
+          {/* 🛍️ Shop Button */}
+          <button
+            id="minigame-shop-btn"
+            type="button"
+            aria-pressed={selectedGame === 'shop'}
+            onClick={() => void handleOpenGame('shop')}
+            title={t.shopTitle}
+            className={`inline-flex items-center gap-2 rounded-2xl border px-3.5 py-2.5 text-left shadow-xs backdrop-blur-md transition active:scale-[0.98] cursor-pointer ${
+              selectedGame === 'shop'
+                ? 'border-cyan-600 bg-cyan-600 text-white dark:border-cyan-400 dark:bg-cyan-500 dark:text-white'
+                : 'border-cyan-300/75 bg-white/85 text-[#1e2326] hover:border-cyan-400 hover:bg-cyan-50/90 dark:border-cyan-400/35 dark:bg-white/[0.08] dark:text-neutral-100 dark:hover:bg-cyan-500/15'
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`flex h-7 w-7 items-center justify-center rounded-xl ${
+                selectedGame === 'shop'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-gradient-to-br from-cyan-400/25 to-indigo-500/25 text-cyan-700 dark:text-cyan-300'
+              }`}
+            >
+              <ShoppingBag className="h-4 w-4" />
+            </span>
+            <span className="text-xs font-bold">{t.shopBtnLabel}</span>
+          </button>
+
+          {/* 🏆 Achievements Button */}
           <button
             id="minigame-achievements-btn"
             type="button"
@@ -1005,7 +1067,7 @@ export function MiniGameView({
         </div>
       </div>
 
-      {/* Sub-navigation Strip when inside a specific game */}
+      {/* Sub-navigation Strip when inside a specific game or Shop */}
       {selectedGame !== 'hub' && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <button
@@ -1024,6 +1086,11 @@ export function MiniGameView({
                 <Gamepad2 className="h-3.5 w-3.5 text-[#2e483b] dark:text-[#7ccba4]" />
                 <span>{t.miniGameTabXoTitle}</span>
               </>
+            ) : selectedGame === 'shop' ? (
+              <>
+                <ShoppingBag className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-300" />
+                <span>{t.shopTitle}</span>
+              </>
             ) : (
               <>
                 <Atom className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-300" />
@@ -1034,7 +1101,7 @@ export function MiniGameView({
         </div>
       )}
 
-      {/* Main Content: Compact Square App Grid Home vs Active Game */}
+      {/* Main Content: Compact Square App Grid Home vs Shop vs Active Game */}
       {selectedGame === 'hub' ? (
         <div className={`${surfaceClass} rounded-2xl p-5 sm:p-6`}>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
@@ -1103,7 +1170,32 @@ export function MiniGameView({
               </p>
             </button>
 
-            {/* Placeholder Square Card 3: Coming Soon */}
+            {/* Square App Card 3: Shop (Gems, XO Quotas & Redeem Code) */}
+            <button
+              id="minigame-card-shop"
+              type="button"
+              onClick={() => void handleOpenGame('shop')}
+              className="group relative flex aspect-square flex-col items-center justify-between rounded-2xl border border-[#2f3437]/12 bg-white/75 p-4 text-center shadow-xs transition duration-200 hover:-translate-y-0.5 hover:border-cyan-500/55 hover:bg-white/95 hover:shadow-md active:scale-[0.98] dark:border-white/12 dark:bg-white/[0.06] dark:hover:border-cyan-400/60 dark:hover:bg-white/[0.11] cursor-pointer"
+            >
+              <span className="self-end rounded-full bg-cyan-500/15 px-2 py-0.5 text-[10px] font-bold text-cyan-800 dark:bg-cyan-400/20 dark:text-cyan-200">
+                💎 {t.shopBtnLabel}
+              </span>
+
+              <div className="flex flex-col items-center">
+                <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-cyan-500 to-indigo-600 text-white shadow-md transition-transform duration-200 group-hover:scale-105 sm:h-16 sm:w-16">
+                  <ShoppingBag className="h-7 w-7 sm:h-8 sm:w-8" />
+                </span>
+                <p className="mt-3 text-sm font-bold text-[#1e2326] dark:text-neutral-100 sm:text-base">
+                  {t.shopTitle}
+                </p>
+              </div>
+
+              <p className="line-clamp-2 text-[11px] leading-snug text-[#52565c] dark:text-neutral-300">
+                {t.shopSubtitle}
+              </p>
+            </button>
+
+            {/* Placeholder Square Card 4: Coming Soon */}
             <div
               id="minigame-card-coming-1"
               aria-disabled="true"
@@ -1126,32 +1218,15 @@ export function MiniGameView({
                 {t.miniGameComingSoonSub1}
               </p>
             </div>
-
-            {/* Placeholder Square Card 4: Coming Soon */}
-            <div
-              id="minigame-card-coming-2"
-              aria-disabled="true"
-              className="flex aspect-square flex-col items-center justify-between rounded-2xl border border-dashed border-[#2f3437]/18 bg-white/40 p-4 text-center opacity-60 select-none dark:border-white/15 dark:bg-white/[0.03]"
-            >
-              <span className="self-end rounded-full bg-[#2f3437]/10 px-2 py-0.5 text-[10px] font-semibold text-[#52565c] dark:bg-white/10 dark:text-neutral-400">
-                {t.miniGameBadgeSoon}
-              </span>
-
-              <div className="flex flex-col items-center">
-                <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#2f3437]/8 text-2xl dark:bg-white/8 sm:h-16 sm:w-16">
-                  🧮
-                </span>
-                <p className="mt-3 text-sm font-semibold text-[#4b5258] dark:text-neutral-300">
-                  {t.miniGameComingSoonTitle}
-                </p>
-              </div>
-
-              <p className="text-[11px] text-[#6b7280] dark:text-neutral-400">
-                {t.miniGameComingSoonSub2}
-              </p>
-            </div>
           </div>
         </div>
+      ) : selectedGame === 'shop' ? (
+        <ShopView
+          profile={profile}
+          surfaceMode={surfaceMode}
+          onEconomyUpdated={(patch) => onProfileEconomyUpdated(patch)}
+          onNotify={onNotify}
+        />
       ) : selectedGame === 'science' ? (
         <ScienceBattleArena
           profile={profile}
@@ -1189,11 +1264,18 @@ export function MiniGameView({
               )}
             </div>
 
-            {/* 5 Multiplier Tier Cards */}
+            {/* 5 Multiplier Tier Cards with Live Daily Quota Badges */}
             <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
               {XO_MULTIPLIER_TIERS.map((tier) => {
                 const isSelected = selectedMultiplier === tier.multiplier
                 const affordable = profile.credits >= tier.stake
+                const tierQuota = getXoQuotaStatus(
+                  profile,
+                  tier.multiplier,
+                  todayStr,
+                )
+                const hasQuota =
+                  tierQuota.unlimited || tierQuota.totalRemaining > 0
                 const tierLabel = lang === 'en' ? tier.labelEn : tier.labelTh
                 const tierBadge = lang === 'en' ? tier.badgeEn : tier.badgeTh
 
@@ -1207,7 +1289,7 @@ export function MiniGameView({
                       isSelected
                         ? 'border-[#2e483b] bg-[#2e483b]/12 ring-2 ring-[#2e483b]/25 dark:border-[#68b58f] dark:bg-[#4d9a76]/20 dark:ring-[#68b58f]/30'
                         : 'border-[#2f3437]/12 bg-white/60 hover:border-[#2e483b]/40 hover:bg-white/80 dark:border-white/12 dark:bg-white/[0.04] dark:hover:border-white/25 dark:hover:bg-white/[0.08]'
-                    } ${!affordable ? 'opacity-70' : ''}`}
+                    } ${!affordable || !hasQuota ? 'opacity-75' : ''}`}
                   >
                     <div className="flex w-full items-center justify-between gap-1">
                       <span
@@ -1240,6 +1322,40 @@ export function MiniGameView({
                         <span>{t.xoWinRewardLabel(tier.payout)}</span>
                       </p>
                     </div>
+
+                    {/* Daily Play Quota Strip */}
+                    <div className="mt-2 w-full border-t border-[#2f3437]/8 pt-2 dark:border-white/10">
+                      {tierQuota.unlimited ? (
+                        <span
+                          id={`xo-quota-${tier.multiplier}x`}
+                          className="inline-flex items-center rounded-full bg-emerald-500/12 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300"
+                        >
+                          ∞ {t.xoQuotaUnlimitedBadge}
+                        </span>
+                      ) : (
+                        <div
+                          id={`xo-quota-${tier.multiplier}x`}
+                          className="space-y-0.5"
+                        >
+                          <span
+                            className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums ${
+                              hasQuota
+                                ? 'bg-cyan-500/15 text-cyan-800 dark:bg-cyan-400/20 dark:text-cyan-200'
+                                : 'bg-red-500/15 text-red-700 dark:bg-red-500/20 dark:text-red-300'
+                            }`}
+                          >
+                            {t.xoQuotaRemainingBadge(tierQuota.totalRemaining)}
+                          </span>
+                          <p className="text-[10px] font-medium text-[#52565c] dark:text-neutral-300 tabular-nums">
+                            {t.xoQuotaFreeAndBonus(
+                              tierQuota.freeRemaining,
+                              tierQuota.freeLimit,
+                              tierQuota.bonusRemaining,
+                            )}
+                          </p>
+                        </div>
+                      )}
+                    </div>
                   </button>
                 )
               })}
@@ -1259,6 +1375,29 @@ export function MiniGameView({
               </div>
             )}
 
+            {/* Exhausted XO 5x / 10x Quota Warning with Direct Shop CTA */}
+            {!hasSelectedQuota && (
+              <div
+                id="xo-quota-exhausted-warning"
+                role="alert"
+                className="mt-4 flex flex-col justify-between gap-2.5 rounded-xl border border-cyan-300/80 bg-cyan-50/90 px-3.5 py-3 text-xs font-medium text-cyan-900 dark:border-cyan-400/35 dark:bg-cyan-500/15 dark:text-cyan-100 sm:flex-row sm:items-center"
+              >
+                <div className="flex items-center gap-2.5">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-cyan-700 dark:text-cyan-300" />
+                  <span>{t.xoQuotaExhaustedWarning(selectedMultiplier)}</span>
+                </div>
+                <button
+                  id="xo-go-shop-btn"
+                  type="button"
+                  onClick={() => void handleOpenGame('shop')}
+                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-cyan-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-cyan-700 cursor-pointer"
+                >
+                  <ShoppingBag className="h-3.5 w-3.5" />
+                  <span>{t.xoGoToShopBtn}</span>
+                </button>
+              </div>
+            )}
+
             {/* Find Match CTA */}
             <div className="mt-5 flex flex-col items-stretch justify-between gap-3 border-t border-[#2f3437]/8 pt-4 dark:border-white/10 sm:flex-row sm:items-center">
               <div className="text-xs text-[#4b5258] dark:text-neutral-300">
@@ -1269,12 +1408,17 @@ export function MiniGameView({
                 <span className="font-semibold text-emerald-700 dark:text-emerald-300">
                   {t.xoWinRewardLabel(selectedTier.payout)}
                 </span>
+                {!selectedQuota.unlimited && (
+                  <span className="ml-2 inline-flex items-center rounded-full bg-cyan-500/12 px-2 py-0.5 text-[11px] font-semibold text-cyan-800 dark:bg-cyan-400/18 dark:text-cyan-200 tabular-nums">
+                    {t.xoQuotaRemainingBadge(selectedQuota.totalRemaining)}
+                  </span>
+                )}
               </div>
 
               <button
                 id="xo-find-match-btn"
                 type="button"
-                disabled={!canAffordSelected || isMatchingAction}
+                disabled={!canAffordSelected || !hasSelectedQuota || isMatchingAction}
                 onClick={() => void handleFindMatch()}
                 className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#2e483b] px-6 py-3 text-sm font-semibold text-white shadow-md transition hover:bg-[#23382e] disabled:cursor-not-allowed disabled:opacity-45 dark:bg-[#3f765b] dark:hover:bg-[#35664e] cursor-pointer"
               >
@@ -1736,6 +1880,7 @@ export function MiniGameView({
       <AchievementsModal
         isOpen={isAchievementsOpen}
         currentCredits={profile.credits}
+        loginStreak={currentLoginStreak}
         unlockedIds={unlockedAchievements}
         onClose={() => setIsAchievementsOpen(false)}
       />

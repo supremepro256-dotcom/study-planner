@@ -12,6 +12,7 @@ import {
   Moon,
   Pencil,
   Settings2,
+  ShieldCheck,
   Sun,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -118,6 +119,28 @@ export function Header({
             <Gamepad2 className="h-3.5 w-3.5 shrink-0" />
             <span className="hidden sm:inline">{t.miniGameNavLabel}</span>
           </button>
+
+          {/* Admin Panel Button (strictly visible only for is_admin = true) */}
+          {profile.is_admin && (
+            <button
+              id="header-admin-btn"
+              type="button"
+              aria-pressed={activeSection === 'admin'}
+              onClick={() =>
+                onSelectSection(activeSection === 'admin' ? 'planner' : 'admin')
+              }
+              title={t.adminTitle}
+              aria-label={t.adminTitle}
+              className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2 text-xs font-semibold transition sm:px-3 cursor-pointer ${
+                activeSection === 'admin'
+                  ? 'border-indigo-600 bg-indigo-600 text-white shadow-xs dark:border-indigo-400 dark:bg-indigo-500 dark:text-white'
+                  : 'border-indigo-300/80 bg-indigo-50/90 text-indigo-800 hover:bg-indigo-100/95 dark:border-indigo-400/35 dark:bg-indigo-500/15 dark:text-indigo-200 dark:hover:bg-indigo-500/25'
+              }`}
+            >
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden sm:inline">{t.adminNavLabel}</span>
+            </button>
+          )}
 
           {/* Friends & LINE-style Chat Button with Red Unread Badge */}
           <button
@@ -288,10 +311,37 @@ export function Header({
                       🪙 {profile.credits.toLocaleString()} {t.creditsUnit}
                     </span>
                   </div>
+                  <div className="mt-1.5 flex items-center justify-between text-xs">
+                    <span className="text-[#6b6f76] dark:text-[#a4aaa7]">
+                      {t.menuGemsLabel}
+                    </span>
+                    <span
+                      id="menu-gems-value"
+                      className="font-semibold text-cyan-800 dark:text-cyan-300 tabular-nums"
+                    >
+                      💎 {(profile.gems ?? 0).toLocaleString()} {t.gemsUnit}
+                    </span>
+                  </div>
                 </div>
 
                 {/* Actions */}
                 <div className="mt-1.5 space-y-0.5">
+                  {profile.is_admin && (
+                    <button
+                      id="menu-admin-btn"
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false)
+                        onSelectSection('admin')
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-semibold text-indigo-700 transition hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-indigo-500/15 cursor-pointer"
+                    >
+                      <ShieldCheck className="h-4 w-4 text-indigo-600 dark:text-indigo-300" />
+                      <span>{t.adminTitle}</span>
+                    </button>
+                  )}
+
                   <button
                     id="menu-edit-profile-btn"
                     type="button"

@@ -47,10 +47,21 @@ interface LocalStoredUser {
   avatar_url?: string | null
   friend_code?: string
   streak_count: number
+  login_streak?: number
   longest_streak: number
   study_progress?: number
   credits?: number
+  gems?: number
+  gem_exchange_date?: string | null
+  gem_exchange_count?: number
+  xo_quota_date?: string | null
+  xo_5x_free_used?: number
+  xo_10x_free_used?: number
+  xo_5x_bonus_quota?: number
+  xo_10x_bonus_quota?: number
   last_daily_credit_date?: string | null
+  unlocked_achievements?: string[]
+  is_admin?: boolean
   last_login_date: string | null
   created_at: string
 }
@@ -177,6 +188,9 @@ function createSampleHabits(userId: string): DailyHabit[] {
 function toUserProfile(u: LocalStoredUser): UserProfile {
   const credits =
     typeof u.credits === 'number' ? u.credits : DEFAULT_USER_CREDITS
+  const gems = typeof u.gems === 'number' ? u.gems : 0
+  const loginStreak = Math.max(u.login_streak ?? u.streak_count ?? 1, 1)
+  const bestStreak = Math.max(loginStreak, u.longest_streak ?? 1)
   return {
     id: u.id,
     email: u.email,
@@ -184,11 +198,26 @@ function toUserProfile(u: LocalStoredUser): UserProfile {
     avatar_url: u.avatar_url ?? null,
     friend_code: u.friend_code || generateLocalFriendCode(u.id),
     streak_count: u.streak_count,
-    longest_streak: u.longest_streak,
+    login_streak: loginStreak,
+    longest_streak: bestStreak,
     study_progress: u.study_progress ?? 0,
     credits,
+    gems,
+    gem_exchange_date: u.gem_exchange_date ?? null,
+    gem_exchange_count: u.gem_exchange_count ?? 0,
+    xo_quota_date: u.xo_quota_date ?? null,
+    xo_5x_free_used: u.xo_5x_free_used ?? 0,
+    xo_10x_free_used: u.xo_10x_free_used ?? 0,
+    xo_5x_bonus_quota: u.xo_5x_bonus_quota ?? 0,
+    xo_10x_bonus_quota: u.xo_10x_bonus_quota ?? 0,
     last_daily_credit_date: u.last_daily_credit_date ?? null,
-    unlocked_achievements: mergePermanentAchievements(u.id, credits),
+    unlocked_achievements: mergePermanentAchievements(
+      u.id,
+      credits,
+      u.unlocked_achievements,
+      bestStreak,
+    ),
+    is_admin: Boolean(u.is_admin),
     last_login_date: u.last_login_date,
     created_at: u.created_at,
   }
@@ -235,11 +264,14 @@ export async function syncSupabaseProfile(user: User): Promise<{
   if (!existing) {
     const newRow: Record<string, unknown> = {
       id: user.id,
+      email: user.email ?? '',
       display_name: fallbackName,
       friend_code: fallbackFriendCode,
       streak_count: 1,
+      login_streak: 1,
       longest_streak: 1,
       credits: DEFAULT_USER_CREDITS,
+      gems: 0,
       last_login_date: today,
     }
     if (metaAvatar) {
@@ -253,7 +285,9 @@ export async function syncSupabaseProfile(user: User): Promise<{
 
     if (
       insertError &&
-      /avatar_url|friend_code|credits/i.test(insertError.message)
+      /avatar_url|friend_code|credits|gems|login_streak|email/i.test(
+        insertError.message,
+      )
     ) {
       const retry = await supabase
         .from('profiles')
@@ -283,24 +317,54 @@ export async function syncSupabaseProfile(user: User): Promise<{
       typeof inserted.credits === 'number'
         ? inserted.credits
         : DEFAULT_USER_CREDITS
+    const insertedStreak = Math.max(
+      typeof inserted.login_streak === 'number' ? inserted.login_streak : 1,
+      typeof inserted.streak_count === 'number' ? inserted.streak_count : 1,
+    )
 
     return {
       profile: {
         id: inserted.id,
-        email: user.email ?? '',
+        email: user.email ?? inserted.email ?? '',
         display_name: inserted.display_name || fallbackName,
         avatar_url: inserted.avatar_url ?? metaAvatar,
         friend_code: inserted.friend_code || fallbackFriendCode,
         streak_count: inserted.streak_count ?? 1,
-        longest_streak: inserted.longest_streak ?? 1,
+        login_streak: insertedStreak,
+        longest_streak: inserted.longest_streak ?? insertedStreak,
         study_progress: inserted.study_progress ?? 0,
         credits: insertedCredits,
+        gems: typeof inserted.gems === 'number' ? inserted.gems : 0,
+        gem_exchange_date: inserted.gem_exchange_date ?? null,
+        gem_exchange_count:
+          typeof inserted.gem_exchange_count === 'number'
+            ? inserted.gem_exchange_count
+            : 0,
+        xo_quota_date: inserted.xo_quota_date ?? null,
+        xo_5x_free_used:
+          typeof inserted.xo_5x_free_used === 'number'
+            ? inserted.xo_5x_free_used
+            : 0,
+        xo_10x_free_used:
+          typeof inserted.xo_10x_free_used === 'number'
+            ? inserted.xo_10x_free_used
+            : 0,
+        xo_5x_bonus_quota:
+          typeof inserted.xo_5x_bonus_quota === 'number'
+            ? inserted.xo_5x_bonus_quota
+            : 0,
+        xo_10x_bonus_quota:
+          typeof inserted.xo_10x_bonus_quota === 'number'
+            ? inserted.xo_10x_bonus_quota
+            : 0,
         last_daily_credit_date: inserted.last_daily_credit_date ?? null,
         unlocked_achievements: mergePermanentAchievements(
           inserted.id,
           insertedCredits,
           normalizeAchievementIds(inserted.unlocked_achievements),
+          insertedStreak,
         ),
+        is_admin: Boolean(inserted.is_admin),
         last_login_date: inserted.last_login_date,
         created_at: inserted.created_at,
         updated_at: inserted.updated_at,
@@ -309,19 +373,30 @@ export async function syncSupabaseProfile(user: User): Promise<{
     }
   }
 
+  const baseStreak = Math.max(
+    typeof existing.login_streak === 'number' ? existing.login_streak : 0,
+    typeof existing.streak_count === 'number' ? existing.streak_count : 0,
+  )
   const calc = calculateNextStreak(
-    existing.streak_count,
+    baseStreak,
     existing.longest_streak,
     existing.last_login_date,
   )
 
   const missingFriendCode =
     !existing.friend_code || !String(existing.friend_code).trim()
+  const missingEmail =
+    Boolean(user.email) && (!existing.email || !String(existing.email).trim())
+  const needsLoginStreakSync =
+    typeof existing.login_streak === 'number' &&
+    existing.login_streak !== calc.streak_count
   const needsUpdate =
     calc.status !== 'same_day' ||
     !existing.display_name ||
     existing.streak_count !== calc.streak_count ||
-    missingFriendCode
+    needsLoginStreakSync ||
+    missingFriendCode ||
+    missingEmail
 
   let finalRow = existing
 
@@ -329,11 +404,15 @@ export async function syncSupabaseProfile(user: User): Promise<{
     const updatePayload: Record<string, unknown> = {
       display_name: existing.display_name?.trim() || fallbackName,
       streak_count: calc.streak_count,
+      login_streak: calc.streak_count,
       longest_streak: calc.longest_streak,
       last_login_date: calc.last_login_date,
     }
     if (missingFriendCode) {
       updatePayload.friend_code = fallbackFriendCode
+    }
+    if (missingEmail && user.email) {
+      updatePayload.email = user.email
     }
 
     let { data: updated, error: updateError } = await supabase
@@ -345,10 +424,11 @@ export async function syncSupabaseProfile(user: User): Promise<{
 
     if (
       updateError &&
-      missingFriendCode &&
-      /friend_code/i.test(updateError.message)
+      /friend_code|login_streak|email/i.test(updateError.message)
     ) {
       delete updatePayload.friend_code
+      delete updatePayload.login_streak
+      delete updatePayload.email
       const retry = await supabase
         .from('profiles')
         .update(updatePayload)
@@ -378,24 +458,58 @@ export async function syncSupabaseProfile(user: User): Promise<{
     typeof finalRow.credits === 'number'
       ? finalRow.credits
       : DEFAULT_USER_CREDITS
+  const finalLoginStreak = Math.max(
+    typeof finalRow.login_streak === 'number' ? finalRow.login_streak : 1,
+    typeof finalRow.streak_count === 'number' ? finalRow.streak_count : 1,
+  )
+  const finalLongestStreak = Math.max(
+    finalLoginStreak,
+    typeof finalRow.longest_streak === 'number' ? finalRow.longest_streak : 1,
+  )
 
   return {
     profile: {
       id: finalRow.id,
-      email: user.email ?? '',
+      email: user.email ?? finalRow.email ?? '',
       display_name: finalRow.display_name || fallbackName,
       avatar_url: finalRow.avatar_url ?? metaAvatar,
       friend_code: finalRow.friend_code || fallbackFriendCode,
-      streak_count: finalRow.streak_count ?? 1,
-      longest_streak: finalRow.longest_streak ?? finalRow.streak_count ?? 1,
+      streak_count: finalLoginStreak,
+      login_streak: finalLoginStreak,
+      longest_streak: finalLongestStreak,
       study_progress: finalRow.study_progress ?? 0,
       credits: finalCredits,
+      gems: typeof finalRow.gems === 'number' ? finalRow.gems : 0,
+      gem_exchange_date: finalRow.gem_exchange_date ?? null,
+      gem_exchange_count:
+        typeof finalRow.gem_exchange_count === 'number'
+          ? finalRow.gem_exchange_count
+          : 0,
+      xo_quota_date: finalRow.xo_quota_date ?? null,
+      xo_5x_free_used:
+        typeof finalRow.xo_5x_free_used === 'number'
+          ? finalRow.xo_5x_free_used
+          : 0,
+      xo_10x_free_used:
+        typeof finalRow.xo_10x_free_used === 'number'
+          ? finalRow.xo_10x_free_used
+          : 0,
+      xo_5x_bonus_quota:
+        typeof finalRow.xo_5x_bonus_quota === 'number'
+          ? finalRow.xo_5x_bonus_quota
+          : 0,
+      xo_10x_bonus_quota:
+        typeof finalRow.xo_10x_bonus_quota === 'number'
+          ? finalRow.xo_10x_bonus_quota
+          : 0,
       last_daily_credit_date: finalRow.last_daily_credit_date ?? null,
       unlocked_achievements: mergePermanentAchievements(
         finalRow.id,
         finalCredits,
         normalizeAchievementIds(finalRow.unlocked_achievements),
+        finalLongestStreak,
       ),
+      is_admin: Boolean(finalRow.is_admin),
       last_login_date: finalRow.last_login_date,
       created_at: finalRow.created_at,
       updated_at: finalRow.updated_at,
@@ -493,9 +607,12 @@ export async function signUpWithEmail(
     display_name: cleanName,
     friend_code: generateLocalFriendCode(newUserId),
     streak_count: 1,
+    login_streak: 1,
     longest_streak: 1,
     study_progress: 0,
     credits: DEFAULT_USER_CREDITS,
+    gems: 0,
+    is_admin: users.length === 0,
     last_login_date: today,
     created_at: new Date().toISOString(),
   }
@@ -538,7 +655,7 @@ export async function signInWithEmail(
   }
 
   const calc = calculateNextStreak(
-    users[idx].streak_count,
+    Math.max(users[idx].login_streak ?? 0, users[idx].streak_count),
     users[idx].longest_streak,
     users[idx].last_login_date,
   )
@@ -547,11 +664,13 @@ export async function signInWithEmail(
     ...users[idx],
     friend_code: users[idx].friend_code || generateLocalFriendCode(users[idx].id),
     streak_count: calc.streak_count,
+    login_streak: calc.streak_count,
     longest_streak: calc.longest_streak,
     credits:
       typeof users[idx].credits === 'number'
         ? users[idx].credits
         : DEFAULT_USER_CREDITS,
+    gems: typeof users[idx].gems === 'number' ? users[idx].gems : 0,
     last_login_date: calc.last_login_date,
   }
   writeJson(LOCAL_USERS_KEY, users)
@@ -593,10 +712,13 @@ export async function enterPreviewDemoAccount(): Promise<AuthResult> {
       password: 'demopassword',
       display_name: 'นักอ่านตัวอย่าง',
       friend_code: 'STU-1024',
-      streak_count: 3,
+      streak_count: 5,
+      login_streak: 5,
       longest_streak: 5,
       study_progress: 50,
-      credits: DEFAULT_USER_CREDITS,
+      credits: 250,
+      gems: 3,
+      is_admin: true,
       last_login_date: today,
       created_at: new Date().toISOString(),
     }
@@ -811,11 +933,13 @@ export async function syncPermanentAchievements(
   userId: string,
   currentCredits: number,
   profileUnlocked?: string[] | null,
+  loginStreak = 0,
 ): Promise<AchievementId[]> {
   const merged = mergePermanentAchievements(
     userId,
     currentCredits,
     profileUnlocked,
+    loginStreak,
   )
 
   if (isSupabaseConfigured && supabase && merged.length > 0) {
@@ -826,6 +950,7 @@ export async function syncPermanentAchievements(
           userId,
           currentCredits,
           normalizeAchievementIds(data),
+          loginStreak,
         )
       }
       // Best-effort direct update if RPC isn't installed yet

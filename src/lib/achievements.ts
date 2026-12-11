@@ -1,13 +1,23 @@
+export type AchievementCategory = 'credits' | 'streak'
+
 export type AchievementId =
   | 'rookie_collector'
   | 'minigame_pro'
   | 'credit_tycoon'
   | 'grandmaster_legend'
+  | 'point_emperor'
+  | 'invincible_monarch'
+  | 'minigame_deity'
+  | 'mythic_overlord'
+  | 'diligent_student'
+  | 'dedicated_learner'
+  | 'unstoppable_sage'
 
 export interface AchievementDefinition {
   id: AchievementId
+  category: AchievementCategory
   icon: string
-  targetCredits: number
+  targetValue: number
   titleTh: string
   titleEn: string
   descTh: string
@@ -17,10 +27,12 @@ export interface AchievementDefinition {
 }
 
 export const ACHIEVEMENT_TIERS: AchievementDefinition[] = [
+  // Current Credits Category (8 tiers)
   {
     id: 'rookie_collector',
+    category: 'credits',
     icon: '🥉',
-    targetCredits: 100,
+    targetValue: 100,
     titleTh: 'นักสะสมมือใหม่',
     titleEn: 'Rookie Collector',
     descTh: 'มีเครดิตปัจจุบันครบ 100 เครดิต',
@@ -30,8 +42,9 @@ export const ACHIEVEMENT_TIERS: AchievementDefinition[] = [
   },
   {
     id: 'minigame_pro',
+    category: 'credits',
     icon: '🥈',
-    targetCredits: 300,
+    targetValue: 300,
     titleTh: 'เซียนมินิเกม',
     titleEn: 'Mini-Game Pro',
     descTh: 'มีเครดิตปัจจุบันครบ 300 เครดิต',
@@ -41,8 +54,9 @@ export const ACHIEVEMENT_TIERS: AchievementDefinition[] = [
   },
   {
     id: 'credit_tycoon',
+    category: 'credits',
     icon: '🥇',
-    targetCredits: 500,
+    targetValue: 500,
     titleTh: 'มหาเศรษฐีเครดิต',
     titleEn: 'Credit Tycoon',
     descTh: 'มีเครดิตปัจจุบันครบ 500 เครดิต',
@@ -52,14 +66,100 @@ export const ACHIEVEMENT_TIERS: AchievementDefinition[] = [
   },
   {
     id: 'grandmaster_legend',
+    category: 'credits',
     icon: '👑',
-    targetCredits: 1000,
+    targetValue: 1000,
     titleTh: 'ตำนานไร้พ่าย',
     titleEn: 'Grandmaster Legend',
     descTh: 'มีเครดิตปัจจุบันครบ 1,000 เครดิต',
     descEn: 'Reach 1,000 current credits',
     accentBg: 'from-violet-500/20 via-fuchsia-500/15 to-amber-400/20',
     accentBorder: 'border-violet-400/60 dark:border-violet-300/45',
+  },
+  {
+    id: 'point_emperor',
+    category: 'credits',
+    icon: '🏛️',
+    targetValue: 2000,
+    titleTh: 'จักรพรรดิแห่งแต้ม',
+    titleEn: 'Point Emperor',
+    descTh: 'มีเครดิตปัจจุบันครบ 2,000 เครดิต',
+    descEn: 'Reach 2,000 current credits',
+    accentBg: 'from-sky-500/20 via-indigo-500/15 to-cyan-400/20',
+    accentBorder: 'border-sky-400/60 dark:border-sky-300/45',
+  },
+  {
+    id: 'invincible_monarch',
+    category: 'credits',
+    icon: '⚔️',
+    targetValue: 3000,
+    titleTh: 'ราชันย์ไร้เทียมทาน',
+    titleEn: 'Invincible Monarch',
+    descTh: 'มีเครดิตปัจจุบันครบ 3,000 เครดิต',
+    descEn: 'Reach 3,000 current credits',
+    accentBg: 'from-rose-500/20 via-orange-500/15 to-amber-400/20',
+    accentBorder: 'border-rose-400/60 dark:border-rose-300/45',
+  },
+  {
+    id: 'minigame_deity',
+    category: 'credits',
+    icon: '✨',
+    targetValue: 5000,
+    titleTh: 'มหาเทพมินิเกม',
+    titleEn: 'Mini-Game Deity',
+    descTh: 'มีเครดิตปัจจุบันครบ 5,000 เครดิต',
+    descEn: 'Reach 5,000 current credits',
+    accentBg: 'from-emerald-500/20 via-teal-400/18 to-amber-300/20',
+    accentBorder: 'border-emerald-400/60 dark:border-emerald-300/45',
+  },
+  {
+    id: 'mythic_overlord',
+    category: 'credits',
+    icon: '🌌',
+    targetValue: 10000,
+    titleTh: 'ตำนานเหนือตำนาน',
+    titleEn: 'Mythic Overlord',
+    descTh: 'มีเครดิตปัจจุบันครบ 10,000 เครดิต',
+    descEn: 'Reach 10,000 current credits',
+    accentBg: 'from-fuchsia-600/25 via-purple-500/20 to-cyan-400/20',
+    accentBorder: 'border-fuchsia-400/65 dark:border-fuchsia-300/50',
+  },
+  // Login Streak Category (3 tiers)
+  {
+    id: 'diligent_student',
+    category: 'streak',
+    icon: '📚',
+    targetValue: 5,
+    titleTh: 'นักเรียนขยันเรียน',
+    titleEn: 'Diligent Student',
+    descTh: 'เข้าสู่ระบบต่อเนื่องครบ 5 วัน',
+    descEn: 'Log in for 5 consecutive days',
+    accentBg: 'from-emerald-500/20 to-lime-400/15',
+    accentBorder: 'border-emerald-500/45 dark:border-emerald-400/40',
+  },
+  {
+    id: 'dedicated_learner',
+    category: 'streak',
+    icon: '🔥',
+    targetValue: 10,
+    titleTh: 'ผู้รักการเรียนรู้',
+    titleEn: 'Dedicated Learner',
+    descTh: 'เข้าสู่ระบบต่อเนื่องครบ 10 วัน',
+    descEn: 'Log in for 10 consecutive days',
+    accentBg: 'from-orange-500/20 to-amber-400/20',
+    accentBorder: 'border-orange-500/50 dark:border-orange-400/45',
+  },
+  {
+    id: 'unstoppable_sage',
+    category: 'streak',
+    icon: '🧙',
+    targetValue: 30,
+    titleTh: 'ปราชญ์ผู้ไม่เคยหยุดพัก',
+    titleEn: 'Unstoppable Sage',
+    descTh: 'เข้าสู่ระบบต่อเนื่องครบ 30 วัน',
+    descEn: 'Log in for 30 consecutive days',
+    accentBg: 'from-indigo-500/25 via-violet-500/20 to-amber-400/20',
+    accentBorder: 'border-indigo-400/60 dark:border-indigo-300/50',
   },
 ]
 
@@ -104,10 +204,15 @@ export function normalizeAchievementIds(raw: unknown): AchievementId[] {
   return out
 }
 
-export function getEarnedAchievementIdsForCredits(credits: number): AchievementId[] {
-  return ACHIEVEMENT_TIERS.filter((tier) => credits >= tier.targetCredits).map(
-    (tier) => tier.id,
-  )
+export function getEarnedAchievementIds(
+  credits: number,
+  loginStreak = 0,
+): AchievementId[] {
+  return ACHIEVEMENT_TIERS.filter((tier) =>
+    tier.category === 'streak'
+      ? loginStreak >= tier.targetValue
+      : credits >= tier.targetValue,
+  ).map((tier) => tier.id)
 }
 
 export function readLocalUnlockedAchievements(userId: string): AchievementId[] {
@@ -157,16 +262,17 @@ export function markAchievementsSeen(
 
 /**
  * Permanently merges unlocked achievements from Supabase profile, localStorage,
- * and current credits so unlocked milestones are NEVER lost even if credits drop later.
+ * current credits, and current login streak so unlocked milestones are NEVER lost.
  */
 export function mergePermanentAchievements(
   userId: string,
   currentCredits: number,
   profileUnlocked?: string[] | null,
+  loginStreak = 0,
 ): AchievementId[] {
   const localIds = readLocalUnlockedAchievements(userId)
   const dbIds = normalizeAchievementIds(profileUnlocked ?? [])
-  const earnedNow = getEarnedAchievementIdsForCredits(currentCredits)
+  const earnedNow = getEarnedAchievementIds(currentCredits, loginStreak)
 
   const mergedSet = new Set<AchievementId>([...localIds, ...dbIds, ...earnedNow])
   const ordered = ACHIEVEMENT_TIERS.map((t) => t.id).filter((id) =>

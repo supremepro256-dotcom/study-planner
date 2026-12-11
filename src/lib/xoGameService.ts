@@ -1,6 +1,7 @@
 import type { RealtimeChannel } from '@supabase/supabase-js'
 import type {
   RealtimeConnectionState,
+  UserProfile,
   XoCell,
   XoGame,
   XoMultiplier,
@@ -9,6 +10,12 @@ import type {
 } from '../types'
 import { translateErrorMessage } from './authErrors'
 import { adjustBotMatchCredits, fetchUserCredits } from './dataService'
+import { getLocalDateString } from './date'
+import {
+  consumeXoBotEntry,
+  fetchProfileEconomy,
+  getXoQuotaStatus,
+} from './economyService'
 import { isSupabaseConfigured, supabase } from './supabase'
 
 export interface XoMultiplierTier {
@@ -183,6 +190,9 @@ function mapXoRpcError(message: string): Error {
   if (/INSUFFICIENT_CREDITS/i.test(message)) {
     return new Error('INSUFFICIENT_CREDITS')
   }
+  if (/XO_QUOTA_EXHAUSTED/i.test(message)) {
+    return new Error('XO_QUOTA_EXHAUSTED')
+  }
   if (/NOT_YOUR_TURN/i.test(message)) {
     return new Error('NOT_YOUR_TURN')
   }
@@ -348,7 +358,7 @@ function scheduleBotXoTurn(game: XoGame, humanUserId: string): void {
 
 /**
  * Starts an AI StudyBot XO match (triggered automatically if no human matches within 15s).
- * Deducts entry stake from real Supabase credits (or local preview store) identically to PvP.
+ * Deducts entry stake AND 1 daily/bonus quota (for 5x/10x) atomically, identically to PvP.
  */
 export async function startXoBotMatch(
   userId: string,
@@ -357,8 +367,8 @@ export async function startXoBotMatch(
   const stake = multiplier * 5
   const payout = multiplier * 10
 
-  // Atomically verify & deduct stake before starting
-  await adjustBotMatchCredits(userId, -stake)
+  // Atomically verify & deduct stake + 5x/10x quota before starting
+  await consumeXoBotEntry(userId, multiplier)
 
   clearLocalTimers()
   const nowIso = new Date().toISOString()
@@ -456,10 +466,25 @@ export async function findOrCreateXoMatch(
   userId: string,
   multiplier: XoMultiplier,
 ): Promise<XoGame> {
+  const today = getLocalDateString()
+
   if (isSupabaseConfigured && supabase) {
-    const { data, error } = await supabase.rpc('xo_find_or_create_match', {
+    let { data, error } = await supabase.rpc('xo_find_or_create_match', {
       p_multiplier: multiplier,
+      p_local_date: today,
     })
+
+    // Fallback to legacy 1-arg RPC signature if migration hasn't been executed yet
+    if (
+      error &&
+      /Could not find the function.*xo_find_or_create_match/i.test(error.message)
+    ) {
+      const legacy = await supabase.rpc('xo_find_or_create_match', {
+        p_multiplier: multiplier,
+      })
+      data = legacy.data
+      error = legacy.error
+    }
 
     if (error || !data) {
       throw mapXoRpcError(error?.message ?? 'ไม่สามารถเริ่มค้นหาคู่แข่งได้')
@@ -467,12 +492,19 @@ export async function findOrCreateXoMatch(
     return normalizeXoGameRow(data as Record<string, unknown>)
   }
 
-  // Local Preview Mode: enters 'waiting' queue; 15s countdown auto-spawns StudyBot cleanly
+  // Local Preview Mode: check credits & 5x/10x daily quota before entering 'waiting'
   const stake = multiplier * 5
   const payout = multiplier * 10
   const currentCredits = await fetchUserCredits(userId)
   if (currentCredits < stake) {
     throw new Error('INSUFFICIENT_CREDITS')
+  }
+  if (multiplier === 5 || multiplier === 10) {
+    const econ = await fetchProfileEconomy(userId)
+    const quota = getXoQuotaStatus(econ, multiplier, today)
+    if (quota.totalRemaining <= 0) {
+      throw new Error('XO_QUOTA_EXHAUSTED')
+    }
   }
 
   clearLocalTimers()
@@ -1030,7 +1062,7 @@ export function connectXoGameRoom(
 
 export function subscribeToProfileCredits(
   userId: string,
-  onUpdate: (credits: number, lastDailyCreditDate?: string | null) => void,
+  onUpdate: (patch: Partial<UserProfile>) => void,
 ): () => void {
   if (!isSupabaseConfigured || !supabase) {
     return () => {}
@@ -1038,7 +1070,7 @@ export function subscribeToProfileCredits(
 
   const client = supabase
   const channel = client
-    .channel(`profile-credits-${userId}-${Date.now()}`)
+    .channel(`profile-economy-${userId}-${Date.now()}`)
     .on(
       'postgres_changes',
       {
@@ -1048,17 +1080,54 @@ export function subscribeToProfileCredits(
         filter: `id=eq.${userId}`,
       },
       (payload) => {
-        const row = payload.new as {
-          credits?: unknown
-          last_daily_credit_date?: unknown
-        } | null
-        if (typeof row?.credits === 'number') {
-          onUpdate(
-            row.credits,
-            typeof row.last_daily_credit_date === 'string'
-              ? row.last_daily_credit_date
-              : undefined,
+        const row = payload.new as Record<string, unknown> | null
+        if (!row) return
+        const patch: Partial<UserProfile> = {}
+        if (typeof row.credits === 'number') patch.credits = row.credits
+        if (typeof row.gems === 'number') patch.gems = row.gems
+        if (typeof row.gem_exchange_date === 'string' || row.gem_exchange_date === null) {
+          patch.gem_exchange_date = row.gem_exchange_date as string | null
+        }
+        if (typeof row.gem_exchange_count === 'number') {
+          patch.gem_exchange_count = row.gem_exchange_count
+        }
+        if (typeof row.xo_quota_date === 'string' || row.xo_quota_date === null) {
+          patch.xo_quota_date = row.xo_quota_date as string | null
+        }
+        if (typeof row.xo_5x_free_used === 'number') {
+          patch.xo_5x_free_used = row.xo_5x_free_used
+        }
+        if (typeof row.xo_10x_free_used === 'number') {
+          patch.xo_10x_free_used = row.xo_10x_free_used
+        }
+        if (typeof row.xo_5x_bonus_quota === 'number') {
+          patch.xo_5x_bonus_quota = row.xo_5x_bonus_quota
+        }
+        if (typeof row.xo_10x_bonus_quota === 'number') {
+          patch.xo_10x_bonus_quota = row.xo_10x_bonus_quota
+        }
+        if (
+          typeof row.last_daily_credit_date === 'string' ||
+          row.last_daily_credit_date === null
+        ) {
+          patch.last_daily_credit_date = row.last_daily_credit_date as
+            | string
+            | null
+        }
+        if (Array.isArray(row.unlocked_achievements)) {
+          patch.unlocked_achievements = row.unlocked_achievements.map((x) =>
+            String(x),
           )
+        }
+        if (typeof row.login_streak === 'number') {
+          patch.login_streak = row.login_streak
+          patch.streak_count = row.login_streak
+        }
+        if (typeof row.is_admin === 'boolean') {
+          patch.is_admin = row.is_admin
+        }
+        if (Object.keys(patch).length > 0) {
+          onUpdate(patch)
         }
       },
     )

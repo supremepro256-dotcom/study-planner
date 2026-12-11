@@ -5,14 +5,65 @@ export interface UserProfile {
   avatar_url?: string | null
   friend_code: string
   streak_count: number
+  login_streak: number
   longest_streak: number
   study_progress: number
   credits: number
+  gems: number
+  gem_exchange_date?: string | null
+  gem_exchange_count?: number
+  xo_quota_date?: string | null
+  xo_5x_free_used?: number
+  xo_10x_free_used?: number
+  xo_5x_bonus_quota?: number
+  xo_10x_bonus_quota?: number
   last_daily_credit_date?: string | null
   unlocked_achievements?: string[]
+  is_admin: boolean
   last_login_date: string | null
   created_at?: string
   updated_at?: string
+}
+
+export interface ProfileEconomySnapshot {
+  credits: number
+  gems: number
+  gem_exchange_date: string | null
+  gem_exchange_count: number
+  xo_quota_date: string | null
+  xo_5x_free_used: number
+  xo_10x_free_used: number
+  xo_5x_bonus_quota: number
+  xo_10x_bonus_quota: number
+  last_daily_credit_date: string | null
+  unlocked_achievements: string[]
+  login_streak?: number
+  is_admin?: boolean
+}
+
+export interface RedeemCodeRecord {
+  id: string
+  code: string
+  reward_credits: number
+  reward_gems: number
+  max_uses: number
+  used_count: number
+  expires_at: string | null
+  created_by?: string | null
+  created_at: string
+}
+
+export interface AdminUserSummary {
+  id: string
+  email: string
+  display_name: string
+  avatar_url: string | null
+  friend_code: string
+  credits: number
+  gems: number
+  login_streak: number
+  is_admin: boolean
+  created_at: string | null
 }
 
 export interface StudyTask {
@@ -89,9 +140,9 @@ export interface ChatMessage {
   created_at: string
 }
 
-export type AppSection = 'planner' | 'minigame'
+export type AppSection = 'planner' | 'minigame' | 'admin'
 
-export type MiniGameTab = 'xo' | 'science'
+export type MiniGameTab = 'xo' | 'science' | 'shop'
 
 export type RealtimeConnectionState = 'connecting' | 'connected' | 'reconnecting'
 
