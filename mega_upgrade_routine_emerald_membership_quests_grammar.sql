@@ -23,6 +23,8 @@ ALTER TABLE public.profiles
   ADD COLUMN IF NOT EXISTS emerald_exchange_date date,
   ADD COLUMN IF NOT EXISTS emerald_exchange_count integer NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS daily_habit_slots integer NOT NULL DEFAULT 10,
+  ADD COLUMN IF NOT EXISTS legacy_purchased_habit_slots integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS legacy_habit_quota_migrated boolean NOT NULL DEFAULT false,
   ADD COLUMN IF NOT EXISTS membership_tier text NOT NULL DEFAULT 'free',
   ADD COLUMN IF NOT EXISTS membership_billing_cycle text,
   ADD COLUMN IF NOT EXISTS membership_expires_at timestamptz,
@@ -51,6 +53,16 @@ BEGIN
 
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint
+    WHERE conname = 'profiles_legacy_purchased_habit_slots_non_negative'
+      AND conrelid = 'public.profiles'::regclass
+  ) THEN
+    ALTER TABLE public.profiles
+      ADD CONSTRAINT profiles_legacy_purchased_habit_slots_non_negative
+      CHECK (legacy_purchased_habit_slots >= 0);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
     WHERE conname = 'profiles_membership_tier_check'
       AND conrelid = 'public.profiles'::regclass
   ) THEN
@@ -70,15 +82,86 @@ BEGIN
   END IF;
 END $$;
 
--- สิทธิ์สำหรับบัญชีเดิม (Grandfathering):
--- หากผู้ใช้เดิมมีกิจวัตรใน daily_habits เกิน 10 รายการอยู่แล้ว ให้ปลดล็อกช่องตามจำนวนที่มีอยู่จริงทันที (ไม่ลบรายการเดิม)
+-- สิทธิ์โควต้ากิจวัตรประจำวันสำหรับบัญชีเดิม (Legacy Separation & Grandfathering):
+-- กิจวัตรเริ่มต้นฟรี 10 อย่าง แยกต่างหากจากกิจวัตรเดิมที่ผู้ใช้เคยสร้างไว้ก่อนอัปเดต
+-- สำหรับบัญชีเดิมที่มีกิจวัตรอยู่แล้ว K รายการ (ไม่ใช่บัญชีใหม่ที่มีเฉพาะกิจวัตรเริ่มต้นฟรี 10 อย่างล้วน):
+--   1) คงกิจวัตรเดิมทั้งหมดไว้โดยถือว่าเป็นช่องที่ซื้อปลดล็อกแล้ว (K ช่อง)
+--   2) เพิ่มโควต้ากิจวัตรเริ่มต้นฟรีอีก 10 ช่องเข้าไปให้ด้วย -> โควต้ารวม = 10 + K (เช่น เคยมี 10 อัน -> ได้ 20 ช่องทันที)
+--   3) ราคาซื้อช่องถัดไปคำนวณต่อจากจำนวนช่องที่ถือว่าซื้อไปแล้ว: 55 + ((total_slots - 10) * 5) สูงสุด 150 เครดิต
+--      (เช่น มีช่องเดิม 10 ช่อง -> ซื้อช่องถัดไปเริ่มที่ 55 + (10 * 5) = 105 เครดิต)
+-- ทำงานครั้งเดียวต่อบัญชีอย่างปลอดภัย (Idempotent ผ่าน legacy_habit_quota_migrated)
+WITH habit_stats AS (
+  SELECT
+    h.user_id,
+    count(*)::int AS total_habits,
+    count(*) FILTER (
+      WHERE lower(btrim(h.title)) NOT IN (
+        'โฟกัสคณิตศาสตร์ 1 ชั่วโมง',
+        'โฟกัสวิทยาศาสตร์ 1 ชั่วโมง',
+        'โฟกัสภาษาอังกฤษ 1 ชั่วโมง',
+        'ทำการบ้านและทบทวนบทเรียน',
+        'ตื่นเช้าเริ่มต้นวันใหม่',
+        'ทานมื้อเช้าเติมพลัง',
+        'ทานอาหารให้ครบ 3 มื้อ',
+        'ดื่มน้ำให้ครบ 8–10 แก้ว',
+        'ดื่มน้ำให้ครบ 8-10 แก้ว',
+        'เข้านอนก่อน 21:00 น.',
+        'ทบทวนสรุปก่อนนอน 15 นาที',
+        'focus on math for 1 hour',
+        'focus on science for 1 hour',
+        'focus on english for 1 hour',
+        'do homework & review lessons',
+        'wake up early & start fresh',
+        'eat a nutritious breakfast',
+        'eat all 3 balanced meals',
+        'drink 8–10 glasses of water',
+        'drink 8-10 glasses of water',
+        'go to sleep before 9:00 pm',
+        '15-min review before bed'
+      )
+    )::int AS non_starter_habits
+  FROM public.daily_habits h
+  GROUP BY h.user_id
+),
+computed AS (
+  SELECT
+    p.id,
+    CASE
+      WHEN COALESCE(hs.total_habits, 0) > 0
+           AND NOT (
+             COALESCE(hs.total_habits, 0) = 10
+             AND COALESCE(hs.non_starter_habits, 0) = 0
+             AND COALESCE(p.daily_habit_slots, 10) = 10
+           )
+        THEN COALESCE(hs.total_habits, 0)
+             + GREATEST(0, COALESCE(p.daily_habit_slots, 10) - GREATEST(10, COALESCE(hs.total_habits, 0)))
+      ELSE GREATEST(0, COALESCE(p.daily_habit_slots, 10) - 10)
+    END AS next_purchased_slots
+  FROM public.profiles p
+  LEFT JOIN habit_stats hs ON hs.user_id = p.id
+  WHERE COALESCE(p.legacy_habit_quota_migrated, false) = false
+)
 UPDATE public.profiles p
-SET daily_habit_slots = GREATEST(
+SET legacy_purchased_habit_slots = GREATEST(
+      COALESCE(p.legacy_purchased_habit_slots, 0),
+      c.next_purchased_slots
+    ),
+    daily_habit_slots = GREATEST(
       10,
       COALESCE(p.daily_habit_slots, 10),
-      COALESCE((SELECT count(*)::int FROM public.daily_habits h WHERE h.user_id = p.id), 0)
+      10 + c.next_purchased_slots
     ),
-    unlocked_grammar_modes = CASE
+    legacy_habit_quota_migrated = true
+FROM computed c
+WHERE p.id = c.id;
+
+-- บัญชีใหม่ที่สมัครหลังจากรัน Migration นี้ให้ถือว่าผ่านเกณฑ์แล้ว (เริ่มที่ 10 ช่องฟรี ช่องที่ 11 = 55 เครดิต)
+ALTER TABLE public.profiles
+  ALTER COLUMN legacy_habit_quota_migrated SET DEFAULT true;
+
+-- ยืนยันว่าทุกบัญชีปลดล็อกโหมดฟรี 'conversation' ในเกม English เสมอ
+UPDATE public.profiles p
+SET unlocked_grammar_modes = CASE
       WHEN p.unlocked_grammar_modes IS NULL OR array_length(p.unlocked_grammar_modes, 1) IS NULL
         THEN ARRAY['conversation']::text[]
       WHEN NOT ('conversation' = ANY(p.unlocked_grammar_modes))
@@ -439,8 +522,9 @@ END;
 $$;
 
 -- ----------------------------------------------------------------------------
--- 5. RPC ซื้อช่องกิจวัตรประจำวันเพิ่ม (ช่องที่ 11 = 55 เครดิต, +5/ช่อง, สูงสุด 150)
---    รองรับสิทธิ์บัญชีเดิมที่มีกิจวัตรเกิน 10 ช่องอยู่แล้ว
+-- 5. RPC ซื้อช่องกิจวัตรประจำวันเพิ่ม (เริ่มที่ 55 เครดิต +5 ต่อช่องที่ซื้อแล้ว สูงสุด 150)
+--    สำหรับบัญชีเดิมที่มีช่องเดิมถือว่าซื้อแล้ว K ช่อง (รวมโควต้า 10+K) จะคำนวณราคาต่อจาก K ทันที
+--    (เช่น มีช่องเดิม 10 ช่อง -> โควต้ารวม 20 ช่อง -> ช่องถัดไปราคา 55 + (10 * 5) = 105 เครดิต)
 -- ----------------------------------------------------------------------------
 DROP FUNCTION IF EXISTS public.shop_buy_daily_habit_slot();
 CREATE OR REPLACE FUNCTION public.shop_buy_daily_habit_slot()
@@ -455,6 +539,7 @@ DECLARE
   v_saved_slots integer;
   v_habit_count integer;
   v_effective_slots integer;
+  v_purchased_slots integer;
   v_price integer;
   v_next_slots integer;
 BEGIN
@@ -477,7 +562,8 @@ BEGIN
   WHERE user_id = v_uid;
 
   v_effective_slots := GREATEST(10, v_saved_slots, COALESCE(v_habit_count, 0));
-  v_price := LEAST(150, 55 + GREATEST(0, v_effective_slots - 10) * 5);
+  v_purchased_slots := GREATEST(0, v_effective_slots - 10);
+  v_price := LEAST(150, 55 + v_purchased_slots * 5);
 
   IF v_credits < v_price THEN
     RAISE EXCEPTION 'INSUFFICIENT_CREDITS';
@@ -494,6 +580,7 @@ BEGIN
   RETURN jsonb_build_object(
     'credits', v_credits,
     'daily_habit_slots', v_next_slots,
+    'purchased_slots', v_purchased_slots + 1,
     'price_paid', v_price
   );
 END;

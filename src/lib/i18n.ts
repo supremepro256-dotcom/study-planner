@@ -769,9 +769,11 @@ export const translations = {
     adminNoExpiry: 'ไม่หมดอายุ',
     // Daily Routine Slot Lock & Progressive Unlocks
     habitSlotsBadge: (used: number, total: number) => `ช่องกิจวัตร ${used} / ${total}`,
+    habitSlotsBreakdown: (freeSlots: number, purchasedSlots: number) =>
+      `ฟรี ${freeSlots} + ปลดล็อกแล้ว ${purchasedSlots}`,
     habitSlotLockedTitle: 'ช่องกิจวัตรประจำวันเต็มแล้ว',
     habitSlotLockedDesc: (nextSlot: number, price: number) =>
-      `ปลดล็อกช่องที่ ${nextSlot} เพิ่มได้ทันทีด้วย ${price.toLocaleString()} เครดิต (เพิ่มขึ้นช่องละ +5 เครดิต สูงสุด 150 เครดิต/ช่อง)`,
+      `ปลดล็อกช่องที่ ${nextSlot} เพิ่มได้ทันทีด้วย ${price.toLocaleString()} เครดิต (คิดต่อจากจำนวนช่องที่ปลดล็อกแล้ว +5 เครดิต/ช่อง สูงสุด 150 เครดิต)`,
     habitBuySlotBtn: (nextSlot: number, price: number) =>
       `ปลดล็อกช่องที่ ${nextSlot} (${price.toLocaleString()} 🪙)`,
     habitBuyExtraSlotShort: (nextSlot: number, price: number) =>
@@ -780,6 +782,9 @@ export const translations = {
     habitSlotBoughtToast: (newSlots: number, price: number) =>
       `ปลดล็อกช่องกิจวัตรสำเร็จ! ตอนนี้มีทั้งหมด ${newSlots} ช่อง (-${price.toLocaleString()} 🪙)`,
     habitSeed10Btn: 'เพิ่มกิจวัตรฟรีเริ่มต้น 10 รายการ',
+    habitStarterPresetsTitle: 'กิจวัตรเริ่มต้นฟรี 10 อย่าง (แยกจากกิจวัตรเดิม):',
+    habitAddMissingStartersBtn: (count: number) =>
+      `+ เพิ่มกิจวัตรฟรีเริ่มต้นที่เหลือ (${count})`,
     habitClassicPresetsTitle: 'กิจวัตรแนะนำเพิ่มเติม:',
     // Emeralds (❇️) & Emerald Shop
     emeraldsUnit: 'อัญมณี',
@@ -876,10 +881,10 @@ export const translations = {
     questProgressUnitTimes: 'ครั้ง',
     questProgressUnitDays: 'วัน',
     questProgressUnitMsgs: 'ข้อความ',
-    // New Mini Game: Grammar
-    miniGameTabGrammarTitle: 'Grammar',
+    // Mini Game: English (5 Modes: Conversation, Grammar, Vocabulary, Spot the Error, Reading Passage)
+    miniGameTabGrammarTitle: 'English',
     miniGameTabGrammarDesc: '5 โหมดภาษาอังกฤษ • ปลดล็อกถาวร',
-    grammarTitle: 'Grammar Arena',
+    grammarTitle: 'English Arena',
     grammarSubtitle:
       'เลือกโหมดฝึกภาษาอังกฤษที่ต้องการ — ปลดล็อกครั้งเดียวใช้งานได้ถาวรตลอดไป',
     grammarFreeBadge: 'ฟรี',
@@ -895,7 +900,7 @@ export const translations = {
     grammarComingSoonTitle: 'รออัปเดตเนื้อหาเร็วๆ นี้',
     grammarComingSoonDesc: (name: string) =>
       `คุณปลดล็อกโหมด ${name} เรียบร้อยแล้ว ทีมงานกำลังเตรียมชุดข้อสอบและบทเรียนคุณภาพสูง พร้อมเปิดให้เล่นทันทีที่อัปเดต!`,
-    grammarBackToModes: 'กลับหน้าเลือกโหมด Grammar',
+    grammarBackToModes: 'กลับหน้าเลือกโหมด English',
     grammarNeedCurrencyHint: (gems: number, emeralds: number) =>
       `ต้องการ ${gems} 💎 และ ${emeralds} ❇️`,
   },
@@ -1653,9 +1658,11 @@ export const translations = {
     adminNoExpiry: 'Never expires',
     // Daily Routine Slot Lock & Progressive Unlocks
     habitSlotsBadge: (used: number, total: number) => `Slots ${used} / ${total}`,
+    habitSlotsBreakdown: (freeSlots: number, purchasedSlots: number) =>
+      `${freeSlots} free + ${purchasedSlots} unlocked`,
     habitSlotLockedTitle: 'Daily routine slots are full',
     habitSlotLockedDesc: (nextSlot: number, price: number) =>
-      `Unlock slot #${nextSlot} now for ${price.toLocaleString()} credits (+5 credits per extra slot, capped at 150 credits/slot).`,
+      `Unlock slot #${nextSlot} now for ${price.toLocaleString()} credits (scales from unlocked slots, +5 credits/slot, capped at 150 credits).`,
     habitBuySlotBtn: (nextSlot: number, price: number) =>
       `Unlock Slot #${nextSlot} (${price.toLocaleString()} 🪙)`,
     habitBuyExtraSlotShort: (nextSlot: number, price: number) =>
@@ -1664,6 +1671,9 @@ export const translations = {
     habitSlotBoughtToast: (newSlots: number, price: number) =>
       `Unlocked! You now have ${newSlots} daily routine slots (-${price.toLocaleString()} 🪙)`,
     habitSeed10Btn: 'Add 10 Free Starter Routines',
+    habitStarterPresetsTitle: '10 Free Starter Routines (separate from legacy routines):',
+    habitAddMissingStartersBtn: (count: number) =>
+      `+ Add Remaining Free Starter Routines (${count})`,
     habitClassicPresetsTitle: 'Classic quick-add routines:',
     // Emeralds (❇️) & Emerald Shop
     emeraldsUnit: 'emeralds',
@@ -1760,10 +1770,10 @@ export const translations = {
     questProgressUnitTimes: 'x',
     questProgressUnitDays: 'days',
     questProgressUnitMsgs: 'msgs',
-    // New Mini Game: Grammar
-    miniGameTabGrammarTitle: 'Grammar',
+    // Mini Game: English (5 Modes: Conversation, Grammar, Vocabulary, Spot the Error, Reading Passage)
+    miniGameTabGrammarTitle: 'English',
     miniGameTabGrammarDesc: '5 English modes • Permanent unlocks',
-    grammarTitle: 'Grammar Arena',
+    grammarTitle: 'English Arena',
     grammarSubtitle:
       'Pick your English practice mode — unlock once and keep permanently forever',
     grammarFreeBadge: 'Free',
@@ -1779,7 +1789,7 @@ export const translations = {
     grammarComingSoonTitle: 'Content Coming Soon',
     grammarComingSoonDesc: (name: string) =>
       `You have permanently unlocked ${name}. Our team is preparing curated exercises and exam sets — playable as soon as the next content update drops!`,
-    grammarBackToModes: 'Back to Grammar Modes',
+    grammarBackToModes: 'Back to English Modes',
     grammarNeedCurrencyHint: (gems: number, emeralds: number) =>
       `Requires ${gems} 💎 and ${emeralds} ❇️`,
   },

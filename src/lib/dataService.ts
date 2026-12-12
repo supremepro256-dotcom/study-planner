@@ -19,7 +19,7 @@ import { translateErrorMessage } from './authErrors'
 import {
   DEFAULT_FREE_DAILY_ROUTINES,
   FREE_DAILY_HABIT_SLOTS,
-  getDefaultFreeRoutineInputs,
+  computeLegacyHabitSlotMigration,
 } from './dailyRoutines'
 import {
   getLocalDateString,
@@ -73,6 +73,7 @@ interface LocalStoredUser {
   emerald_exchange_date?: string | null
   emerald_exchange_count?: number
   daily_habit_slots?: number
+  legacy_habit_quota_migrated?: boolean
   membership_tier?: MembershipTier
   membership_billing_cycle?: MembershipBillingCycle | null
   membership_expires_at?: string | null
@@ -629,6 +630,30 @@ export async function syncSupabaseProfile(user: User): Promise<{
   }
 }
 
+function applyLocalLegacyHabitQuota(user: LocalStoredUser): {
+  user: LocalStoredUser
+  changed: boolean
+} {
+  if (user.legacy_habit_quota_migrated) {
+    return { user, changed: false }
+  }
+  const allHabits = readJson<DailyHabit[]>(LOCAL_HABITS_KEY, [])
+  const userHabits = allHabits.filter((h) => h.user_id === user.id)
+  const migrated = computeLegacyHabitSlotMigration(
+    user.daily_habit_slots,
+    userHabits,
+    false,
+  )
+  return {
+    user: {
+      ...user,
+      daily_habit_slots: migrated.daily_habit_slots,
+      legacy_habit_quota_migrated: true,
+    },
+    changed: true,
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Auth API
 // ---------------------------------------------------------------------------
@@ -650,14 +675,15 @@ export async function getInitialSessionProfile(): Promise<AuthResult> {
   const idx = users.findIndex((u) => u.id === sessionUserId)
   if (idx === -1) return { profile: null }
 
-  const current = users[idx]
+  const legacyCheck = applyLocalLegacyHabitQuota(users[idx])
+  const current = legacyCheck.user
   const calc = calculateNextStreak(
     current.streak_count,
     current.longest_streak,
     current.last_login_date,
   )
 
-  if (calc.status !== 'same_day') {
+  if (calc.status !== 'same_day' || legacyCheck.changed) {
     users[idx] = {
       ...current,
       streak_count: calc.streak_count,
@@ -725,6 +751,7 @@ export async function signUpWithEmail(
     gems: 0,
     emeralds: 0,
     daily_habit_slots: FREE_DAILY_HABIT_SLOTS,
+    legacy_habit_quota_migrated: true,
     membership_tier: 'free',
     membership_billing_cycle: null,
     membership_expires_at: null,
@@ -772,30 +799,34 @@ export async function signInWithEmail(
     throw new Error('อีเมลหรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง')
   }
 
+  const legacyMigratedUser = applyLocalLegacyHabitQuota(users[idx]).user
   const calc = calculateNextStreak(
-    Math.max(users[idx].login_streak ?? 0, users[idx].streak_count),
-    users[idx].longest_streak,
-    users[idx].last_login_date,
+    Math.max(legacyMigratedUser.login_streak ?? 0, legacyMigratedUser.streak_count),
+    legacyMigratedUser.longest_streak,
+    legacyMigratedUser.last_login_date,
   )
 
   users[idx] = {
-    ...users[idx],
-    friend_code: users[idx].friend_code || generateLocalFriendCode(users[idx].id),
+    ...legacyMigratedUser,
+    friend_code:
+      legacyMigratedUser.friend_code || generateLocalFriendCode(legacyMigratedUser.id),
     streak_count: calc.streak_count,
     login_streak: calc.streak_count,
     longest_streak: calc.longest_streak,
     credits:
-      typeof users[idx].credits === 'number'
-        ? users[idx].credits
+      typeof legacyMigratedUser.credits === 'number'
+        ? legacyMigratedUser.credits
         : DEFAULT_USER_CREDITS,
-    gems: typeof users[idx].gems === 'number' ? users[idx].gems : 0,
-    emeralds: typeof users[idx].emeralds === 'number' ? users[idx].emeralds : 0,
+    gems: typeof legacyMigratedUser.gems === 'number' ? legacyMigratedUser.gems : 0,
+    emeralds:
+      typeof legacyMigratedUser.emeralds === 'number' ? legacyMigratedUser.emeralds : 0,
     daily_habit_slots: Math.max(
       FREE_DAILY_HABIT_SLOTS,
-      users[idx].daily_habit_slots ?? FREE_DAILY_HABIT_SLOTS,
+      legacyMigratedUser.daily_habit_slots ?? FREE_DAILY_HABIT_SLOTS,
     ),
+    legacy_habit_quota_migrated: true,
     unlocked_grammar_modes: normalizeUnlockedGrammarModes(
-      users[idx].unlocked_grammar_modes,
+      legacyMigratedUser.unlocked_grammar_modes,
     ),
     last_login_date: calc.last_login_date,
   }
@@ -846,6 +877,7 @@ export async function enterPreviewDemoAccount(): Promise<AuthResult> {
       gems: 25,
       emeralds: 6,
       daily_habit_slots: FREE_DAILY_HABIT_SLOTS,
+      legacy_habit_quota_migrated: true,
       membership_tier: 'free',
       membership_billing_cycle: null,
       membership_expires_at: null,
@@ -881,6 +913,12 @@ export async function enterPreviewDemoAccount(): Promise<AuthResult> {
     }
     if (!Array.isArray(demoUser.unlocked_grammar_modes)) {
       demoUser.unlocked_grammar_modes = ['conversation']
+      changed = true
+    }
+    const legacyCheck = applyLocalLegacyHabitQuota(demoUser)
+    if (legacyCheck.changed) {
+      demoUser.daily_habit_slots = legacyCheck.user.daily_habit_slots
+      demoUser.legacy_habit_quota_migrated = true
       changed = true
     }
     if (changed) writeJson(LOCAL_USERS_KEY, users)
@@ -1768,12 +1806,28 @@ export async function seedStarterDailyHabits(
   existingTitles: string[] = [],
   maxSlots: number = FREE_DAILY_HABIT_SLOTS,
 ): Promise<DailyHabit[]> {
-  const templates = getDefaultFreeRoutineInputs(lang)
-  const existingSet = new Set(existingTitles.map((t) => t.trim().toLowerCase()))
+  const existingSet = new Set(
+    existingTitles.flatMap((t) => {
+      const clean = t.trim().toLowerCase()
+      return [clean, clean.replace(/–/g, '-')]
+    }),
+  )
   const remainingSlots = Math.max(0, maxSlots - existingTitles.length)
-  const toCreate = templates
-    .filter((item) => !existingSet.has(item.title.trim().toLowerCase()))
+  const toCreate: HabitInput[] = DEFAULT_FREE_DAILY_ROUTINES.filter((item) => {
+    const th = item.titleTh.trim().toLowerCase()
+    const en = item.titleEn.trim().toLowerCase()
+    return (
+      !existingSet.has(th) &&
+      !existingSet.has(th.replace(/–/g, '-')) &&
+      !existingSet.has(en) &&
+      !existingSet.has(en.replace(/–/g, '-'))
+    )
+  })
     .slice(0, remainingSlots)
+    .map((item) => ({
+      title: lang === 'en' ? item.titleEn : item.titleTh,
+      icon: item.icon,
+    }))
 
   const created: DailyHabit[] = []
   for (const item of toCreate) {

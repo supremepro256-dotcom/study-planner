@@ -213,7 +213,7 @@ export function QuestsTabContent({
         className="rounded-2xl border border-neutral-200/80 dark:border-neutral-700/80 bg-white/80 dark:bg-neutral-900/70 p-4 space-y-3.5"
       >
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="flex items-start gap-2.5">
+          <div className="flex min-w-0 flex-1 items-start gap-2.5">
             <span
               className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
                 opts.accent === 'emerald'
@@ -227,20 +227,20 @@ export function QuestsTabContent({
                 <CalendarCheck2 className="h-4 w-4" />
               )}
             </span>
-            <div>
-              <h4 className="text-sm font-bold text-neutral-900 dark:text-neutral-100">
+            <div className="min-w-0 flex-1">
+              <h4 className="whitespace-normal break-words text-sm font-bold leading-snug text-neutral-900 dark:text-neutral-100">
                 {opts.title}
               </h4>
-              <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+              <p className="mt-0.5 whitespace-normal break-words text-[11px] leading-relaxed text-neutral-500 dark:text-neutral-400">
                 {opts.subtitle}
               </p>
             </div>
           </div>
 
           <span
-            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-bold ${badgeClass}`}
+            className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-bold ${badgeClass}`}
           >
-            <Sparkles className="h-3 w-3" />
+            <Sparkles className="h-3 w-3 shrink-0" />
             <span>{opts.rewardBadge}</span>
           </span>
         </div>
@@ -254,19 +254,20 @@ export function QuestsTabContent({
             return (
               <div
                 key={item.id}
-                className="rounded-xl bg-neutral-50/90 dark:bg-neutral-800/70 px-3 py-2.5 space-y-1.5"
+                id={`quest-item-${item.id}`}
+                className="rounded-xl bg-neutral-50/90 dark:bg-neutral-800/70 px-3 py-2.5 space-y-2"
               >
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <div className="flex items-center gap-1.5 min-w-0">
+                <div className="flex items-start justify-between gap-2.5 text-xs">
+                  <div className="flex min-w-0 flex-1 items-start gap-2">
                     <CheckCircle2
-                      className={`h-3.5 w-3.5 shrink-0 ${
+                      className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
                         done
                           ? 'text-emerald-500'
                           : 'text-neutral-300 dark:text-neutral-600'
                       }`}
                     />
                     <span
-                      className={`truncate font-medium ${
+                      className={`min-w-0 flex-1 whitespace-normal break-words leading-snug font-medium ${
                         done
                           ? 'text-emerald-700 dark:text-emerald-300'
                           : 'text-neutral-800 dark:text-neutral-200'
@@ -275,7 +276,7 @@ export function QuestsTabContent({
                       {item.label}
                     </span>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0 tabular-nums font-semibold">
+                  <div className="flex shrink-0 items-center gap-1.5 pt-0.5 tabular-nums font-semibold">
                     {item.extraHint && (
                       <span className="rounded-md bg-neutral-200/70 dark:bg-neutral-700/70 px-1.5 py-0.5 text-[10px] text-neutral-600 dark:text-neutral-300">
                         {item.extraHint}
@@ -308,7 +309,7 @@ export function QuestsTabContent({
           type="button"
           disabled={opts.isClaimed || !opts.isComplete || isClaiming}
           onClick={() => void handleClaim(opts.periodType)}
-          className={`w-full inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-semibold transition-all ${
+          className={`w-full inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-center text-xs sm:text-sm font-semibold whitespace-normal break-words transition-all ${
             opts.isClaimed
               ? 'bg-emerald-100/90 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 cursor-default'
               : opts.isComplete
@@ -317,13 +318,13 @@ export function QuestsTabContent({
           }`}
         >
           {isClaiming ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
           ) : opts.isClaimed ? (
-            <CheckCircle2 className="h-4 w-4" />
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
           ) : (
-            <Gift className="h-4 w-4" />
+            <Gift className="h-4 w-4 shrink-0" />
           )}
-          <span>
+          <span className="whitespace-normal break-words">
             {isClaiming
               ? t.questClaiming
               : opts.isClaimed
@@ -339,12 +340,12 @@ export function QuestsTabContent({
 
   return (
     <div id="quests-tab-content" className="space-y-4">
-      <div className="flex items-center justify-between gap-2 rounded-2xl bg-emerald-50/85 dark:bg-emerald-950/40 border border-emerald-200/70 dark:border-emerald-800/60 px-4 py-3">
-        <div>
-          <p className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
+      <div className="flex flex-wrap items-start justify-between gap-2 rounded-2xl bg-emerald-50/85 dark:bg-emerald-950/40 border border-emerald-200/70 dark:border-emerald-800/60 px-3.5 py-3 sm:px-4">
+        <div className="min-w-0 flex-1">
+          <p className="whitespace-normal break-words text-xs font-bold leading-snug text-emerald-900 dark:text-emerald-200">
             {t.questTitle}
           </p>
-          <p className="text-[11px] text-emerald-700/90 dark:text-emerald-300/90">
+          <p className="mt-0.5 whitespace-normal break-words text-[11px] leading-relaxed text-emerald-700/90 dark:text-emerald-300/90">
             {t.questSubtitle}
           </p>
         </div>

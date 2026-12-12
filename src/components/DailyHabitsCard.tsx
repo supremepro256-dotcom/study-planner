@@ -15,8 +15,11 @@ import {
 import { type FormEvent, useMemo, useState } from 'react'
 import { usePreferences } from '../context/preferencesStore'
 import {
+  FREE_DAILY_HABIT_SLOTS,
+  getAvailableStarterRoutineInputs,
   getEffectiveHabitSlots,
   getNextHabitSlotPrice,
+  getPurchasedHabitSlots,
 } from '../lib/dailyRoutines'
 import { getLastNDays, getLocalDateString } from '../lib/date'
 import type { DailyHabit, HabitInput, SurfaceMode, UserProfile } from '../types'
@@ -70,22 +73,33 @@ export function DailyHabitsCard({
 
   const recentDays = useMemo(() => getLastNDays(7, lang), [lang])
 
-  // Grandfathering: existing accounts with >10 habits keep ALL existing slots unlocked
+  // Legacy accounts keep all K pre-existing habits as purchased slots + 10 free starter slots
   const effectiveSlots = getEffectiveHabitSlots(
     profile.daily_habit_slots,
     habits.length,
   )
+  const purchasedSlots = getPurchasedHabitSlots(effectiveSlots)
+  const remainingSlots = Math.max(0, effectiveSlots - habits.length)
   const isAtSlotLimit = habits.length >= effectiveSlots
   const nextSlotNumber = effectiveSlots + 1
   const nextSlotPrice = getNextHabitSlotPrice(effectiveSlots)
   const canAffordNextSlot = profile.credits >= nextSlotPrice
 
+  const availableStarterRoutines = useMemo(
+    () => getAvailableStarterRoutineInputs(habits, lang),
+    [habits, lang],
+  )
+
   const availableClassicPresets = useMemo(() => {
     const existingSet = new Set(habits.map((h) => h.title.trim().toLowerCase()))
-    return t.habitsPresetsList.filter(
-      (preset) => !existingSet.has(preset.title.trim().toLowerCase()),
+    const starterSet = new Set(
+      availableStarterRoutines.map((s) => s.title.trim().toLowerCase()),
     )
-  }, [habits, t.habitsPresetsList])
+    return t.habitsPresetsList.filter((preset) => {
+      const key = preset.title.trim().toLowerCase()
+      return !existingSet.has(key) && !starterSet.has(key)
+    })
+  }, [habits, availableStarterRoutines, t.habitsPresetsList])
 
   const completedCount = useMemo(
     () =>
@@ -109,7 +123,7 @@ export function DailyHabitsCard({
     }
   }
 
-  const handleQuickPreset = async (preset: { title: string; icon: string }) => {
+  const handleQuickPreset = async (preset: HabitInput) => {
     if (isSubmitting || isAtSlotLimit) return
     setIsSubmitting(true)
     try {
@@ -165,6 +179,14 @@ export function DailyHabitsCard({
             >
               {t.habitSlotsBadge(habits.length, effectiveSlots)}
             </span>
+            {purchasedSlots > 0 && (
+              <span
+                id="habits-slots-breakdown"
+                className="rounded-full border border-emerald-400/40 bg-emerald-50/85 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:border-emerald-400/30 dark:bg-emerald-500/15 dark:text-emerald-200 tabular-nums"
+              >
+                {t.habitSlotsBreakdown(FREE_DAILY_HABIT_SLOTS, purchasedSlots)}
+              </span>
+            )}
           </div>
           <p className="mt-0.5 text-xs text-[#4b5258] dark:text-neutral-300">
             {t.habitsSubtitle}
@@ -380,6 +402,53 @@ export function DailyHabitsCard({
             </button>
           </div>
         </form>
+      )}
+
+      {/* 10 Free Starter Routines Quick-Add Strip (separate from legacy routines) */}
+      {!isAtSlotLimit && habits.length > 0 && availableStarterRoutines.length > 0 && (
+        <div
+          id="habits-starter-routines-strip"
+          className="mt-3 rounded-xl border border-emerald-400/35 bg-emerald-50/70 p-3 dark:border-emerald-500/25 dark:bg-emerald-950/25"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold text-emerald-900 dark:text-emerald-200">
+              {t.habitStarterPresetsTitle}
+            </span>
+            <button
+              id="habits-add-missing-starters-btn"
+              type="button"
+              disabled={isSeeding || isSubmitting}
+              onClick={() => void handleSeed()}
+              className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50 dark:bg-emerald-500 dark:hover:bg-emerald-400 cursor-pointer tabular-nums"
+            >
+              {isSeeding ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Sparkles className="h-3 w-3" />
+              )}
+              <span>
+                {isSeeding
+                  ? t.seedingTasks
+                  : t.habitAddMissingStartersBtn(
+                      Math.min(availableStarterRoutines.length, remainingSlots),
+                    )}
+              </span>
+            </button>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            {availableStarterRoutines.map((starter) => (
+              <button
+                key={starter.title}
+                type="button"
+                disabled={isSubmitting || isSeeding}
+                onClick={() => void handleQuickPreset(starter)}
+                className="rounded-full border border-emerald-500/25 bg-white/85 px-2.5 py-0.5 text-[11px] font-medium text-emerald-900 transition hover:border-emerald-500/60 hover:bg-white disabled:opacity-50 dark:border-emerald-400/25 dark:bg-white/[0.08] dark:text-emerald-100 dark:hover:border-emerald-400/55 dark:hover:bg-white/[0.14] cursor-pointer"
+              >
+                + {starter.title}
+              </button>
+            ))}
+          </div>
+        </div>
       )}
 
       {/* Preserved Classic Quick-Add Presets (usable whenever slots are available!) */}
