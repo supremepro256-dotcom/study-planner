@@ -1,5 +1,8 @@
 import type {
   AdminUserSummary,
+  GrammarModeId,
+  MembershipBillingCycle,
+  MembershipTier,
   ProfileEconomySnapshot,
   RedeemCodeRecord,
   UserProfile,
@@ -11,12 +14,27 @@ import {
   normalizeAchievementIds,
 } from './achievements'
 import { translateErrorMessage } from './authErrors'
+import {
+  FREE_DAILY_HABIT_SLOTS,
+  getEffectiveHabitSlots,
+  getNextHabitSlotPrice,
+} from './dailyRoutines'
 import { adjustBotMatchCredits, DEFAULT_USER_CREDITS } from './dataService'
 import { getLocalDateString } from './date'
+import { normalizeUnlockedGrammarModes } from './grammarService'
+import {
+  getEffectiveMembershipTier,
+  getMembershipPriceGems,
+  normalizeBillingCycle,
+  normalizeMembershipTier,
+} from './membership'
 import { isSupabaseConfigured, supabase } from './supabase'
 
 export const CREDITS_PER_GEM = 100
 export const MAX_DAILY_GEM_EXCHANGE = 10
+export const EMERALD_CREDIT_COST = 120
+export const EMERALD_GEM_COST = 2
+export const MAX_DAILY_EMERALD_EXCHANGE = 5
 export const XO_5X_DAILY_FREE_LIMIT = 10
 export const XO_10X_DAILY_FREE_LIMIT = 5
 export const XO_5X_PACK_GEM_COST = 1
@@ -41,8 +59,17 @@ interface LocalPreviewUser {
   study_progress?: number
   credits?: number
   gems?: number
+  emeralds?: number
   gem_exchange_date?: string | null
   gem_exchange_count?: number
+  emerald_exchange_date?: string | null
+  emerald_exchange_count?: number
+  daily_habit_slots?: number
+  membership_tier?: MembershipTier
+  membership_billing_cycle?: MembershipBillingCycle | null
+  membership_expires_at?: string | null
+  membership_auto_renew?: boolean
+  unlocked_grammar_modes?: GrammarModeId[]
   xo_quota_date?: string | null
   xo_5x_free_used?: number
   xo_10x_free_used?: number
@@ -62,6 +89,7 @@ interface LocalRedeemHistoryEntry {
   code: string
   reward_credits: number
   reward_gems: number
+  reward_emeralds: number
   redeemed_at: string
 }
 
@@ -95,6 +123,19 @@ export function getDailyGemExchangeStatus(
     used,
     remaining: Math.max(0, MAX_DAILY_GEM_EXCHANGE - used),
     limit: MAX_DAILY_GEM_EXCHANGE,
+  }
+}
+
+export function getDailyEmeraldExchangeStatus(
+  profile: Pick<UserProfile, 'emerald_exchange_date' | 'emerald_exchange_count'>,
+  todayStr: string = getLocalDateString(),
+): { used: number; remaining: number; limit: number } {
+  const isToday = profile.emerald_exchange_date === todayStr
+  const used = isToday ? Math.max(0, profile.emerald_exchange_count ?? 0) : 0
+  return {
+    used,
+    remaining: Math.max(0, MAX_DAILY_EMERALD_EXCHANGE - used),
+    limit: MAX_DAILY_EMERALD_EXCHANGE,
   }
 }
 
@@ -160,15 +201,23 @@ export function getXoQuotaStatus(
 function mapEconomyError(message: string): Error {
   if (/INSUFFICIENT_CREDITS/i.test(message)) return new Error('INSUFFICIENT_CREDITS')
   if (/INSUFFICIENT_GEMS/i.test(message)) return new Error('INSUFFICIENT_GEMS')
+  if (/INSUFFICIENT_EMERALDS/i.test(message)) {
+    return new Error('INSUFFICIENT_EMERALDS')
+  }
   if (/DAILY_GEM_LIMIT_REACHED/i.test(message)) {
     return new Error('DAILY_GEM_LIMIT_REACHED')
+  }
+  if (/DAILY_EMERALD_LIMIT_REACHED/i.test(message)) {
+    return new Error('DAILY_EMERALD_LIMIT_REACHED')
   }
   if (/XO_QUOTA_EXHAUSTED/i.test(message)) return new Error('XO_QUOTA_EXHAUSTED')
   if (/REDEEM_CODE_EMPTY/i.test(message)) return new Error('REDEEM_CODE_EMPTY')
   if (/REDEEM_CODE_NOT_FOUND/i.test(message)) {
     return new Error('REDEEM_CODE_NOT_FOUND')
   }
-  if (/REDEEM_CODE_EXPIRED/i.test(message)) return new Error('REDEEM_CODE_EXPIRED')
+  if (/REDEEM_CODE_EXPIRED/i.test(message)) {
+    return new Error('REDEEM_CODE_EXPIRED')
+  }
   if (/REDEEM_CODE_MAX_USES/i.test(message)) {
     return new Error('REDEEM_CODE_MAX_USES')
   }
@@ -181,7 +230,11 @@ function mapEconomyError(message: string): Error {
   if (/duplicate key value.*redeem_codes_code_key/i.test(message)) {
     return new Error('REDEEM_CODE_DUPLICATE')
   }
-  if (/Could not find the function|redeem_codes|gem_exchange/i.test(message)) {
+  if (
+    /Could not find the function|redeem_codes|gem_exchange|emerald_exchange|daily_habit_slots|membership_tier/i.test(
+      message,
+    )
+  ) {
     return new Error('ECONOMY_SCHEMA_NOT_READY')
   }
   return new Error(translateErrorMessage(message))
@@ -194,16 +247,41 @@ function toSnapshotFromLocalUser(
   const credits =
     user && typeof user.credits === 'number' ? user.credits : DEFAULT_USER_CREDITS
   const gems = user && typeof user.gems === 'number' ? user.gems : 0
+  const emeralds = user && typeof user.emeralds === 'number' ? user.emeralds : 0
   const streak = Math.max(
     user?.login_streak ?? 1,
     user?.streak_count ?? 1,
     user?.longest_streak ?? 1,
   )
+  const rawTier = normalizeMembershipTier(user?.membership_tier)
+  const rawExpires = user?.membership_expires_at ?? null
+  const activeTier = getEffectiveMembershipTier({
+    membership_tier: rawTier,
+    membership_expires_at: rawExpires,
+  })
   return {
     credits,
     gems,
+    emeralds,
     gem_exchange_date: user?.gem_exchange_date ?? null,
     gem_exchange_count: user?.gem_exchange_count ?? 0,
+    emerald_exchange_date: user?.emerald_exchange_date ?? null,
+    emerald_exchange_count: user?.emerald_exchange_count ?? 0,
+    daily_habit_slots: Math.max(
+      FREE_DAILY_HABIT_SLOTS,
+      user?.daily_habit_slots ?? FREE_DAILY_HABIT_SLOTS,
+    ),
+    membership_tier: activeTier,
+    membership_billing_cycle:
+      activeTier === 'free'
+        ? null
+        : normalizeBillingCycle(user?.membership_billing_cycle),
+    membership_expires_at: activeTier === 'free' ? null : rawExpires,
+    membership_auto_renew:
+      activeTier === 'free' ? false : Boolean(user?.membership_auto_renew),
+    unlocked_grammar_modes: normalizeUnlockedGrammarModes(
+      user?.unlocked_grammar_modes,
+    ),
     xo_quota_date: user?.xo_quota_date ?? null,
     xo_5x_free_used: user?.xo_5x_free_used ?? 0,
     xo_10x_free_used: user?.xo_10x_free_used ?? 0,
@@ -228,7 +306,7 @@ export async function fetchProfileEconomy(
     const { data, error } = await supabase
       .from('profiles')
       .select(
-        'credits, gems, gem_exchange_date, gem_exchange_count, xo_quota_date, xo_5x_free_used, xo_10x_free_used, xo_5x_bonus_quota, xo_10x_bonus_quota, last_daily_credit_date, unlocked_achievements, login_streak, streak_count, longest_streak, is_admin',
+        'credits, gems, emeralds, gem_exchange_date, gem_exchange_count, emerald_exchange_date, emerald_exchange_count, daily_habit_slots, membership_tier, membership_billing_cycle, membership_expires_at, membership_auto_renew, unlocked_grammar_modes, xo_quota_date, xo_5x_free_used, xo_10x_free_used, xo_5x_bonus_quota, xo_10x_bonus_quota, last_daily_credit_date, unlocked_achievements, login_streak, streak_count, longest_streak, is_admin',
       )
       .eq('id', userId)
       .maybeSingle()
@@ -237,6 +315,7 @@ export async function fetchProfileEconomy(
       const credits =
         typeof data.credits === 'number' ? data.credits : DEFAULT_USER_CREDITS
       const gems = typeof data.gems === 'number' ? data.gems : 0
+      const emeralds = typeof data.emeralds === 'number' ? data.emeralds : 0
       const streak = Math.max(
         typeof data.login_streak === 'number' ? data.login_streak : 1,
         typeof data.streak_count === 'number' ? data.streak_count : 1,
@@ -251,9 +330,20 @@ export async function fetchProfileEconomy(
         normalizeAchievementIds(data.unlocked_achievements),
         bestStreak,
       )
+      const rawTier = normalizeMembershipTier(data.membership_tier)
+      const rawExpires =
+        typeof data.membership_expires_at === 'string'
+          ? data.membership_expires_at
+          : null
+      const activeTier = getEffectiveMembershipTier({
+        membership_tier: rawTier,
+        membership_expires_at: rawExpires,
+      })
+
       return {
         credits,
         gems,
+        emeralds,
         gem_exchange_date:
           typeof data.gem_exchange_date === 'string'
             ? data.gem_exchange_date
@@ -262,6 +352,31 @@ export async function fetchProfileEconomy(
           typeof data.gem_exchange_count === 'number'
             ? data.gem_exchange_count
             : 0,
+        emerald_exchange_date:
+          typeof data.emerald_exchange_date === 'string'
+            ? data.emerald_exchange_date
+            : null,
+        emerald_exchange_count:
+          typeof data.emerald_exchange_count === 'number'
+            ? data.emerald_exchange_count
+            : 0,
+        daily_habit_slots: Math.max(
+          FREE_DAILY_HABIT_SLOTS,
+          typeof data.daily_habit_slots === 'number'
+            ? data.daily_habit_slots
+            : FREE_DAILY_HABIT_SLOTS,
+        ),
+        membership_tier: activeTier,
+        membership_billing_cycle:
+          activeTier === 'free'
+            ? null
+            : normalizeBillingCycle(data.membership_billing_cycle),
+        membership_expires_at: activeTier === 'free' ? null : rawExpires,
+        membership_auto_renew:
+          activeTier === 'free' ? false : Boolean(data.membership_auto_renew),
+        unlocked_grammar_modes: normalizeUnlockedGrammarModes(
+          data.unlocked_grammar_modes,
+        ),
         xo_quota_date:
           typeof data.xo_quota_date === 'string' ? data.xo_quota_date : null,
         xo_5x_free_used:
@@ -289,7 +404,9 @@ export async function fetchProfileEconomy(
     // Fallback when new columns haven't been migrated yet
     const basic = await supabase
       .from('profiles')
-      .select('credits, last_daily_credit_date, unlocked_achievements, streak_count, longest_streak')
+      .select(
+        'credits, gems, gem_exchange_date, gem_exchange_count, xo_quota_date, xo_5x_free_used, xo_10x_free_used, xo_5x_bonus_quota, xo_10x_bonus_quota, last_daily_credit_date, unlocked_achievements, streak_count, longest_streak, is_admin',
+      )
       .eq('id', userId)
       .maybeSingle()
 
@@ -297,6 +414,10 @@ export async function fetchProfileEconomy(
       !basic.error && basic.data && typeof basic.data.credits === 'number'
         ? basic.data.credits
         : DEFAULT_USER_CREDITS
+    const gems =
+      !basic.error && basic.data && typeof basic.data.gems === 'number'
+        ? basic.data.gems
+        : 0
     const streak =
       !basic.error && basic.data && typeof basic.data.streak_count === 'number'
         ? basic.data.streak_count
@@ -309,14 +430,44 @@ export async function fetchProfileEconomy(
     )
     return {
       credits,
-      gems: 0,
-      gem_exchange_date: null,
-      gem_exchange_count: 0,
-      xo_quota_date: null,
-      xo_5x_free_used: 0,
-      xo_10x_free_used: 0,
-      xo_5x_bonus_quota: 0,
-      xo_10x_bonus_quota: 0,
+      gems,
+      emeralds: 0,
+      gem_exchange_date:
+        !basic.error && typeof basic.data?.gem_exchange_date === 'string'
+          ? basic.data.gem_exchange_date
+          : null,
+      gem_exchange_count:
+        !basic.error && typeof basic.data?.gem_exchange_count === 'number'
+          ? basic.data.gem_exchange_count
+          : 0,
+      emerald_exchange_date: null,
+      emerald_exchange_count: 0,
+      daily_habit_slots: FREE_DAILY_HABIT_SLOTS,
+      membership_tier: 'free',
+      membership_billing_cycle: null,
+      membership_expires_at: null,
+      membership_auto_renew: false,
+      unlocked_grammar_modes: ['conversation'],
+      xo_quota_date:
+        !basic.error && typeof basic.data?.xo_quota_date === 'string'
+          ? basic.data.xo_quota_date
+          : null,
+      xo_5x_free_used:
+        !basic.error && typeof basic.data?.xo_5x_free_used === 'number'
+          ? basic.data.xo_5x_free_used
+          : 0,
+      xo_10x_free_used:
+        !basic.error && typeof basic.data?.xo_10x_free_used === 'number'
+          ? basic.data.xo_10x_free_used
+          : 0,
+      xo_5x_bonus_quota:
+        !basic.error && typeof basic.data?.xo_5x_bonus_quota === 'number'
+          ? basic.data.xo_5x_bonus_quota
+          : 0,
+      xo_10x_bonus_quota:
+        !basic.error && typeof basic.data?.xo_10x_bonus_quota === 'number'
+          ? basic.data.xo_10x_bonus_quota
+          : 0,
       last_daily_credit_date:
         !basic.error &&
         basic.data &&
@@ -330,7 +481,7 @@ export async function fetchProfileEconomy(
         bestStreak,
       ),
       login_streak: streak,
-      is_admin: false,
+      is_admin: Boolean(basic.data?.is_admin),
     }
   }
 
@@ -391,6 +542,275 @@ export async function exchangeCreditsForGems(
   }
   writeJson(LOCAL_USERS_KEY, users)
   return toSnapshotFromLocalUser(users[idx], userId)
+}
+
+/**
+ * Exchange 120 Credits + 2 Gems -> 1 Emerald (max 5 times/day, resets daily)
+ */
+export async function exchangeForEmeralds(
+  userId: string,
+  emeraldCount: number,
+): Promise<ProfileEconomySnapshot> {
+  const safeCount = Math.floor(emeraldCount)
+  if (
+    !Number.isFinite(safeCount) ||
+    safeCount < 1 ||
+    safeCount > MAX_DAILY_EMERALD_EXCHANGE
+  ) {
+    throw new Error('INVALID_EMERALD_COUNT')
+  }
+  const today = getLocalDateString()
+
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.rpc('shop_exchange_for_emeralds', {
+      p_emerald_count: safeCount,
+      p_local_date: today,
+    })
+    if (error || !data) {
+      throw mapEconomyError(error?.message ?? 'ไม่สามารถแลกอัญมณีได้')
+    }
+    return fetchProfileEconomy(userId)
+  }
+
+  // Local Preview Mode
+  const users = readJson<LocalPreviewUser[]>(LOCAL_USERS_KEY, [])
+  const idx = users.findIndex((u) => u.id === userId)
+  if (idx === -1) throw new Error('PROFILE_NOT_FOUND')
+
+  const user = users[idx]
+  const currentCredits =
+    typeof user.credits === 'number' ? user.credits : DEFAULT_USER_CREDITS
+  const currentGems = typeof user.gems === 'number' ? user.gems : 0
+  const currentEmeralds = typeof user.emeralds === 'number' ? user.emeralds : 0
+  const usedToday =
+    user.emerald_exchange_date === today ? (user.emerald_exchange_count ?? 0) : 0
+
+  if (usedToday + safeCount > MAX_DAILY_EMERALD_EXCHANGE) {
+    throw new Error('DAILY_EMERALD_LIMIT_REACHED')
+  }
+
+  const creditCost = safeCount * EMERALD_CREDIT_COST
+  const gemCost = safeCount * EMERALD_GEM_COST
+  if (currentCredits < creditCost) throw new Error('INSUFFICIENT_CREDITS')
+  if (currentGems < gemCost) throw new Error('INSUFFICIENT_GEMS')
+
+  users[idx] = {
+    ...user,
+    credits: currentCredits - creditCost,
+    gems: currentGems - gemCost,
+    emeralds: currentEmeralds + safeCount,
+    emerald_exchange_date: today,
+    emerald_exchange_count: usedToday + safeCount,
+  }
+  writeJson(LOCAL_USERS_KEY, users)
+  return toSnapshotFromLocalUser(users[idx], userId)
+}
+
+/**
+ * Unlock 1 additional Daily Habit slot (Slot 11 = 55 credits, +5/slot, capped at 150 credits).
+ * Respects grandfathering for existing accounts with >10 habits!
+ */
+export async function buyDailyHabitSlot(
+  userId: string,
+  existingHabitCount: number,
+): Promise<{
+  credits: number
+  daily_habit_slots: number
+  pricePaid: number
+}> {
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.rpc('shop_buy_daily_habit_slot')
+    if (error || !data) {
+      throw mapEconomyError(error?.message ?? 'ไม่สามารถซื้อช่องกิจวัตรเพิ่มได้')
+    }
+    const row = data as Record<string, unknown>
+    return {
+      credits: Number(row.credits ?? 0),
+      daily_habit_slots: Number(row.daily_habit_slots ?? FREE_DAILY_HABIT_SLOTS + 1),
+      pricePaid: Number(row.price_paid ?? 55),
+    }
+  }
+
+  // Local Preview Mode
+  const users = readJson<LocalPreviewUser[]>(LOCAL_USERS_KEY, [])
+  const idx = users.findIndex((u) => u.id === userId)
+  if (idx === -1) throw new Error('PROFILE_NOT_FOUND')
+
+  const user = users[idx]
+  const currentCredits =
+    typeof user.credits === 'number' ? user.credits : DEFAULT_USER_CREDITS
+  const effectiveSlots = getEffectiveHabitSlots(
+    user.daily_habit_slots,
+    existingHabitCount,
+  )
+  const price = getNextHabitSlotPrice(effectiveSlots)
+  if (currentCredits < price) {
+    throw new Error('INSUFFICIENT_CREDITS')
+  }
+
+  const nextCredits = currentCredits - price
+  const nextSlots = effectiveSlots + 1
+  users[idx] = {
+    ...user,
+    credits: nextCredits,
+    daily_habit_slots: nextSlots,
+  }
+  writeJson(LOCAL_USERS_KEY, users)
+
+  return {
+    credits: nextCredits,
+    daily_habit_slots: nextSlots,
+    pricePaid: price,
+  }
+}
+
+/**
+ * Subscribe / extend Study Plus or Study Pro (Daily or Weekly, One-Time or Auto-Renew)
+ */
+export async function subscribeMembership(
+  userId: string,
+  tier: 'plus' | 'pro',
+  billingCycle: MembershipBillingCycle,
+  autoRenew: boolean,
+): Promise<ProfileEconomySnapshot> {
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.rpc('subscribe_membership', {
+      p_tier: tier,
+      p_billing_cycle: billingCycle,
+      p_auto_renew: autoRenew,
+    })
+    if (error || !data) {
+      throw mapEconomyError(error?.message ?? 'ไม่สามารถสมัครสมาชิกได้')
+    }
+    return fetchProfileEconomy(userId)
+  }
+
+  // Local Preview Mode
+  const users = readJson<LocalPreviewUser[]>(LOCAL_USERS_KEY, [])
+  const idx = users.findIndex((u) => u.id === userId)
+  if (idx === -1) throw new Error('PROFILE_NOT_FOUND')
+
+  const user = users[idx]
+  const currentGems = typeof user.gems === 'number' ? user.gems : 0
+  const gemCost = getMembershipPriceGems(tier, billingCycle)
+  if (currentGems < gemCost) {
+    throw new Error('INSUFFICIENT_GEMS')
+  }
+
+  const durationMs =
+    (billingCycle === 'weekly' ? 7 : 1) * 24 * 60 * 60 * 1000
+  const nowMs = Date.now()
+  const curExpMs = user.membership_expires_at
+    ? Date.parse(user.membership_expires_at)
+    : NaN
+  const baseMs =
+    user.membership_tier === tier && !Number.isNaN(curExpMs) && curExpMs > nowMs
+      ? curExpMs
+      : nowMs
+  const nextExpires = new Date(baseMs + durationMs).toISOString()
+
+  users[idx] = {
+    ...user,
+    gems: currentGems - gemCost,
+    membership_tier: tier,
+    membership_billing_cycle: billingCycle,
+    membership_expires_at: nextExpires,
+    membership_auto_renew: autoRenew,
+  }
+  writeJson(LOCAL_USERS_KEY, users)
+  return toSnapshotFromLocalUser(users[idx], userId)
+}
+
+/**
+ * Cancels Auto-Renew cleanly while keeping current paid membership active until expiry
+ */
+export async function cancelMembershipAutoRenew(
+  userId: string,
+): Promise<ProfileEconomySnapshot> {
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.rpc('cancel_membership_auto_renew')
+    if (error || !data) {
+      throw mapEconomyError(error?.message ?? 'ไม่สามารถยกเลิกการต่ออายุอัตโนมัติได้')
+    }
+    return fetchProfileEconomy(userId)
+  }
+
+  // Local Preview Mode
+  const users = readJson<LocalPreviewUser[]>(LOCAL_USERS_KEY, [])
+  const idx = users.findIndex((u) => u.id === userId)
+  if (idx === -1) throw new Error('PROFILE_NOT_FOUND')
+
+  users[idx] = {
+    ...users[idx],
+    membership_auto_renew: false,
+  }
+  writeJson(LOCAL_USERS_KEY, users)
+  return toSnapshotFromLocalUser(users[idx], userId)
+}
+
+/**
+ * Checks & executes auto-renewal on session start if an auto-renewing membership just expired
+ */
+export async function processMembershipRenewal(
+  userId: string,
+): Promise<Partial<ProfileEconomySnapshot> | null> {
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.rpc('process_membership_renewal')
+    if (error || !data) return null
+    const row = data as Record<string, unknown>
+    return {
+      gems: typeof row.gems === 'number' ? row.gems : undefined,
+      membership_tier: normalizeMembershipTier(row.membership_tier),
+      membership_billing_cycle: normalizeBillingCycle(
+        row.membership_billing_cycle,
+      ),
+      membership_expires_at:
+        typeof row.membership_expires_at === 'string'
+          ? row.membership_expires_at
+          : null,
+      membership_auto_renew: Boolean(row.membership_auto_renew),
+    }
+  }
+
+  // Local Preview Mode
+  const users = readJson<LocalPreviewUser[]>(LOCAL_USERS_KEY, [])
+  const idx = users.findIndex((u) => u.id === userId)
+  if (idx === -1) return null
+  const user = users[idx]
+  const rawTier = normalizeMembershipTier(user.membership_tier)
+  const expMs = user.membership_expires_at
+    ? Date.parse(user.membership_expires_at)
+    : NaN
+
+  if (rawTier !== 'free' && (Number.isNaN(expMs) || expMs <= Date.now())) {
+    const cycle = normalizeBillingCycle(user.membership_billing_cycle)
+    if (user.membership_auto_renew && cycle) {
+      const cost = getMembershipPriceGems(rawTier, cycle)
+      const currentGems = typeof user.gems === 'number' ? user.gems : 0
+      if (currentGems >= cost) {
+        const durMs = (cycle === 'weekly' ? 7 : 1) * 24 * 60 * 60 * 1000
+        const nextExpires = new Date(Date.now() + durMs).toISOString()
+        users[idx] = {
+          ...user,
+          gems: currentGems - cost,
+          membership_expires_at: nextExpires,
+        }
+        writeJson(LOCAL_USERS_KEY, users)
+        return toSnapshotFromLocalUser(users[idx], userId)
+      }
+    }
+    users[idx] = {
+      ...user,
+      membership_tier: 'free',
+      membership_billing_cycle: null,
+      membership_expires_at: null,
+      membership_auto_renew: false,
+    }
+    writeJson(LOCAL_USERS_KEY, users)
+    return toSnapshotFromLocalUser(users[idx], userId)
+  }
+
+  return null
 }
 
 export async function buyXoQuotaPack(
@@ -524,8 +944,10 @@ export interface RedeemResult {
   code: string
   rewardCredits: number
   rewardGems: number
+  rewardEmeralds: number
   credits: number
   gems: number
+  emeralds: number
   unlockedAchievements: AchievementId[]
 }
 
@@ -549,13 +971,16 @@ export async function redeemPromoCode(
       code?: unknown
       reward_credits?: unknown
       reward_gems?: unknown
+      reward_emeralds?: unknown
       credits?: unknown
       gems?: unknown
+      emeralds?: unknown
       unlocked_achievements?: unknown
     }
     const credits =
       typeof row.credits === 'number' ? row.credits : DEFAULT_USER_CREDITS
     const gems = typeof row.gems === 'number' ? row.gems : 0
+    const emeralds = typeof row.emeralds === 'number' ? row.emeralds : 0
     const unlocked = mergePermanentAchievements(
       userId,
       credits,
@@ -565,8 +990,10 @@ export async function redeemPromoCode(
       code: String(row.code ?? cleanCode),
       rewardCredits: Number(row.reward_credits ?? 0),
       rewardGems: Number(row.reward_gems ?? 0),
+      rewardEmeralds: Number(row.reward_emeralds ?? 0),
       credits,
       gems,
+      emeralds,
       unlockedAchievements: unlocked,
     }
   }
@@ -599,10 +1026,15 @@ export async function redeemPromoCode(
   if (uIdx === -1) throw new Error('PROFILE_NOT_FOUND')
 
   const user = users[uIdx]
+  const rewardCredits = codeRow.reward_credits ?? 0
+  const rewardGems = codeRow.reward_gems ?? 0
+  const rewardEmeralds = codeRow.reward_emeralds ?? 0
   const nextCredits =
     (typeof user.credits === 'number' ? user.credits : DEFAULT_USER_CREDITS) +
-    codeRow.reward_credits
-  const nextGems = (typeof user.gems === 'number' ? user.gems : 0) + codeRow.reward_gems
+    rewardCredits
+  const nextGems = (typeof user.gems === 'number' ? user.gems : 0) + rewardGems
+  const nextEmeralds =
+    (typeof user.emeralds === 'number' ? user.emeralds : 0) + rewardEmeralds
   const streak = Math.max(user.login_streak ?? 1, user.streak_count ?? 1)
   const unlocked = mergePermanentAchievements(
     userId,
@@ -615,6 +1047,7 @@ export async function redeemPromoCode(
     ...user,
     credits: nextCredits,
     gems: nextGems,
+    emeralds: nextEmeralds,
     unlocked_achievements: unlocked,
   }
   codes[codeIdx] = {
@@ -626,8 +1059,9 @@ export async function redeemPromoCode(
     code_id: codeRow.id,
     user_id: userId,
     code: codeRow.code,
-    reward_credits: codeRow.reward_credits,
-    reward_gems: codeRow.reward_gems,
+    reward_credits: rewardCredits,
+    reward_gems: rewardGems,
+    reward_emeralds: rewardEmeralds,
     redeemed_at: new Date().toISOString(),
   })
 
@@ -637,10 +1071,12 @@ export async function redeemPromoCode(
 
   return {
     code: codeRow.code,
-    rewardCredits: codeRow.reward_credits,
-    rewardGems: codeRow.reward_gems,
+    rewardCredits,
+    rewardGems,
+    rewardEmeralds,
     credits: nextCredits,
     gems: nextGems,
+    emeralds: nextEmeralds,
     unlockedAchievements: unlocked,
   }
 }
@@ -668,6 +1104,8 @@ export async function adminSearchUsers(
       friend_code: String(row.friend_code ?? ''),
       credits: Number(row.credits ?? 0),
       gems: Number(row.gems ?? 0),
+      emeralds: Number(row.emeralds ?? 0),
+      membership_tier: normalizeMembershipTier(row.membership_tier),
       login_streak: Number(row.login_streak ?? 1),
       is_admin: Boolean(row.is_admin),
       created_at: (row.created_at as string | null) ?? null,
@@ -693,6 +1131,11 @@ export async function adminSearchUsers(
       friend_code: u.friend_code ?? '',
       credits: typeof u.credits === 'number' ? u.credits : DEFAULT_USER_CREDITS,
       gems: typeof u.gems === 'number' ? u.gems : 0,
+      emeralds: typeof u.emeralds === 'number' ? u.emeralds : 0,
+      membership_tier: getEffectiveMembershipTier({
+        membership_tier: normalizeMembershipTier(u.membership_tier),
+        membership_expires_at: u.membership_expires_at ?? null,
+      }),
       login_streak: Math.max(u.login_streak ?? 1, u.streak_count ?? 1),
       is_admin: Boolean(u.is_admin),
       created_at: u.created_at ?? null,
@@ -703,34 +1146,52 @@ export async function adminAdjustUserCurrency(
   targetUserId: string,
   creditsDelta: number,
   gemsDelta: number,
+  emeraldsDelta = 0,
 ): Promise<{
   id: string
   credits: number
   gems: number
+  emeralds: number
   unlockedAchievements: AchievementId[]
 }> {
   const cDelta = Math.trunc(creditsDelta)
   const gDelta = Math.trunc(gemsDelta)
+  const eDelta = Math.trunc(emeraldsDelta)
 
   if (isSupabaseConfigured && supabase) {
-    const { data, error } = await supabase.rpc('admin_adjust_user_currency', {
+    let { data, error } = await supabase.rpc('admin_adjust_user_currency', {
       p_target_user_id: targetUserId,
       p_credits_delta: cDelta,
       p_gems_delta: gDelta,
+      p_emeralds_delta: eDelta,
     })
+
+    // Backward-compatible fallback if old 3-arg RPC is still deployed
+    if (error && /Could not find the function/i.test(error.message) && eDelta === 0) {
+      const legacy = await supabase.rpc('admin_adjust_user_currency', {
+        p_target_user_id: targetUserId,
+        p_credits_delta: cDelta,
+        p_gems_delta: gDelta,
+      })
+      data = legacy.data
+      error = legacy.error
+    }
+
     if (error || !data) {
-      throw mapEconomyError(error?.message ?? 'ไม่สามารถปรับเครดิต/เพชรได้')
+      throw mapEconomyError(error?.message ?? 'ไม่สามารถปรับยอดสกุลเงินได้')
     }
     const row = data as {
       id?: unknown
       credits?: unknown
       gems?: unknown
+      emeralds?: unknown
       unlocked_achievements?: unknown
     }
     return {
       id: String(row.id ?? targetUserId),
       credits: Number(row.credits ?? 0),
       gems: Number(row.gems ?? 0),
+      emeralds: Number(row.emeralds ?? 0),
       unlockedAchievements: normalizeAchievementIds(row.unlocked_achievements),
     }
   }
@@ -746,7 +1207,14 @@ export async function adminAdjustUserCurrency(
     (typeof user.credits === 'number' ? user.credits : DEFAULT_USER_CREDITS) +
       cDelta,
   )
-  const nextGems = Math.max(0, (typeof user.gems === 'number' ? user.gems : 0) + gDelta)
+  const nextGems = Math.max(
+    0,
+    (typeof user.gems === 'number' ? user.gems : 0) + gDelta,
+  )
+  const nextEmeralds = Math.max(
+    0,
+    (typeof user.emeralds === 'number' ? user.emeralds : 0) + eDelta,
+  )
   const streak = Math.max(user.login_streak ?? 1, user.streak_count ?? 1)
   const unlocked = mergePermanentAchievements(
     targetUserId,
@@ -759,6 +1227,7 @@ export async function adminAdjustUserCurrency(
     ...user,
     credits: nextCredits,
     gems: nextGems,
+    emeralds: nextEmeralds,
     unlocked_achievements: unlocked,
   }
   writeJson(LOCAL_USERS_KEY, users)
@@ -767,6 +1236,7 @@ export async function adminAdjustUserCurrency(
     id: targetUserId,
     credits: nextCredits,
     gems: nextGems,
+    emeralds: nextEmeralds,
     unlockedAchievements: unlocked,
   }
 }
@@ -782,6 +1252,7 @@ export async function adminListRedeemCodes(): Promise<RedeemCodeRecord[]> {
       code: String(row.code ?? ''),
       reward_credits: Number(row.reward_credits ?? 0),
       reward_gems: Number(row.reward_gems ?? 0),
+      reward_emeralds: Number(row.reward_emeralds ?? 0),
       max_uses: Number(row.max_uses ?? 1),
       used_count: Number(row.used_count ?? 0),
       expires_at: (row.expires_at as string | null) ?? null,
@@ -790,35 +1261,58 @@ export async function adminListRedeemCodes(): Promise<RedeemCodeRecord[]> {
     }))
   }
 
-  return readJson<RedeemCodeRecord[]>(LOCAL_REDEEM_CODES_KEY, [])
+  return readJson<RedeemCodeRecord[]>(LOCAL_REDEEM_CODES_KEY, []).map((row) => ({
+    ...row,
+    reward_emeralds: Number(row.reward_emeralds ?? 0),
+  }))
 }
 
 export async function adminCreateRedeemCode(input: {
   code: string
   rewardCredits: number
   rewardGems: number
+  rewardEmeralds?: number
   maxUses: number
   expiresAt?: string | null
 }): Promise<RedeemCodeRecord> {
   const cleanCode = input.code.trim().toUpperCase()
   const rewardCredits = Math.max(0, Math.trunc(input.rewardCredits))
   const rewardGems = Math.max(0, Math.trunc(input.rewardGems))
+  const rewardEmeralds = Math.max(0, Math.trunc(input.rewardEmeralds ?? 0))
   const maxUses = Math.max(1, Math.trunc(input.maxUses))
   const expiresAt = input.expiresAt?.trim() ? input.expiresAt.trim() : null
 
   if (!cleanCode) throw new Error('REDEEM_CODE_EMPTY')
-  if (rewardCredits === 0 && rewardGems === 0) {
+  if (rewardCredits === 0 && rewardGems === 0 && rewardEmeralds === 0) {
     throw new Error('REWARD_MUST_BE_POSITIVE')
   }
 
   if (isSupabaseConfigured && supabase) {
-    const { data, error } = await supabase.rpc('admin_create_redeem_code', {
+    let { data, error } = await supabase.rpc('admin_create_redeem_code', {
       p_code: cleanCode,
       p_reward_credits: rewardCredits,
       p_reward_gems: rewardGems,
+      p_reward_emeralds: rewardEmeralds,
       p_max_uses: maxUses,
       p_expires_at: expiresAt,
     })
+
+    if (
+      error &&
+      /Could not find the function/i.test(error.message) &&
+      rewardEmeralds === 0
+    ) {
+      const legacy = await supabase.rpc('admin_create_redeem_code', {
+        p_code: cleanCode,
+        p_reward_credits: rewardCredits,
+        p_reward_gems: rewardGems,
+        p_max_uses: maxUses,
+        p_expires_at: expiresAt,
+      })
+      data = legacy.data
+      error = legacy.error
+    }
+
     if (error || !data) {
       throw mapEconomyError(error?.message ?? 'ไม่สามารถสร้างโค้ดได้')
     }
@@ -828,6 +1322,7 @@ export async function adminCreateRedeemCode(input: {
       code: String(row.code ?? cleanCode),
       reward_credits: Number(row.reward_credits ?? rewardCredits),
       reward_gems: Number(row.reward_gems ?? rewardGems),
+      reward_emeralds: Number(row.reward_emeralds ?? rewardEmeralds),
       max_uses: Number(row.max_uses ?? maxUses),
       used_count: Number(row.used_count ?? 0),
       expires_at: (row.expires_at as string | null) ?? null,
@@ -846,6 +1341,7 @@ export async function adminCreateRedeemCode(input: {
     code: cleanCode,
     reward_credits: rewardCredits,
     reward_gems: rewardGems,
+    reward_emeralds: rewardEmeralds,
     max_uses: maxUses,
     used_count: 0,
     expires_at: expiresAt,

@@ -9,6 +9,7 @@ import {
   Search,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Ticket,
   Trash2,
   UserCog,
@@ -35,7 +36,12 @@ interface AdminPanelViewProps {
   profile: UserProfile
   surfaceMode: SurfaceMode
   onBackToPlanner: () => void
-  onSelfEconomyChanged: (credits: number, gems: number, unlocked: string[]) => void
+  onSelfEconomyChanged: (
+    credits: number,
+    gems: number,
+    emeralds: number,
+    unlocked: string[],
+  ) => void
   onNotify: (message: string, type?: ToastMessage['type']) => void
 }
 
@@ -67,6 +73,7 @@ export function AdminPanelView({
   const [selectedUser, setSelectedUser] = useState<AdminUserSummary | null>(null)
   const [creditsDeltaStr, setCreditsDeltaStr] = useState('100')
   const [gemsDeltaStr, setGemsDeltaStr] = useState('0')
+  const [emeraldsDeltaStr, setEmeraldsDeltaStr] = useState('0')
   const [isApplyingCurrency, setIsApplyingCurrency] = useState(false)
 
   // Redeem codes management state
@@ -76,6 +83,7 @@ export function AdminPanelView({
   const [newCode, setNewCode] = useState('')
   const [rewardCreditsStr, setRewardCreditsStr] = useState('100')
   const [rewardGemsStr, setRewardGemsStr] = useState('1')
+  const [rewardEmeraldsStr, setRewardEmeraldsStr] = useState('0')
   const [maxUsesStr, setMaxUsesStr] = useState('50')
   const [expiresAtInput, setExpiresAtInput] = useState('')
   const [isCreatingCode, setIsCreatingCode] = useState(false)
@@ -184,7 +192,8 @@ export function AdminPanelView({
     if (!selectedUser || isApplyingCurrency) return
     const cDelta = Number.parseInt(creditsDeltaStr || '0', 10) || 0
     const gDelta = Number.parseInt(gemsDeltaStr || '0', 10) || 0
-    if (cDelta === 0 && gDelta === 0) return
+    const eDelta = Number.parseInt(emeraldsDeltaStr || '0', 10) || 0
+    if (cDelta === 0 && gDelta === 0 && eDelta === 0) return
 
     setIsApplyingCurrency(true)
     try {
@@ -192,23 +201,35 @@ export function AdminPanelView({
         selectedUser.id,
         cDelta,
         gDelta,
+        eDelta,
       )
       setUsers((prev) =>
         prev.map((u) =>
           u.id === updated.id
-            ? { ...u, credits: updated.credits, gems: updated.gems }
+            ? {
+                ...u,
+                credits: updated.credits,
+                gems: updated.gems,
+                emeralds: updated.emeralds,
+              }
             : u,
         ),
       )
       setSelectedUser((prev) =>
         prev && prev.id === updated.id
-          ? { ...prev, credits: updated.credits, gems: updated.gems }
+          ? {
+              ...prev,
+              credits: updated.credits,
+              gems: updated.gems,
+              emeralds: updated.emeralds,
+            }
           : prev,
       )
       if (updated.id === profile.id) {
         onSelfEconomyChanged(
           updated.credits,
           updated.gems,
+          updated.emeralds,
           updated.unlockedAchievements,
         )
       }
@@ -217,6 +238,7 @@ export function AdminPanelView({
           selectedUser.display_name || selectedUser.email,
           updated.credits,
           updated.gems,
+          updated.emeralds,
         ),
         'success',
       )
@@ -237,6 +259,10 @@ export function AdminPanelView({
     }
     const rCredits = Math.max(0, Number.parseInt(rewardCreditsStr || '0', 10) || 0)
     const rGems = Math.max(0, Number.parseInt(rewardGemsStr || '0', 10) || 0)
+    const rEmeralds = Math.max(
+      0,
+      Number.parseInt(rewardEmeraldsStr || '0', 10) || 0,
+    )
     const mUses = Math.max(1, Number.parseInt(maxUsesStr || '1', 10) || 1)
     const isoExpiry = expiresAtInput ? new Date(expiresAtInput).toISOString() : null
 
@@ -246,6 +272,7 @@ export function AdminPanelView({
         code: clean,
         rewardCredits: rCredits,
         rewardGems: rGems,
+        rewardEmeralds: rEmeralds,
         maxUses: mUses,
         expiresAt: isoExpiry,
       })
@@ -401,6 +428,11 @@ export function AdminPanelView({
                             Admin
                           </span>
                         )}
+                        {u.membership_tier && u.membership_tier !== 'free' && (
+                          <span className="rounded-full bg-amber-500/18 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-200">
+                            {u.membership_tier === 'pro' ? '👑 Pro' : '👑 Plus'}
+                          </span>
+                        )}
                       </div>
                       <p className="truncate text-xs text-[#52565c] dark:text-neutral-400">
                         {u.email || u.friend_code}
@@ -412,6 +444,9 @@ export function AdminPanelView({
                       </p>
                       <p className="text-cyan-700 dark:text-cyan-300">
                         💎 {u.gems.toLocaleString()}
+                      </p>
+                      <p className="text-emerald-700 dark:text-emerald-300">
+                        ❇️ {(u.emeralds ?? 0).toLocaleString()}
                       </p>
                     </div>
                   </button>
@@ -443,6 +478,9 @@ export function AdminPanelView({
                       </p>
                       <p className="text-cyan-700 dark:text-cyan-300">
                         💎 {selectedUser.gems.toLocaleString()}
+                      </p>
+                      <p className="text-emerald-700 dark:text-emerald-300">
+                        ❇️ {(selectedUser.emeralds ?? 0).toLocaleString()}
                       </p>
                     </div>
                   </div>
@@ -506,6 +544,36 @@ export function AdminPanelView({
                       ))}
                     </div>
                   </div>
+
+                  {/* Emeralds Delta Input */}
+                  <div>
+                    <label
+                      htmlFor="admin-emeralds-delta"
+                      className="flex items-center gap-1.5 text-xs font-semibold text-[#1e2326] dark:text-neutral-200"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-emerald-500" />
+                      <span>{t.adminEmeraldsDeltaLabel}</span>
+                    </label>
+                    <input
+                      id="admin-emeralds-delta"
+                      type="number"
+                      value={emeraldsDeltaStr}
+                      onChange={(e) => setEmeraldsDeltaStr(e.target.value)}
+                      className="mt-1.5 w-full rounded-xl border border-[#2f3437]/15 bg-white px-3.5 py-2 text-sm font-bold text-neutral-900 outline-none focus:border-emerald-500 dark:border-white/15 dark:bg-neutral-800 dark:text-white tabular-nums"
+                    />
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {[0, 1, 5, 10, 25, -1].map((v) => (
+                        <button
+                          key={v}
+                          type="button"
+                          onClick={() => setEmeraldsDeltaStr(String(v))}
+                          className="rounded-lg border border-[#2f3437]/12 bg-white/80 px-2 py-0.5 text-[11px] font-semibold text-[#2f3437] transition hover:bg-emerald-50 dark:border-white/12 dark:bg-white/8 dark:text-neutral-200 dark:hover:bg-white/15 cursor-pointer tabular-nums"
+                        >
+                          {v > 0 ? `+${v}` : v} ❇️
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
 
                 <button
@@ -546,7 +614,7 @@ export function AdminPanelView({
         {/* Create New Code Form */}
         <form
           onSubmit={(e) => void handleCreateCode(e)}
-          className="mt-4 grid grid-cols-1 gap-3 rounded-2xl border border-[#2f3437]/10 bg-white/65 p-4 dark:border-white/10 dark:bg-white/[0.04] sm:grid-cols-2 lg:grid-cols-5"
+          className="mt-4 grid grid-cols-1 gap-3 rounded-2xl border border-[#2f3437]/10 bg-white/65 p-4 dark:border-white/10 dark:bg-white/[0.04] sm:grid-cols-2 lg:grid-cols-6"
         >
           <div className="sm:col-span-2">
             <label
@@ -613,6 +681,23 @@ export function AdminPanelView({
 
           <div>
             <label
+              htmlFor="admin-reward-emeralds"
+              className="text-xs font-semibold text-[#1e2326] dark:text-neutral-200"
+            >
+              {t.adminRewardEmeraldsLabel}
+            </label>
+            <input
+              id="admin-reward-emeralds"
+              type="number"
+              min={0}
+              value={rewardEmeraldsStr}
+              onChange={(e) => setRewardEmeraldsStr(e.target.value)}
+              className="mt-1 w-full rounded-xl border border-[#2f3437]/15 bg-white px-3 py-2 text-sm font-bold text-neutral-900 outline-none focus:border-emerald-500 dark:border-white/15 dark:bg-neutral-800 dark:text-white tabular-nums"
+            />
+          </div>
+
+          <div>
+            <label
               htmlFor="admin-max-uses"
               className="text-xs font-semibold text-[#1e2326] dark:text-neutral-200"
             >
@@ -628,7 +713,7 @@ export function AdminPanelView({
             />
           </div>
 
-          <div className="sm:col-span-2 lg:col-span-3">
+          <div className="sm:col-span-2 lg:col-span-4">
             <label
               htmlFor="admin-expires-at"
               className="text-xs font-semibold text-[#1e2326] dark:text-neutral-200"
@@ -724,6 +809,11 @@ export function AdminPanelView({
                         {item.reward_gems > 0 && (
                           <span className="font-semibold text-cyan-700 dark:text-cyan-300">
                             💎 +{item.reward_gems.toLocaleString()}
+                          </span>
+                        )}
+                        {(item.reward_emeralds ?? 0) > 0 && (
+                          <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                            ❇️ +{(item.reward_emeralds ?? 0).toLocaleString()}
                           </span>
                         )}
                         <span>

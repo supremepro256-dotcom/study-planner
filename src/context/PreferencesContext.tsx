@@ -8,8 +8,8 @@ import {
 } from 'react'
 import {
   AMBIENT_NATURE_VIDEOS,
-  DEFAULT_AMBIENT_VIDEO_ID,
   getRandomAmbientVideoId,
+  pickRandomStartupVideoId,
 } from '../lib/ambientVideos'
 import { translations } from '../lib/i18n'
 import type { BackgroundMode, Language, ThemeMode, VideoQuality } from '../types'
@@ -26,8 +26,8 @@ import {
 
 const THEME_STORAGE_KEY = 'study_planner_theme_v1'
 const LANG_STORAGE_KEY = 'study_planner_lang_v1'
-const BG_MODE_STORAGE_KEY = 'study_planner_bg_mode_v1'
-const LAST_ACTIVE_BG_MODE_KEY = 'study_planner_last_active_bg_mode_v1'
+const BG_MODE_STORAGE_KEY = 'study_planner_bg_mode_v2'
+const LAST_ACTIVE_BG_MODE_KEY = 'study_planner_last_active_bg_mode_v2'
 const SHOW_REDUCE_MOTION_BTN_KEY = 'study_planner_show_reduce_motion_btn_v1'
 const VIDEO_SOUND_ENABLED_KEY = 'study_planner_video_sound_enabled_v1'
 const VIDEO_SOUND_VOLUME_KEY = 'study_planner_video_sound_volume_v1'
@@ -69,7 +69,8 @@ function getInitialBackgroundMode(): BackgroundMode {
   } catch {
     // ignore storage access issues
   }
-  return 'photo'
+  // Random Startup Video plays automatically on open (Autoplay, Muted, Loop, PlaysInline)
+  return 'video'
 }
 
 function getInitialLastActiveBgMode(): 'photo' | 'video' {
@@ -79,7 +80,7 @@ function getInitialLastActiveBgMode(): 'photo' | 'video' {
   } catch {
     // ignore storage access issues
   }
-  return 'photo'
+  return 'video'
 }
 
 function getInitialShowReduceMotionInMainSettings(): boolean {
@@ -115,15 +116,8 @@ function getInitialVideoSoundVolume(): number {
 }
 
 function getInitialVideoId(): string {
-  try {
-    const saved = window.localStorage.getItem(VIDEO_ID_STORAGE_KEY)
-    if (saved && AMBIENT_NATURE_VIDEOS.some((v) => v.id === saved)) {
-      return saved
-    }
-  } catch {
-    // ignore storage access issues
-  }
-  return DEFAULT_AMBIENT_VIDEO_ID
+  // Pick 1 random video from the 10 clips in src/config/startupVideos.ts on every app open
+  return pickRandomStartupVideoId()
 }
 
 function getInitialVideoQuality(): VideoQuality {

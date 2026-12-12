@@ -510,7 +510,7 @@ export const translations = {
     xoOpponentFallback: 'คู่แข่งออนไลน์',
     xoYourTurnBanner: 'ตาของคุณแล้ว! แตะช่องว่างเพื่อวางหมาก',
     xoOpponentTurnBanner: (name: string) => `รอ ${name} เดินหมาก...`,
-    xoTurnTimerLabel: (sec: number) => `เหลือเวลา ${sec} วินาที`,
+    xoTurnTimerLabel: (sec: number | string) => `เหลือเวลา ${sec} วินาที`,
     xoTurnTimeoutWarning: 'ใกล้หมดเวลา! หากครบ 0 วินาทีจะแพ้บายทันที',
     xoPoolBadge: (mult: number, stake: number, payout: number) =>
       `โหมด ${mult}x • ลง ${stake} • ชนะรับ ${payout} 🪙`,
@@ -707,8 +707,13 @@ export const translations = {
     redeemPlaceholder: 'พิมพ์โค้ดที่นี่ เช่น STUDY2026',
     redeemSubmitBtn: 'รับรางวัล',
     redeemSubmitting: 'กำลังตรวจสอบ...',
-    redeemSuccessToast: (code: string, credits: number, gems: number) =>
-      `ใช้โค้ด ${code} สำเร็จ! รับ${credits > 0 ? ` +${credits.toLocaleString()} เครดิต 🪙` : ''}${gems > 0 ? ` +${gems.toLocaleString()} เพชร 💎` : ''}`,
+    redeemSuccessToast: (
+      code: string,
+      credits: number,
+      gems: number,
+      emeralds = 0,
+    ) =>
+      `ใช้โค้ด ${code} สำเร็จ! รับ${credits > 0 ? ` +${credits.toLocaleString()} เครดิต 🪙` : ''}${gems > 0 ? ` +${gems.toLocaleString()} เพชร 💎` : ''}${emeralds > 0 ? ` +${emeralds.toLocaleString()} อัญมณี ❇️` : ''}`,
     redeemErrEmpty: 'กรุณากรอก Redeem Code ก่อนกดรับรางวัล',
     redeemErrNotFound: 'ไม่พบโค้ดนี้ในระบบ กรุณาตรวจสอบตัวสะกดอีกครั้ง',
     redeemErrExpired: 'โค้ดนี้หมดอายุการใช้งานแล้ว',
@@ -716,25 +721,33 @@ export const translations = {
     redeemErrAlreadyUsed: 'บัญชีของคุณเคยใช้โค้ดนี้ไปแล้ว ไม่สามารถใช้ซ้ำได้',
     redeemErrDuplicate: 'มีโค้ดชื่อนี้อยู่ในระบบแล้ว กรุณาตั้งชื่อโค้ดใหม่',
     economyErrInsufficientGems: 'เพชรคงเหลือไม่พอ สามารถแลกเพชรเพิ่มจากเครดิตได้ด้านบน',
+    economyErrInsufficientEmeralds:
+      'อัญมณี (❇️) ไม่เพียงพอ สามารถแลกได้ที่ร้านค้าหรือทำเควสเพื่อรับอัญมณีฟรี',
     economyErrSchemaNotReady: 'กรุณารันไฟล์ SQL อัปเกรดระบบเศรษฐกิจ/ร้านค้าใน Supabase SQL Editor ก่อน',
     // Admin Panel (/admin)
     adminNavLabel: 'แอดมิน',
     adminTitle: 'ระบบหลังบ้าน (Admin Panel)',
-    adminSubtitle: 'จัดการเครดิต/เพชรของผู้ใช้ และสร้างโค้ดแจกรางวัล (Redeem Code)',
+    adminSubtitle: 'จัดการเครดิต/เพชร/อัญมณีของผู้ใช้ และสร้างโค้ดแจกรางวัล (Redeem Code)',
     adminBackToApp: 'กลับหน้า Study Planner',
     adminAccessDeniedTitle: 'ไม่มีสิทธิ์เข้าถึงหน้าหลังบ้าน',
     adminAccessDeniedDesc: 'หน้านี้สงวนสิทธิ์เฉพาะบัญชีที่ตั้งค่า is_admin = true เท่านั้น',
-    adminUsersSectionTitle: 'ค้นหาผู้ใช้ & เสก/ปรับ เครดิตและเพชร',
+    adminUsersSectionTitle: 'ค้นหาผู้ใช้ & เสก/ปรับ เครดิต เพชร และอัญมณี',
     adminSearchPlaceholder: 'ค้นหาจากชื่อแสดงผล อีเมล หรือ Friend ID...',
     adminSearchBtn: 'ค้นหา',
     adminNoUsersFound: 'ไม่พบผู้ใช้ที่ตรงกับคำค้นหา',
     adminSelectedUserLabel: 'บัญชีที่เลือก',
     adminCreditsDeltaLabel: 'เพิ่ม/ลด เครดิต (ใส่ค่าติดลบเพื่อลดได้)',
     adminGemsDeltaLabel: 'เพิ่ม/ลด เพชร 💎 (ใส่ค่าติดลบเพื่อลดได้)',
+    adminEmeraldsDeltaLabel: 'เพิ่ม/ลด อัญมณี ❇️ (ใส่ค่าติดลบเพื่อลดได้)',
     adminApplyCurrencyBtn: 'บันทึกการปรับยอดทันที',
     adminApplyingCurrency: 'กำลังอัปเดต...',
-    adminCurrencyUpdatedToast: (name: string, credits: number, gems: number) =>
-      `อัปเดตยอดให้ ${name} สำเร็จ! คงเหลือ 🪙 ${credits.toLocaleString()} | 💎 ${gems.toLocaleString()}`,
+    adminCurrencyUpdatedToast: (
+      name: string,
+      credits: number,
+      gems: number,
+      emeralds = 0,
+    ) =>
+      `อัปเดตยอดให้ ${name} สำเร็จ! คงเหลือ 🪙 ${credits.toLocaleString()} | 💎 ${gems.toLocaleString()} | ❇️ ${emeralds.toLocaleString()}`,
     adminCodesSectionTitle: 'จัดการ Redeem Code',
     adminCreateCodeBtn: 'สร้าง Redeem Code',
     adminCreatingCode: 'กำลังสร้างโค้ด...',
@@ -742,6 +755,7 @@ export const translations = {
     adminCodeInputLabel: 'รหัสโค้ด (Code)',
     adminRewardCreditsLabel: 'แจกเครดิต (🪙)',
     adminRewardGemsLabel: 'แจกเพชร (💎)',
+    adminRewardEmeraldsLabel: 'แจกอัญมณี (❇️)',
     adminMaxUsesLabel: 'จำกัดจำนวนครั้งสูงสุด',
     adminExpiresAtLabel: 'วันหมดอายุ (ไม่ใส่ = ไม่มีวันหมดอายุ)',
     adminCodeCreatedToast: (code: string) => `สร้างโค้ด ${code} เรียบร้อยแล้ว!`,
@@ -753,6 +767,137 @@ export const translations = {
     adminCodeStatusFull: 'เต็มสิทธิ์แล้ว',
     adminCodeStatusExpired: 'หมดอายุ',
     adminNoExpiry: 'ไม่หมดอายุ',
+    // Daily Routine Slot Lock & Progressive Unlocks
+    habitSlotsBadge: (used: number, total: number) => `ช่องกิจวัตร ${used} / ${total}`,
+    habitSlotLockedTitle: 'ช่องกิจวัตรประจำวันเต็มแล้ว',
+    habitSlotLockedDesc: (nextSlot: number, price: number) =>
+      `ปลดล็อกช่องที่ ${nextSlot} เพิ่มได้ทันทีด้วย ${price.toLocaleString()} เครดิต (เพิ่มขึ้นช่องละ +5 เครดิต สูงสุด 150 เครดิต/ช่อง)`,
+    habitBuySlotBtn: (nextSlot: number, price: number) =>
+      `ปลดล็อกช่องที่ ${nextSlot} (${price.toLocaleString()} 🪙)`,
+    habitBuyExtraSlotShort: (nextSlot: number, price: number) =>
+      `+ ซื้อช่องที่ ${nextSlot} (${price} 🪙)`,
+    habitBuyingSlot: 'กำลังปลดล็อกช่อง...',
+    habitSlotBoughtToast: (newSlots: number, price: number) =>
+      `ปลดล็อกช่องกิจวัตรสำเร็จ! ตอนนี้มีทั้งหมด ${newSlots} ช่อง (-${price.toLocaleString()} 🪙)`,
+    habitSeed10Btn: 'เพิ่มกิจวัตรฟรีเริ่มต้น 10 รายการ',
+    habitClassicPresetsTitle: 'กิจวัตรแนะนำเพิ่มเติม:',
+    // Emeralds (❇️) & Emerald Shop
+    emeraldsUnit: 'อัญมณี',
+    yourEmeraldsLabel: 'อัญมณีของคุณ',
+    menuEmeraldsLabel: 'อัญมณีคงเหลือ',
+    shopEmeraldTitle: 'แลกอัญมณี (Emerald ❇️)',
+    shopEmeraldRateDesc:
+      'อัตราแลกเปลี่ยน: 120 เครดิต + 2 เพชร = 1 อัญมณี (จำกัดสูงสุด 5 ครั้ง/วัน รีเซ็ตทุกวันใหม่)',
+    shopEmeraldTodayQuota: (used: number, limit: number) =>
+      `แลกไปแล้ววันนี้ ${used} / ${limit} อัญมณี`,
+    shopEmeraldRemaining: (left: number) => `เหลือสิทธิ์แลกอีก ${left} อัญมณีวันนี้`,
+    shopEmeraldLimitReached:
+      'ใช้สิทธิ์แลกอัญมณีครบ 5 ครั้งของวันนี้แล้ว รอรีเซ็ตวันพรุ่งนี้',
+    shopEmeraldQtyLabel: 'จำนวนอัญมณีที่ต้องการแลก',
+    shopEmeraldCostLine: (credits: number, gems: number, emeralds: number) =>
+      `ใช้ ${credits.toLocaleString()} เครดิต + ${gems.toLocaleString()} เพชร → รับ ${emeralds} อัญมณี ❇️`,
+    shopEmeraldBtn: (emeralds: number) => `แลก ${emeralds} อัญมณี ❇️`,
+    shopExchangingEmeralds: 'กำลังแลกอัญมณี...',
+    shopEmeraldSuccessToast: (emeralds: number, credits: number, gems: number) =>
+      `แลกสำเร็จ! ใช้ ${credits.toLocaleString()} 🪙 + ${gems} 💎 ได้รับ +${emeralds} อัญมณี ❇️`,
+    // Dynamic Daily Free Credits (5 / 10 / 20 by membership)
+    dailyCreditClaimBtnWithAmount: (amt: number) =>
+      `รับเครดิตฟรีรายวัน (+${amt} 🪙)`,
+    dailyCreditClaimedToastWithAmount: (amt: number) =>
+      `ได้รับเครดิตฟรีรายวัน +${amt} 🪙 เรียบร้อยแล้ว!`,
+    // Profile Tabs & Study Plus / Study Pro Membership
+    menuMembershipBtn: 'สมาชิก Study Plus / Pro',
+    menuQuestsBtn: 'เควสรายวัน & รายสัปดาห์',
+    profileTabProfile: 'โปรไฟล์ & สถิติ',
+    profileTabQuests: 'เควส',
+    profileTabMembership: 'สมาชิก Plus/Pro',
+    memberTitle: 'สมาชิก Study Plus & Study Pro',
+    memberSubtitle:
+      'ปลดล็อกเครดิตรายวันเพิ่ม เวลาคิดในเกมเพิ่มเฉพาะฝั่งคุณ และลดความแม่นยำของ Bot',
+    memberCurrentPlanLabel: 'สถานะสมาชิกปัจจุบัน',
+    memberFreeLabel: 'สมาชิกทั่วไป (Free)',
+    memberActiveUntil: (formatted: string) => `ใช้งานได้ถึง ${formatted}`,
+    memberAutoRenewOn: 'ต่ออายุอัตโนมัติ: เปิดอยู่',
+    memberAutoRenewOff: 'ต่ออายุอัตโนมัติ: ปิด (จ่ายครั้งเดียว)',
+    memberCancelAutoRenewBtn: 'ยกเลิกการต่ออายุอัตโนมัติ',
+    memberCancellingAutoRenew: 'กำลังยกเลิก...',
+    memberAutoRenewCancelledToast:
+      'ยกเลิกการต่ออายุอัตโนมัติแล้ว (ยังคงใช้สิทธิ์สมาชิกได้จนครบกำหนด)',
+    memberPaymentTypeLabel: 'รูปแบบการสมัคร',
+    memberBuyOneTime: 'ซื้อครั้งเดียว (One-Time)',
+    memberBuyAutoRenew: 'ต่ออายุอัตโนมัติ (Auto-Renew)',
+    memberCycleLabel: 'รอบระยะเวลา',
+    memberCycleDaily: 'รายวัน (1 วัน)',
+    memberCycleWeekly: 'รายสัปดาห์ (7 วัน)',
+    memberPerDaySuffix: '💎 / วัน',
+    memberPerWeekSuffix: '💎 / สัปดาห์',
+    memberSubscribeBtn: (planName: string, gems: number) =>
+      `สมัคร ${planName} (${gems} 💎)`,
+    memberSubscribing: 'กำลังสมัครสมาชิก...',
+    memberSubscribedToast: (planName: string) =>
+      `👑 สมัคร ${planName} สำเร็จ! สิทธิพิเศษมีผลทันที`,
+    memberPerkDailyCredits: (amt: number) =>
+      `เครดิตฟรีรายวันเพิ่มเป็น ${amt} เครดิต/วัน (จากปกติ 5)`,
+    memberPerkTimeBonus: (pct: number, examples: string) =>
+      `เพิ่มเวลาคิด XO & Science Battle เฉพาะฝั่งคุณ +${pct}% (${examples})`,
+    memberPerkBotNerf: (pct: number) =>
+      `ลดความแม่นยำของ Bot ลง ${pct}% แบบสัมพัทธ์`,
+    memberActiveBadge: 'กำลังใช้งาน',
+    memberNeedMoreGems: (cost: number, have: number) =>
+      `ต้องใช้ ${cost} 💎 (คุณมี ${have} 💎)`,
+    memberTimeBonusTag: (pct: number) => `+${pct}% เวลาพิเศษ`,
+    // Daily & Weekly Quests
+    questTitle: 'ระบบเควสรับอัญมณีฟรี (❇️)',
+    questSubtitle:
+      'ทำภารกิจให้ครบทุกข้อในรอบเพื่อกดรับอัญมณี (Emerald) ไปปลดล็อกโหมดใหม่ๆ',
+    questDailyTitle: 'เควสรายวัน (Daily Quests)',
+    questDailySubtitle: 'ทำครบทั้ง 4 ข้อวันนี้ รับ 1 อัญมณี ❇️',
+    questWeeklyTitle: 'เควสรายสัปดาห์ (Weekly Quests)',
+    questWeeklySubtitle: 'ทำครบทั้ง 4 ข้อในสัปดาห์นี้ (จ.–อา.) รับ 10 อัญมณี ❇️',
+    questDailyRewardBadge: 'รางวัล +1 ❇️',
+    questWeeklyRewardBadge: 'รางวัล +10 ❇️',
+    questClaimBtn: (emeralds: number) => `รับรางวัล +${emeralds} ❇️`,
+    questClaiming: 'กำลังรับรางวัล...',
+    questClaimedBadge: 'รับรางวัลแล้ว ✓',
+    questLockedBtn: 'ทำภารกิจให้ครบทั้ง 4 ข้อก่อน',
+    questClaimSuccessToast: (emeralds: number) =>
+      `🎯 รับรางวัลเควสสำเร็จ! ได้รับ +${emeralds} อัญมณี ❇️`,
+    questNotReadyToast: 'ยังทำเควสไม่ครบทุกข้อในรอบนี้',
+    questAlreadyClaimedToast: 'คุณรับรางวัลเควสของรอบนี้ไปแล้ว',
+    questDailyXoLabel: 'เล่นเกม XO (ตัวคูณใดก็ได้) 10 ครั้ง',
+    questDailySciLabel: 'เล่นเกม Science Battle (วิชาและระดับใดก็ได้) 5 ครั้ง',
+    questDailyHabitLabel: 'ทำกิจวัตรประจำวันวันนี้ให้สำเร็จมากกว่า 60%',
+    questDailyChatLabel: 'ส่งข้อความแชทหาเพื่อน 5 ข้อความ',
+    questWeeklyXoLabel: 'เล่นเกม XO (ตัวคูณใดก็ได้) 50 ครั้ง',
+    questWeeklySciWinLabel:
+      'ชนะ Science Battle (ระดับ ปานกลาง / ยาก / โจทย์พิเศษ เท่านั้น) 20 ครั้ง',
+    questWeeklyHabitLabel: 'ทำกิจวัตรประจำวันสำเร็จเกิน 60% ครบ 7 วันในสัปดาห์นี้',
+    questWeeklyChatLabel: 'ส่งข้อความแชทหาเพื่อน 20 ข้อความ',
+    questProgressUnitTimes: 'ครั้ง',
+    questProgressUnitDays: 'วัน',
+    questProgressUnitMsgs: 'ข้อความ',
+    // New Mini Game: Grammar
+    miniGameTabGrammarTitle: 'Grammar',
+    miniGameTabGrammarDesc: '5 โหมดภาษาอังกฤษ • ปลดล็อกถาวร',
+    grammarTitle: 'Grammar Arena',
+    grammarSubtitle:
+      'เลือกโหมดฝึกภาษาอังกฤษที่ต้องการ — ปลดล็อกครั้งเดียวใช้งานได้ถาวรตลอดไป',
+    grammarFreeBadge: 'ฟรี',
+    grammarUnlockedBadge: 'ปลดล็อกแล้ว',
+    grammarLockedBadge: 'ล็อกอยู่',
+    grammarPermanentNote: 'ปลดล็อกครั้งเดียวใช้งานได้ถาวร ไม่ต้องจ่ายซ้ำ',
+    grammarUnlockBtn: (gems: number, emeralds: number) =>
+      `ปลดล็อก (${gems} 💎 + ${emeralds} ❇️)`,
+    grammarUnlocking: 'กำลังปลดล็อก...',
+    grammarUnlockSuccessToast: (name: string) =>
+      `🔓 ปลดล็อกโหมด ${name} ถาวรเรียบร้อยแล้ว!`,
+    grammarPlayBtn: 'เข้าเล่นโหมดนี้',
+    grammarComingSoonTitle: 'รออัปเดตเนื้อหาเร็วๆ นี้',
+    grammarComingSoonDesc: (name: string) =>
+      `คุณปลดล็อกโหมด ${name} เรียบร้อยแล้ว ทีมงานกำลังเตรียมชุดข้อสอบและบทเรียนคุณภาพสูง พร้อมเปิดให้เล่นทันทีที่อัปเดต!`,
+    grammarBackToModes: 'กลับหน้าเลือกโหมด Grammar',
+    grammarNeedCurrencyHint: (gems: number, emeralds: number) =>
+      `ต้องการ ${gems} 💎 และ ${emeralds} ❇️`,
   },
   en: {
     pageTitle: 'Study Planner — Minimalist Study & Daily Habits',
@@ -1246,7 +1391,7 @@ export const translations = {
     xoOpponentFallback: 'Online Opponent',
     xoYourTurnBanner: 'Your turn! Tap any empty square',
     xoOpponentTurnBanner: (name: string) => `Waiting for ${name}’s move...`,
-    xoTurnTimerLabel: (sec: number) => `${sec}s left`,
+    xoTurnTimerLabel: (sec: number | string) => `${sec}s left`,
     xoTurnTimeoutWarning:
       'Almost out of time! Hitting 0s results in an automatic forfeit.',
     xoPoolBadge: (mult: number, stake: number, payout: number) =>
@@ -1446,8 +1591,13 @@ export const translations = {
     redeemPlaceholder: 'Enter code e.g. STUDY2026',
     redeemSubmitBtn: 'Redeem',
     redeemSubmitting: 'Checking...',
-    redeemSuccessToast: (code: string, credits: number, gems: number) =>
-      `Redeemed ${code}! Received${credits > 0 ? ` +${credits.toLocaleString()} credits 🪙` : ''}${gems > 0 ? ` +${gems.toLocaleString()} gems 💎` : ''}`,
+    redeemSuccessToast: (
+      code: string,
+      credits: number,
+      gems: number,
+      emeralds = 0,
+    ) =>
+      `Redeemed ${code}! Received${credits > 0 ? ` +${credits.toLocaleString()} credits 🪙` : ''}${gems > 0 ? ` +${gems.toLocaleString()} gems 💎` : ''}${emeralds > 0 ? ` +${emeralds.toLocaleString()} emeralds ❇️` : ''}`,
     redeemErrEmpty: 'Please enter a Redeem Code first',
     redeemErrNotFound: 'Redeem code not found. Please check the spelling.',
     redeemErrExpired: 'This redeem code has expired',
@@ -1455,25 +1605,33 @@ export const translations = {
     redeemErrAlreadyUsed: 'You have already redeemed this code',
     redeemErrDuplicate: 'This code already exists. Please choose another code.',
     economyErrInsufficientGems: 'Not enough gems — exchange credits for gems above',
+    economyErrInsufficientEmeralds:
+      'Not enough emeralds (❇️) — exchange in Shop or complete Quests to earn free emeralds',
     economyErrSchemaNotReady: 'Please run the Economy/Shop/Admin SQL migration in Supabase SQL Editor first',
     // Admin Panel (/admin)
     adminNavLabel: 'Admin',
     adminTitle: 'Admin Panel',
-    adminSubtitle: 'Adjust user credits/gems and manage promotional Redeem Codes',
+    adminSubtitle: 'Adjust user credits/gems/emeralds and manage promotional Redeem Codes',
     adminBackToApp: 'Back to Study Planner',
     adminAccessDeniedTitle: 'Admin Access Required',
     adminAccessDeniedDesc: 'This page is restricted to accounts with is_admin = true.',
-    adminUsersSectionTitle: 'Search Users & Adjust Credits / Gems',
+    adminUsersSectionTitle: 'Search Users & Adjust Credits / Gems / Emeralds',
     adminSearchPlaceholder: 'Search by display name, email, or Friend ID...',
     adminSearchBtn: 'Search',
     adminNoUsersFound: 'No matching users found',
     adminSelectedUserLabel: 'Selected Account',
     adminCreditsDeltaLabel: 'Add/Subtract Credits (negative to deduct)',
     adminGemsDeltaLabel: 'Add/Subtract Gems 💎 (negative to deduct)',
+    adminEmeraldsDeltaLabel: 'Add/Subtract Emeralds ❇️ (negative to deduct)',
     adminApplyCurrencyBtn: 'Apply Balance Update',
     adminApplyingCurrency: 'Updating...',
-    adminCurrencyUpdatedToast: (name: string, credits: number, gems: number) =>
-      `Updated ${name}! Balance: 🪙 ${credits.toLocaleString()} | 💎 ${gems.toLocaleString()}`,
+    adminCurrencyUpdatedToast: (
+      name: string,
+      credits: number,
+      gems: number,
+      emeralds = 0,
+    ) =>
+      `Updated ${name}! Balance: 🪙 ${credits.toLocaleString()} | 💎 ${gems.toLocaleString()} | ❇️ ${emeralds.toLocaleString()}`,
     adminCodesSectionTitle: 'Redeem Code Manager',
     adminCreateCodeBtn: 'Create Redeem Code',
     adminCreatingCode: 'Creating...',
@@ -1481,6 +1639,7 @@ export const translations = {
     adminCodeInputLabel: 'Promo Code',
     adminRewardCreditsLabel: 'Reward Credits (🪙)',
     adminRewardGemsLabel: 'Reward Gems (💎)',
+    adminRewardEmeraldsLabel: 'Reward Emeralds (❇️)',
     adminMaxUsesLabel: 'Max Total Uses',
     adminExpiresAtLabel: 'Expires At (leave blank = never)',
     adminCodeCreatedToast: (code: string) => `Created redeem code ${code}!`,
@@ -1492,6 +1651,137 @@ export const translations = {
     adminCodeStatusFull: 'Maxed Out',
     adminCodeStatusExpired: 'Expired',
     adminNoExpiry: 'Never expires',
+    // Daily Routine Slot Lock & Progressive Unlocks
+    habitSlotsBadge: (used: number, total: number) => `Slots ${used} / ${total}`,
+    habitSlotLockedTitle: 'Daily routine slots are full',
+    habitSlotLockedDesc: (nextSlot: number, price: number) =>
+      `Unlock slot #${nextSlot} now for ${price.toLocaleString()} credits (+5 credits per extra slot, capped at 150 credits/slot).`,
+    habitBuySlotBtn: (nextSlot: number, price: number) =>
+      `Unlock Slot #${nextSlot} (${price.toLocaleString()} 🪙)`,
+    habitBuyExtraSlotShort: (nextSlot: number, price: number) =>
+      `+ Unlock #${nextSlot} (${price} 🪙)`,
+    habitBuyingSlot: 'Unlocking slot...',
+    habitSlotBoughtToast: (newSlots: number, price: number) =>
+      `Unlocked! You now have ${newSlots} daily routine slots (-${price.toLocaleString()} 🪙)`,
+    habitSeed10Btn: 'Add 10 Free Starter Routines',
+    habitClassicPresetsTitle: 'Classic quick-add routines:',
+    // Emeralds (❇️) & Emerald Shop
+    emeraldsUnit: 'emeralds',
+    yourEmeraldsLabel: 'Your Emeralds',
+    menuEmeraldsLabel: 'Emeralds Balance',
+    shopEmeraldTitle: 'Exchange for Emeralds (❇️)',
+    shopEmeraldRateDesc:
+      'Rate: 120 credits + 2 gems = 1 emerald (max 5/day, resets daily)',
+    shopEmeraldTodayQuota: (used: number, limit: number) =>
+      `Exchanged today: ${used} / ${limit} emeralds`,
+    shopEmeraldRemaining: (left: number) => `${left} emeralds remaining today`,
+    shopEmeraldLimitReached:
+      'Daily limit of 5 emeralds reached — resets tomorrow',
+    shopEmeraldQtyLabel: 'Emeralds to exchange',
+    shopEmeraldCostLine: (credits: number, gems: number, emeralds: number) =>
+      `Spend ${credits.toLocaleString()} credits + ${gems.toLocaleString()} gems → Receive ${emeralds} emeralds ❇️`,
+    shopEmeraldBtn: (emeralds: number) => `Exchange ${emeralds} Emeralds ❇️`,
+    shopExchangingEmeralds: 'Exchanging emeralds...',
+    shopEmeraldSuccessToast: (emeralds: number, credits: number, gems: number) =>
+      `Exchanged ${credits.toLocaleString()} 🪙 + ${gems} 💎 for +${emeralds} Emeralds ❇️!`,
+    // Dynamic Daily Free Credits (5 / 10 / 20 by membership)
+    dailyCreditClaimBtnWithAmount: (amt: number) =>
+      `Claim Daily Free (+${amt} 🪙)`,
+    dailyCreditClaimedToastWithAmount: (amt: number) =>
+      `Claimed +${amt} 🪙 daily free credits!`,
+    // Profile Tabs & Study Plus / Study Pro Membership
+    menuMembershipBtn: 'Study Plus / Pro Membership',
+    menuQuestsBtn: 'Daily & Weekly Quests',
+    profileTabProfile: 'Profile & Streak',
+    profileTabQuests: 'Quests',
+    profileTabMembership: 'Plus / Pro',
+    memberTitle: 'Study Plus & Study Pro Membership',
+    memberSubtitle:
+      'Boost daily free credits, expand your own game turn/question timer, and weaken StudyBot accuracy',
+    memberCurrentPlanLabel: 'Current Membership',
+    memberFreeLabel: 'Free Plan',
+    memberActiveUntil: (formatted: string) => `Active until ${formatted}`,
+    memberAutoRenewOn: 'Auto-Renew: ON',
+    memberAutoRenewOff: 'Auto-Renew: OFF (One-Time)',
+    memberCancelAutoRenewBtn: 'Cancel Auto-Renew',
+    memberCancellingAutoRenew: 'Cancelling...',
+    memberAutoRenewCancelledToast:
+      'Auto-renew cancelled (your benefits remain active until expiry)',
+    memberPaymentTypeLabel: 'Subscription Mode',
+    memberBuyOneTime: 'One-Time Purchase',
+    memberBuyAutoRenew: 'Auto-Renew',
+    memberCycleLabel: 'Billing Cycle',
+    memberCycleDaily: 'Daily (1 day)',
+    memberCycleWeekly: 'Weekly (7 days)',
+    memberPerDaySuffix: '💎 / day',
+    memberPerWeekSuffix: '💎 / week',
+    memberSubscribeBtn: (planName: string, gems: number) =>
+      `Get ${planName} (${gems} 💎)`,
+    memberSubscribing: 'Subscribing...',
+    memberSubscribedToast: (planName: string) =>
+      `👑 Activated ${planName}! Your perks are live immediately`,
+    memberPerkDailyCredits: (amt: number) =>
+      `Daily free credits upgraded to ${amt}/day (up from 5)`,
+    memberPerkTimeBonus: (pct: number, examples: string) =>
+      `+${pct}% thinking time on YOUR side in XO & Science Battle (${examples})`,
+    memberPerkBotNerf: (pct: number) =>
+      `${pct}% relative reduction in StudyBot accuracy`,
+    memberActiveBadge: 'Active',
+    memberNeedMoreGems: (cost: number, have: number) =>
+      `Needs ${cost} 💎 (you have ${have} 💎)`,
+    memberTimeBonusTag: (pct: number) => `+${pct}% Time`,
+    // Daily & Weekly Quests
+    questTitle: 'Quests — Earn Free Emeralds (❇️)',
+    questSubtitle:
+      'Complete all 4 quests in a cycle to claim Emeralds for permanent unlocks',
+    questDailyTitle: 'Daily Quests',
+    questDailySubtitle: 'Finish all 4 tasks today to claim 1 Emerald ❇️',
+    questWeeklyTitle: 'Weekly Quests',
+    questWeeklySubtitle: 'Finish all 4 tasks this week (Mon–Sun) to claim 10 Emeralds ❇️',
+    questDailyRewardBadge: 'Reward +1 ❇️',
+    questWeeklyRewardBadge: 'Reward +10 ❇️',
+    questClaimBtn: (emeralds: number) => `Claim +${emeralds} ❇️`,
+    questClaiming: 'Claiming...',
+    questClaimedBadge: 'Claimed ✓',
+    questLockedBtn: 'Complete all 4 quests to claim',
+    questClaimSuccessToast: (emeralds: number) =>
+      `🎯 Quest reward claimed! Received +${emeralds} Emeralds ❇️`,
+    questNotReadyToast: 'Complete all 4 quests in this cycle first',
+    questAlreadyClaimedToast: 'You have already claimed this cycle’s reward',
+    questDailyXoLabel: 'Play XO (any multiplier) 10 times',
+    questDailySciLabel: 'Play Science Battle (any subject & difficulty) 5 times',
+    questDailyHabitLabel: 'Complete > 60% of Daily Routines today',
+    questDailyChatLabel: 'Send 5 chat messages to friends',
+    questWeeklyXoLabel: 'Play XO (any multiplier) 50 times',
+    questWeeklySciWinLabel:
+      'WIN Science Battle (Medium / Hard / Special ONLY) 20 times',
+    questWeeklyHabitLabel: 'Complete > 60% of Daily Routines on 7 days this week',
+    questWeeklyChatLabel: 'Send 20 chat messages to friends',
+    questProgressUnitTimes: 'x',
+    questProgressUnitDays: 'days',
+    questProgressUnitMsgs: 'msgs',
+    // New Mini Game: Grammar
+    miniGameTabGrammarTitle: 'Grammar',
+    miniGameTabGrammarDesc: '5 English modes • Permanent unlocks',
+    grammarTitle: 'Grammar Arena',
+    grammarSubtitle:
+      'Pick your English practice mode — unlock once and keep permanently forever',
+    grammarFreeBadge: 'Free',
+    grammarUnlockedBadge: 'Unlocked',
+    grammarLockedBadge: 'Locked',
+    grammarPermanentNote: 'One-time permanent unlock — never pay twice',
+    grammarUnlockBtn: (gems: number, emeralds: number) =>
+      `Unlock (${gems} 💎 + ${emeralds} ❇️)`,
+    grammarUnlocking: 'Unlocking...',
+    grammarUnlockSuccessToast: (name: string) =>
+      `🔓 Permanently unlocked ${name}!`,
+    grammarPlayBtn: 'Enter Mode',
+    grammarComingSoonTitle: 'Content Coming Soon',
+    grammarComingSoonDesc: (name: string) =>
+      `You have permanently unlocked ${name}. Our team is preparing curated exercises and exam sets — playable as soon as the next content update drops!`,
+    grammarBackToModes: 'Back to Grammar Modes',
+    grammarNeedCurrencyHint: (gems: number, emeralds: number) =>
+      `Requires ${gems} 💎 and ${emeralds} ❇️`,
   },
 } as const
 

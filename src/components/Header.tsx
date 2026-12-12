@@ -2,6 +2,7 @@ import {
   BellRing,
   BookOpen,
   ChevronDown,
+  Crown,
   Download,
   Eye,
   Gamepad2,
@@ -14,12 +15,19 @@ import {
   Settings2,
   ShieldCheck,
   Sun,
+  Target,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { usePreferences } from '../context/preferencesStore'
+import { getEffectiveMembershipTier } from '../lib/membership'
 import type { WebPushStatus } from '../lib/pushService'
 import { isSupabaseConfigured } from '../lib/supabase'
-import type { AppSection, SurfaceMode, UserProfile } from '../types'
+import type {
+  AppSection,
+  ProfileModalTab,
+  SurfaceMode,
+  UserProfile,
+} from '../types'
 import { DisplaySettingsPopover } from './DisplaySettingsPopover'
 import { UserAvatar } from './UserAvatar'
 
@@ -29,6 +37,7 @@ interface HeaderProps {
   surfaceMode: SurfaceMode
   canInstallPwa: boolean
   socialBadgeCount: number
+  hasClaimableQuest: boolean
   webPushStatus: WebPushStatus
   onSelectSection: (section: AppSection) => void
   onEnableWebPush: () => void
@@ -36,7 +45,7 @@ interface HeaderProps {
   onOpenOnboardingTour: () => void
   onInstallPwa: () => void
   onToggleSurfaceMode: () => void
-  onOpenProfileModal: () => void
+  onOpenProfileModal: (tab?: ProfileModalTab) => void
   onOpenAdvancedSettings: () => void
   onSignOut: () => void
 }
@@ -47,6 +56,7 @@ export function Header({
   surfaceMode,
   canInstallPwa,
   socialBadgeCount,
+  hasClaimableQuest,
   webPushStatus,
   onSelectSection,
   onEnableWebPush,
@@ -61,6 +71,7 @@ export function Header({
   const { isDark, toggleTheme, lang, toggleLang, t } = usePreferences()
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
+  const activeTier = getEffectiveMembershipTier(profile)
 
   useEffect(() => {
     const handleOutsideClick = (event: MouseEvent) => {
@@ -163,11 +174,11 @@ export function Header({
             )}
           </button>
 
-          {/* Login Streak Badge */}
+          {/* Login Streak Badge (opens Profile/Quests/Membership modal) */}
           <button
             id="header-streak-badge"
             type="button"
-            onClick={onOpenProfileModal}
+            onClick={() => onOpenProfileModal('profile')}
             title={t.streakTitle(profile.streak_count, profile.longest_streak)}
             className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-amber-200/90 bg-amber-50/90 px-1.5 py-1 text-[11px] font-semibold text-amber-800 shadow-2xs transition hover:bg-amber-100/90 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25 sm:px-3 sm:text-sm cursor-pointer tabular-nums"
           >
@@ -245,7 +256,7 @@ export function Header({
               aria-expanded={menuOpen}
               aria-haspopup="menu"
               onClick={() => setMenuOpen((prev) => !prev)}
-              className="flex items-center gap-1.5 rounded-full border border-[#2f3437]/12 bg-white/85 py-1 pl-1 pr-2 text-sm text-[#2f3437] transition hover:bg-white dark:border-white/12 dark:bg-white/[0.07] dark:text-[#eceeed] dark:hover:bg-white/[0.13] cursor-pointer"
+              className="relative flex items-center gap-1.5 rounded-full border border-[#2f3437]/12 bg-white/85 py-1 pl-1 pr-2 text-sm text-[#2f3437] transition hover:bg-white dark:border-white/12 dark:bg-white/[0.07] dark:text-[#eceeed] dark:hover:bg-white/[0.13] cursor-pointer"
             >
               <UserAvatar
                 name={profile.display_name || profile.email}
@@ -253,9 +264,28 @@ export function Header({
                 sizeClass="h-6 w-6"
                 textClass="text-xs"
               />
+              {activeTier !== 'free' && (
+                <span
+                  id="header-membership-pill"
+                  className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                    activeTier === 'pro'
+                      ? 'bg-gradient-to-r from-amber-500 to-rose-500 text-white'
+                      : 'bg-gradient-to-r from-sky-500 to-indigo-600 text-white'
+                  }`}
+                >
+                  <Crown className="h-2.5 w-2.5" />
+                  <span>{activeTier === 'pro' ? 'Pro' : 'Plus'}</span>
+                </span>
+              )}
               <span className="hidden max-w-[110px] truncate text-xs font-medium md:inline">
                 {profile.display_name}
               </span>
+              {hasClaimableQuest && (
+                <span
+                  title={t.menuQuestsBtn}
+                  className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"
+                />
+              )}
               <ChevronDown
                 className={`h-3.5 w-3.5 text-[#6b6f76] dark:text-[#a4aaa7] transition-transform ${
                   menuOpen ? 'rotate-180' : ''
@@ -266,7 +296,7 @@ export function Header({
             {menuOpen && (
               <div
                 role="menu"
-                className="animate-modal-in absolute right-0 mt-2 w-64 origin-top-right rounded-2xl border border-[#2f3437]/10 bg-white/96 p-2 shadow-xl backdrop-blur-xl dark:border-white/12 dark:bg-[#1a1f1e]/98"
+                className="animate-modal-in absolute right-0 mt-2 w-68 origin-top-right rounded-2xl border border-[#2f3437]/10 bg-white/96 p-2 shadow-xl backdrop-blur-xl dark:border-white/12 dark:bg-[#1a1f1e]/98"
               >
                 {/* User Summary */}
                 <div className="rounded-xl bg-[#f7f6f3] px-3 py-2.5 dark:bg-white/[0.05]">
@@ -278,9 +308,22 @@ export function Header({
                       textClass="text-sm"
                     />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-semibold text-[#2f3437] dark:text-[#eceeed]">
-                        {profile.display_name}
-                      </p>
+                      <div className="flex items-center gap-1.5">
+                        <p className="truncate text-sm font-semibold text-[#2f3437] dark:text-[#eceeed]">
+                          {profile.display_name}
+                        </p>
+                        {activeTier !== 'free' && (
+                          <span
+                            className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                              activeTier === 'pro'
+                                ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300'
+                                : 'bg-sky-500/20 text-sky-800 dark:text-sky-300'
+                            }`}
+                          >
+                            {activeTier === 'pro' ? '👑 Pro' : '👑 Plus'}
+                          </span>
+                        )}
+                      </div>
                       <p className="truncate text-xs text-[#6b6f76] dark:text-[#989f9c]">
                         {profile.email}
                       </p>
@@ -322,10 +365,61 @@ export function Header({
                       💎 {(profile.gems ?? 0).toLocaleString()} {t.gemsUnit}
                     </span>
                   </div>
+                  <div className="mt-1.5 flex items-center justify-between text-xs">
+                    <span className="text-[#6b6f76] dark:text-[#a4aaa7]">
+                      {t.menuEmeraldsLabel}
+                    </span>
+                    <span
+                      id="menu-emeralds-value"
+                      className="font-semibold text-emerald-800 dark:text-emerald-300 tabular-nums"
+                    >
+                      ❇️ {(profile.emeralds ?? 0).toLocaleString()} {t.emeraldsUnit}
+                    </span>
+                  </div>
                 </div>
 
                 {/* Actions */}
                 <div className="mt-1.5 space-y-0.5">
+                  <button
+                    id="menu-membership-btn"
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      onOpenProfileModal('membership')
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-sm font-semibold text-amber-800 transition hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-500/15 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Crown className="h-4 w-4 text-amber-500" />
+                      <span>{t.menuMembershipBtn}</span>
+                    </span>
+                    {activeTier !== 'free' && (
+                      <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold">
+                        {activeTier === 'pro' ? 'Pro' : 'Plus'}
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    id="menu-quests-btn"
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      onOpenProfileModal('quests')
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-sm font-semibold text-emerald-800 transition hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-500/15 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Target className="h-4 w-4 text-emerald-500" />
+                      <span>{t.menuQuestsBtn}</span>
+                    </span>
+                    {hasClaimableQuest && (
+                      <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                    )}
+                  </button>
+
                   {profile.is_admin && (
                     <button
                       id="menu-admin-btn"
@@ -348,7 +442,7 @@ export function Header({
                     role="menuitem"
                     onClick={() => {
                       setMenuOpen(false)
-                      onOpenProfileModal()
+                      onOpenProfileModal('profile')
                     }}
                     className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-[#2f3437] transition hover:bg-[#2f3437]/[0.05] dark:text-[#eceeed] dark:hover:bg-white/[0.07] cursor-pointer"
                   >

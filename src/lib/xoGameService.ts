@@ -1,5 +1,6 @@
 import type { RealtimeChannel } from '@supabase/supabase-js'
 import type {
+  MembershipTier,
   RealtimeConnectionState,
   UserProfile,
   XoCell,
@@ -9,6 +10,7 @@ import type {
   XoSymbol,
 } from '../types'
 import { translateErrorMessage } from './authErrors'
+import { FREE_DAILY_HABIT_SLOTS } from './dailyRoutines'
 import { adjustBotMatchCredits, fetchUserCredits } from './dataService'
 import { getLocalDateString } from './date'
 import {
@@ -16,6 +18,13 @@ import {
   fetchProfileEconomy,
   getXoQuotaStatus,
 } from './economyService'
+import { normalizeUnlockedGrammarModes } from './grammarService'
+import {
+  getBotAccuracyMultiplier,
+  getEffectiveGameTimeoutSeconds,
+  normalizeBillingCycle,
+  normalizeMembershipTier,
+} from './membership'
 import { isSupabaseConfigured, supabase } from './supabase'
 
 export interface XoMultiplierTier {
@@ -223,6 +232,7 @@ export function isXoBotGameId(gameId: string | null | undefined): boolean {
 }
 
 let activeBotOrLocalXoGame: XoGame | null = null
+let activeXoBotHumanTier: MembershipTier = 'free'
 let botXoMoveTimer: number | null = null
 const localGameListeners = new Set<(game: XoGame) => void>()
 
@@ -235,17 +245,23 @@ function emitLocalGame(game: XoGame): void {
 
 /**
  * Balanced XO AI: blocks obvious threats (~82%) and takes winning moves (~85%),
- * while favoring center/corners (~55%) with fair openings so skilled players can win.
+ * scaled relatively by player's active membership tier (Study Plus: *0.90, Study Pro: *0.80).
  */
-function pickBalancedXoBotCell(board: XoCell[], botSymbol: XoSymbol): number {
+function pickBalancedXoBotCell(
+  board: XoCell[],
+  botSymbol: XoSymbol,
+  playerTier: MembershipTier = 'free',
+): number {
   const humanSymbol: XoSymbol = botSymbol === 'O' ? 'X' : 'O'
   const empty = board
     .map((c, idx) => (c === '' ? idx : -1))
     .filter((idx) => idx !== -1)
   if (empty.length === 0) return -1
 
-  // 1. Take immediate winning square most of the time (85%)
-  if (Math.random() < 0.85) {
+  const accuracyMult = getBotAccuracyMultiplier(playerTier)
+
+  // 1. Take immediate winning square most of the time (85% * mult)
+  if (Math.random() < 0.85 * accuracyMult) {
     for (const idx of empty) {
       const copy = [...board]
       copy[idx] = botSymbol
@@ -253,8 +269,8 @@ function pickBalancedXoBotCell(board: XoCell[], botSymbol: XoSymbol): number {
     }
   }
 
-  // 2. Block human's immediate winning threat (82%)
-  if (Math.random() < 0.82) {
+  // 2. Block human's immediate winning threat (82% * mult)
+  if (Math.random() < 0.82 * accuracyMult) {
     for (const idx of empty) {
       const copy = [...board]
       copy[idx] = humanSymbol
@@ -262,8 +278,8 @@ function pickBalancedXoBotCell(board: XoCell[], botSymbol: XoSymbol): number {
     }
   }
 
-  // 3. Balanced strategic preference (center / corners 55%, random open 45%)
-  if (Math.random() < 0.55) {
+  // 3. Balanced strategic preference (center / corners 55% * mult)
+  if (Math.random() < 0.55 * accuracyMult) {
     if (board[4] === '') return 4
     const openCorners = [0, 2, 6, 8].filter((c) => board[c] === '')
     if (openCorners.length > 0) {
@@ -301,7 +317,11 @@ function scheduleBotXoTurn(game: XoGame, humanUserId: string): void {
     ) {
       return
     }
-    const cell = pickBalancedXoBotCell(activeBotOrLocalXoGame.board, 'O')
+    const cell = pickBalancedXoBotCell(
+      activeBotOrLocalXoGame.board,
+      'O',
+      activeXoBotHumanTier,
+    )
     if (cell === -1) return
 
     const nextBoard: XoCell[] = [...activeBotOrLocalXoGame.board]
@@ -363,6 +383,7 @@ function scheduleBotXoTurn(game: XoGame, humanUserId: string): void {
 export async function startXoBotMatch(
   userId: string,
   multiplier: XoMultiplier,
+  playerTier: MembershipTier = 'free',
 ): Promise<XoGame> {
   const stake = multiplier * 5
   const payout = multiplier * 10
@@ -371,6 +392,7 @@ export async function startXoBotMatch(
   await consumeXoBotEntry(userId, multiplier)
 
   clearLocalTimers()
+  activeXoBotHumanTier = playerTier
   const nowIso = new Date().toISOString()
   const botGame: XoGame = {
     id: `bot-xo-${Date.now()}`,
@@ -666,6 +688,18 @@ export async function claimXoTimeout(
     throw new Error('GAME_NOT_FOUND')
   }
   if (activeBotOrLocalXoGame.status !== 'playing') return activeBotOrLocalXoGame
+
+  // Respect exact membership turn time bonus (11.5s for Study Plus, 13s for Study Pro) on player's own turn
+  const baseLimit =
+    activeBotOrLocalXoGame.turn_timeout_seconds || XO_TURN_TIMEOUT_SECONDS
+  const effectiveLimit =
+    activeBotOrLocalXoGame.current_turn === 'X'
+      ? getEffectiveGameTimeoutSeconds(baseLimit, activeXoBotHumanTier)
+      : baseLimit
+  const turnStartMs = Date.parse(activeBotOrLocalXoGame.turn_started_at ?? '')
+  if (!Number.isNaN(turnStartMs) && Date.now() - turnStartMs < effectiveLimit * 1000 - 150) {
+    return activeBotOrLocalXoGame
+  }
 
   clearLocalTimers()
   const nowIso = new Date().toISOString()
@@ -1085,11 +1119,52 @@ export function subscribeToProfileCredits(
         const patch: Partial<UserProfile> = {}
         if (typeof row.credits === 'number') patch.credits = row.credits
         if (typeof row.gems === 'number') patch.gems = row.gems
+        if (typeof row.emeralds === 'number') patch.emeralds = row.emeralds
         if (typeof row.gem_exchange_date === 'string' || row.gem_exchange_date === null) {
           patch.gem_exchange_date = row.gem_exchange_date as string | null
         }
         if (typeof row.gem_exchange_count === 'number') {
           patch.gem_exchange_count = row.gem_exchange_count
+        }
+        if (
+          typeof row.emerald_exchange_date === 'string' ||
+          row.emerald_exchange_date === null
+        ) {
+          patch.emerald_exchange_date = row.emerald_exchange_date as string | null
+        }
+        if (typeof row.emerald_exchange_count === 'number') {
+          patch.emerald_exchange_count = row.emerald_exchange_count
+        }
+        if (typeof row.daily_habit_slots === 'number') {
+          patch.daily_habit_slots = Math.max(
+            FREE_DAILY_HABIT_SLOTS,
+            row.daily_habit_slots,
+          )
+        }
+        if (typeof row.membership_tier === 'string') {
+          patch.membership_tier = normalizeMembershipTier(row.membership_tier)
+        }
+        if (
+          typeof row.membership_billing_cycle === 'string' ||
+          row.membership_billing_cycle === null
+        ) {
+          patch.membership_billing_cycle = normalizeBillingCycle(
+            row.membership_billing_cycle,
+          )
+        }
+        if (
+          typeof row.membership_expires_at === 'string' ||
+          row.membership_expires_at === null
+        ) {
+          patch.membership_expires_at = row.membership_expires_at as string | null
+        }
+        if (typeof row.membership_auto_renew === 'boolean') {
+          patch.membership_auto_renew = row.membership_auto_renew
+        }
+        if (Array.isArray(row.unlocked_grammar_modes)) {
+          patch.unlocked_grammar_modes = normalizeUnlockedGrammarModes(
+            row.unlocked_grammar_modes,
+          )
         }
         if (typeof row.xo_quota_date === 'string' || row.xo_quota_date === null) {
           patch.xo_quota_date = row.xo_quota_date as string | null

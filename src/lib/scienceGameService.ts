@@ -1,6 +1,7 @@
 import type { RealtimeChannel } from '@supabase/supabase-js'
 import { SCIENCE_QUESTION_BANK } from '../data/scienceQuestions'
 import type {
+  MembershipTier,
   RealtimeConnectionState,
   ScienceAnswerEntry,
   ScienceDifficulty,
@@ -12,6 +13,10 @@ import type {
 } from '../types'
 import { translateErrorMessage } from './authErrors'
 import { adjustBotMatchCredits, fetchUserCredits } from './dataService'
+import {
+  getBotAccuracyMultiplier,
+  getEffectiveGameTimeoutSeconds,
+} from './membership'
 import { isSupabaseConfigured, supabase } from './supabase'
 
 export const SCIENCE_TOTAL_QUESTIONS = 10
@@ -423,6 +428,7 @@ function isClientOnlyScienceGameId(gameId: string | null | undefined): boolean {
 
 let activeBotOrLocalScienceGame: ScienceGame | null = null
 let activeBotQuestionsById = new Map<string, ScienceQuestion>()
+let activeBotPlayerTier: MembershipTier = 'free'
 let botScienceAnswerTimer: number | null = null
 const localScienceListeners = new Set<(game: ScienceGame) => void>()
 
@@ -444,6 +450,7 @@ export function resetLocalScienceBotSession(): void {
   clearLocalScienceTimers()
   activeBotOrLocalScienceGame = null
   activeBotQuestionsById = new Map()
+  activeBotPlayerTier = 'free'
 }
 
 export function isValidScienceQuestion(q: ScienceQuestion | null | undefined): q is ScienceQuestion {
@@ -471,14 +478,15 @@ export function fisherYatesShuffle<T>(items: T[]): T[] {
 }
 
 /**
- * Tier-calibrated StudyBot response latency & accuracy:
- * - Easy: 5–8s think time, 50–60% accuracy
- * - Medium & Special: 6–12s think time, 70–75% accuracy
- * - Hard: 8–15s think time, 80–85% accuracy
+ * Tier-calibrated StudyBot response latency & relative accuracy scaling:
+ * - Free (1.00x): Easy 50–60% | Medium & Special 70–75% | Hard 80–85%
+ * - Study Plus (*0.90): Easy 45–54% | Medium & Special 63–67.5% | Hard 72–76.5%
+ * - Study Pro (*0.80): Easy 40–48% | Medium & Special 56–60% | Hard 64–68%
  */
 function getStudyBotScienceBehavior(
   difficulty: ScienceDifficulty,
   timeoutSeconds: number,
+  playerTier: MembershipTier = 'free',
 ): { delayMs: number; accuracy: number } {
   let minMs = 5000
   let maxMs = 8000
@@ -496,6 +504,10 @@ function getStudyBotScienceBehavior(
     minAcc = 0.8
     maxAcc = 0.85
   }
+
+  const accMult = getBotAccuracyMultiplier(playerTier)
+  minAcc *= accMult
+  maxAcc *= accMult
 
   // Clamp slightly under question timeout so StudyBot submits before timer hits 0
   const safeMaxMs = Math.min(maxMs, Math.max(minMs, timeoutSeconds * 1000 - 700))
@@ -524,6 +536,7 @@ function scheduleBotScienceAnswer(game: ScienceGame): void {
   const { delayMs, accuracy } = getStudyBotScienceBehavior(
     game.difficulty,
     game.question_timeout_seconds,
+    activeBotPlayerTier,
   )
 
   botScienceAnswerTimer = window.setTimeout(() => {
@@ -860,7 +873,10 @@ export async function startScienceBotMatch(
   subject: ScienceSubject,
   difficulty: ScienceDifficulty,
   multiplier: ScienceMultiplier = 1,
-  options?: { shouldAbortBeforeCharge?: () => boolean },
+  options?: {
+    shouldAbortBeforeCharge?: () => boolean
+    playerTier?: MembershipTier
+  },
 ): Promise<{ game: ScienceGame; preloadedQuestions: ScienceQuestion[] }> {
   const normSubject = normalizeScienceSubject(subject)
   const normDifficulty = normalizeScienceDifficulty(difficulty)
@@ -895,6 +911,7 @@ export async function startScienceBotMatch(
   }
 
   clearLocalScienceTimers()
+  activeBotPlayerTier = options?.playerTier ?? 'free'
   activeBotQuestionsById = new Map(
     preloadedQuestions.map((q) => [q.id.trim().toLowerCase(), q]),
   )
@@ -1339,8 +1356,14 @@ export async function submitScienceAnswer(
   const isCorrect = question ? choiceIndex === question.correct_index : false
   const startedMs =
     Date.parse(activeBotOrLocalScienceGame.question_started_at ?? '') || Date.now()
+  const myEffectiveTimeoutMs = Math.round(
+    getEffectiveGameTimeoutSeconds(
+      activeBotOrLocalScienceGame.question_timeout_seconds,
+      activeBotPlayerTier,
+    ) * 1000,
+  )
   const elapsedMs = Math.min(
-    activeBotOrLocalScienceGame.question_timeout_seconds * 1000,
+    myEffectiveTimeoutMs,
     Math.max(150, Date.now() - startedMs),
   )
 
@@ -1399,7 +1422,13 @@ export async function advanceScienceQuestion(
   }
 
   clearLocalScienceTimers()
-  const timeoutMs = activeBotOrLocalScienceGame.question_timeout_seconds * 1000
+  const baseTimeoutMs = activeBotOrLocalScienceGame.question_timeout_seconds * 1000
+  const playerATimeoutMs = Math.round(
+    getEffectiveGameTimeoutSeconds(
+      activeBotOrLocalScienceGame.question_timeout_seconds,
+      activeBotPlayerTier,
+    ) * 1000,
+  )
   let aAnswers = [...activeBotOrLocalScienceGame.player_a_answers]
   let bAnswers = [...activeBotOrLocalScienceGame.player_b_answers]
   let aTotalMs = activeBotOrLocalScienceGame.player_a_total_ms
@@ -1408,16 +1437,26 @@ export async function advanceScienceQuestion(
   if (!aAnswers.some((a) => a.q_index === qIndex)) {
     aAnswers = [
       ...aAnswers,
-      { q_index: qIndex, choice_index: -1, is_correct: false, elapsed_ms: timeoutMs },
+      {
+        q_index: qIndex,
+        choice_index: -1,
+        is_correct: false,
+        elapsed_ms: playerATimeoutMs,
+      },
     ]
-    aTotalMs += timeoutMs
+    aTotalMs += playerATimeoutMs
   }
   if (!bAnswers.some((a) => a.q_index === qIndex)) {
     bAnswers = [
       ...bAnswers,
-      { q_index: qIndex, choice_index: -1, is_correct: false, elapsed_ms: timeoutMs },
+      {
+        q_index: qIndex,
+        choice_index: -1,
+        is_correct: false,
+        elapsed_ms: baseTimeoutMs,
+      },
     ]
-    bTotalMs += timeoutMs
+    bTotalMs += baseTimeoutMs
   }
 
   const nowIso = new Date().toISOString()

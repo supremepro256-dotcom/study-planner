@@ -6,18 +6,23 @@ import {
   Minus,
   Plus,
   ShoppingBag,
+  Sparkles,
   Ticket,
 } from 'lucide-react'
 import { useState } from 'react'
 import { usePreferences } from '../context/preferencesStore'
 import {
   CREDITS_PER_GEM,
+  EMERALD_CREDIT_COST,
+  EMERALD_GEM_COST,
   XO_10X_PACK_GEM_COST,
   XO_10X_PACK_PLAYS,
   XO_5X_PACK_GEM_COST,
   XO_5X_PACK_PLAYS,
   buyXoQuotaPack,
   exchangeCreditsForGems,
+  exchangeForEmeralds,
+  getDailyEmeraldExchangeStatus,
   getDailyGemExchangeStatus,
   getXoQuotaStatus,
   redeemPromoCode,
@@ -47,11 +52,14 @@ export function ShopView({
 
   const [gemQty, setGemQty] = useState<number>(1)
   const [isExchanging, setIsExchanging] = useState(false)
+  const [emeraldQty, setEmeraldQty] = useState<number>(1)
+  const [isExchangingEmeralds, setIsExchangingEmeralds] = useState(false)
   const [buyingMode, setBuyingMode] = useState<5 | 10 | null>(null)
   const [redeemInput, setRedeemInput] = useState('')
   const [isRedeeming, setIsRedeeming] = useState(false)
 
   const gemDaily = getDailyGemExchangeStatus(profile)
+  const emeraldDaily = getDailyEmeraldExchangeStatus(profile)
   const quota5x = getXoQuotaStatus(profile, 5)
   const quota10x = getXoQuotaStatus(profile, 10)
 
@@ -65,11 +73,28 @@ export function ShopView({
     safeQty <= gemDaily.remaining &&
     profile.credits >= exchangeCreditCost
 
+  const maxAffordableEmeralds = Math.min(
+    Math.floor(profile.credits / EMERALD_CREDIT_COST),
+    Math.floor(profile.gems / EMERALD_GEM_COST),
+  )
+  const effectiveMaxEmeraldQty = Math.max(1, emeraldDaily.remaining)
+  const safeEmeraldQty = Math.min(Math.max(1, emeraldQty), effectiveMaxEmeraldQty)
+  const emeraldCreditCost = safeEmeraldQty * EMERALD_CREDIT_COST
+  const emeraldGemCost = safeEmeraldQty * EMERALD_GEM_COST
+  const canExchangeEmeralds =
+    emeraldDaily.remaining > 0 &&
+    safeEmeraldQty >= 1 &&
+    safeEmeraldQty <= emeraldDaily.remaining &&
+    profile.credits >= emeraldCreditCost &&
+    profile.gems >= emeraldGemCost
+
   const mapLocalizedEconomyError = (err: unknown): string => {
     const code = err instanceof Error ? err.message : ''
     if (code === 'INSUFFICIENT_CREDITS') return t.xoErrorInsufficient
     if (code === 'INSUFFICIENT_GEMS') return t.economyErrInsufficientGems
+    if (code === 'INSUFFICIENT_EMERALDS') return t.economyErrInsufficientEmeralds
     if (code === 'DAILY_GEM_LIMIT_REACHED') return t.shopExchangeLimitReached
+    if (code === 'DAILY_EMERALD_LIMIT_REACHED') return t.shopEmeraldLimitReached
     if (code === 'REDEEM_CODE_EMPTY') return t.redeemErrEmpty
     if (code === 'REDEEM_CODE_NOT_FOUND') return t.redeemErrNotFound
     if (code === 'REDEEM_CODE_EXPIRED') return t.redeemErrExpired
@@ -94,6 +119,28 @@ export function ShopView({
       onNotify(mapLocalizedEconomyError(err), 'error')
     } finally {
       setIsExchanging(false)
+    }
+  }
+
+  const handleExchangeEmeralds = async () => {
+    if (!canExchangeEmeralds || isExchangingEmeralds) return
+    setIsExchangingEmeralds(true)
+    try {
+      const next = await exchangeForEmeralds(profile.id, safeEmeraldQty)
+      onEconomyUpdated(next)
+      onNotify(
+        t.shopEmeraldSuccessToast(
+          safeEmeraldQty,
+          emeraldCreditCost,
+          emeraldGemCost,
+        ),
+        'success',
+      )
+      setEmeraldQty(1)
+    } catch (err) {
+      onNotify(mapLocalizedEconomyError(err), 'error')
+    } finally {
+      setIsExchangingEmeralds(false)
     }
   }
 
@@ -130,11 +177,17 @@ export function ShopView({
       onEconomyUpdated({
         credits: res.credits,
         gems: res.gems,
+        emeralds: res.emeralds,
         unlocked_achievements: res.unlockedAchievements,
       })
       setRedeemInput('')
       onNotify(
-        t.redeemSuccessToast(res.code, res.rewardCredits, res.rewardGems),
+        t.redeemSuccessToast(
+          res.code,
+          res.rewardCredits,
+          res.rewardGems,
+          res.rewardEmeralds,
+        ),
         'success',
       )
     } catch (err) {
@@ -174,6 +227,15 @@ export function ShopView({
               <span>💎</span>
               <span>
                 {profile.gems.toLocaleString()} {t.gemsUnit}
+              </span>
+            </span>
+            <span
+              id="shop-emeralds-pill"
+              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300/75 bg-emerald-50/90 px-3 py-1.5 text-xs font-bold text-emerald-900 dark:border-emerald-400/35 dark:bg-emerald-500/15 dark:text-emerald-200"
+            >
+              <span>❇️</span>
+              <span>
+                {(profile.emeralds ?? 0).toLocaleString()} {t.emeraldsUnit}
               </span>
             </span>
           </div>
@@ -315,7 +377,148 @@ export function ShopView({
         )}
       </div>
 
-      {/* Section 2: Buy Extra XO 5x & 10x Quotas */}
+      {/* Section 2: Exchange Credits + Gems -> Emeralds (120 Credits + 2 Gems = 1 Emerald, max 5/day) */}
+      <div
+        id="shop-emerald-exchange-card"
+        className={`${surfaceClass} rounded-2xl p-5 sm:p-6`}
+      >
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-2 text-base font-bold text-[#1e2326] dark:text-neutral-100">
+              <Sparkles className="h-4.5 w-4.5 text-emerald-600 dark:text-emerald-400" />
+              <span>{t.shopEmeraldTitle}</span>
+            </h3>
+            <p className="mt-1 text-xs text-[#4b5258] dark:text-neutral-300">
+              {t.shopEmeraldRateDesc}
+            </p>
+          </div>
+          <span
+            id="shop-emerald-daily-quota"
+            className={`rounded-full px-3 py-1 text-xs font-bold tabular-nums ${
+              emeraldDaily.remaining > 0
+                ? 'border border-emerald-300/75 bg-emerald-50/90 text-emerald-900 dark:border-emerald-400/35 dark:bg-emerald-500/15 dark:text-emerald-200'
+                : 'border border-rose-300/75 bg-rose-50/90 text-rose-800 dark:border-rose-400/35 dark:bg-rose-500/15 dark:text-rose-200'
+            }`}
+          >
+            {t.shopEmeraldTodayQuota(emeraldDaily.used, emeraldDaily.limit)}
+          </span>
+        </div>
+
+        {/* Daily Progress Bar */}
+        <div className="mt-3.5 h-2 w-full overflow-hidden rounded-full bg-[#2f3437]/10 dark:bg-white/12">
+          <div
+            className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-300"
+            style={{
+              width: `${Math.min(100, Math.round((emeraldDaily.used / emeraldDaily.limit) * 100))}%`,
+            }}
+          />
+        </div>
+
+        {emeraldDaily.remaining <= 0 ? (
+          <p className="mt-4 rounded-xl border border-amber-300/75 bg-amber-50/85 px-3.5 py-2.5 text-xs font-semibold text-amber-900 dark:border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-200">
+            {t.shopEmeraldLimitReached}
+          </p>
+        ) : (
+          <div className="mt-4 flex flex-col gap-4 rounded-2xl border border-[#2f3437]/10 bg-white/60 p-4 dark:border-white/10 dark:bg-white/[0.04] sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-[#4b5258] dark:text-neutral-300">
+                {t.shopEmeraldQtyLabel} ({t.shopEmeraldRemaining(emeraldDaily.remaining)})
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center rounded-xl border border-[#2f3437]/15 bg-white/90 dark:border-white/15 dark:bg-neutral-800">
+                  <button
+                    id="shop-emerald-dec-btn"
+                    type="button"
+                    disabled={safeEmeraldQty <= 1}
+                    onClick={() => setEmeraldQty((q) => Math.max(1, q - 1))}
+                    className="flex h-9 w-9 items-center justify-center text-[#2f3437] transition hover:bg-black/5 disabled:opacity-35 dark:text-neutral-100 dark:hover:bg-white/10 cursor-pointer"
+                  >
+                    <Minus className="h-4 w-4" />
+                  </button>
+                  <span
+                    id="shop-emerald-qty-value"
+                    className="min-w-10 text-center text-sm font-bold text-[#1e2326] dark:text-neutral-100 tabular-nums"
+                  >
+                    {safeEmeraldQty}
+                  </span>
+                  <button
+                    id="shop-emerald-inc-btn"
+                    type="button"
+                    disabled={safeEmeraldQty >= emeraldDaily.remaining}
+                    onClick={() =>
+                      setEmeraldQty((q) => Math.min(emeraldDaily.remaining, q + 1))
+                    }
+                    className="flex h-9 w-9 items-center justify-center text-[#2f3437] transition hover:bg-black/5 disabled:opacity-35 dark:text-neutral-100 dark:hover:bg-white/10 cursor-pointer"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {[1, 3].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    disabled={preset > emeraldDaily.remaining}
+                    onClick={() => setEmeraldQty(preset)}
+                    className="rounded-lg border border-[#2f3437]/12 bg-white/80 px-2.5 py-1.5 text-xs font-semibold text-[#2f3437] transition hover:bg-white disabled:opacity-35 dark:border-white/12 dark:bg-white/8 dark:text-neutral-200 dark:hover:bg-white/15 cursor-pointer"
+                  >
+                    {preset} ❇️
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  disabled={emeraldDaily.remaining <= 0}
+                  onClick={() =>
+                    setEmeraldQty(
+                      Math.max(
+                        1,
+                        Math.min(
+                          emeraldDaily.remaining,
+                          maxAffordableEmeralds > 0
+                            ? maxAffordableEmeralds
+                            : emeraldDaily.remaining,
+                        ),
+                      ),
+                    )
+                  }
+                  className="rounded-lg border border-emerald-400/50 bg-emerald-50/90 px-2.5 py-1.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100 dark:border-emerald-400/35 dark:bg-emerald-500/15 dark:text-emerald-200 cursor-pointer"
+                >
+                  Max
+                </button>
+              </div>
+              <p className="text-xs font-semibold text-[#1e2326] dark:text-neutral-200 tabular-nums">
+                {t.shopEmeraldCostLine(
+                  emeraldCreditCost,
+                  emeraldGemCost,
+                  safeEmeraldQty,
+                )}
+              </p>
+            </div>
+
+            <button
+              id="shop-exchange-emeralds-btn"
+              type="button"
+              disabled={!canExchangeEmeralds || isExchangingEmeralds}
+              onClick={() => void handleExchangeEmeralds()}
+              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-5 py-3 text-sm font-bold text-white shadow-md transition hover:from-emerald-700 hover:to-teal-700 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+            >
+              {isExchangingEmeralds ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>{t.shopExchangingEmeralds}</span>
+                </>
+              ) : (
+                <>
+                  <ArrowRightLeft className="h-4 w-4" />
+                  <span>{t.shopEmeraldBtn(safeEmeraldQty)}</span>
+                </>
+              )}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Section 3: Buy Extra XO 5x & 10x Quotas */}
       <div
         id="shop-xo-quota-card"
         className={`${surfaceClass} rounded-2xl p-5 sm:p-6`}

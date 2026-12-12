@@ -4,18 +4,25 @@ import {
   Droplets,
   Dumbbell,
   Loader2,
+  Lock,
   Moon,
   Plus,
   Sparkles,
   Sun,
   Trash2,
+  Unlock,
 } from 'lucide-react'
 import { type FormEvent, useMemo, useState } from 'react'
 import { usePreferences } from '../context/preferencesStore'
+import {
+  getEffectiveHabitSlots,
+  getNextHabitSlotPrice,
+} from '../lib/dailyRoutines'
 import { getLastNDays, getLocalDateString } from '../lib/date'
-import type { DailyHabit, HabitInput, SurfaceMode } from '../types'
+import type { DailyHabit, HabitInput, SurfaceMode, UserProfile } from '../types'
 
 interface DailyHabitsCardProps {
+  profile: UserProfile
   habits: DailyHabit[]
   isLoading: boolean
   surfaceMode: SurfaceMode
@@ -23,6 +30,7 @@ interface DailyHabitsCardProps {
   onToggleHabitDate: (habit: DailyHabit, dateStr: string) => void
   onDeleteHabit: (habit: DailyHabit) => void
   onSeedStarterHabits: () => Promise<void>
+  onBuyHabitSlot: () => Promise<void>
 }
 
 const HABIT_ICONS = [
@@ -41,6 +49,7 @@ function renderHabitIcon(iconId: string, className: string) {
 }
 
 export function DailyHabitsCard({
+  profile,
   habits,
   isLoading,
   surfaceMode,
@@ -48,6 +57,7 @@ export function DailyHabitsCard({
   onToggleHabitDate,
   onDeleteHabit,
   onSeedStarterHabits,
+  onBuyHabitSlot,
 }: DailyHabitsCardProps) {
   const { lang, t } = usePreferences()
   const todayStr = getLocalDateString()
@@ -56,8 +66,26 @@ export function DailyHabitsCard({
   const [icon, setIcon] = useState('droplets')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isSeeding, setIsSeeding] = useState(false)
+  const [isBuyingSlot, setIsBuyingSlot] = useState(false)
 
   const recentDays = useMemo(() => getLastNDays(7, lang), [lang])
+
+  // Grandfathering: existing accounts with >10 habits keep ALL existing slots unlocked
+  const effectiveSlots = getEffectiveHabitSlots(
+    profile.daily_habit_slots,
+    habits.length,
+  )
+  const isAtSlotLimit = habits.length >= effectiveSlots
+  const nextSlotNumber = effectiveSlots + 1
+  const nextSlotPrice = getNextHabitSlotPrice(effectiveSlots)
+  const canAffordNextSlot = profile.credits >= nextSlotPrice
+
+  const availableClassicPresets = useMemo(() => {
+    const existingSet = new Set(habits.map((h) => h.title.trim().toLowerCase()))
+    return t.habitsPresetsList.filter(
+      (preset) => !existingSet.has(preset.title.trim().toLowerCase()),
+    )
+  }, [habits, t.habitsPresetsList])
 
   const completedCount = useMemo(
     () =>
@@ -70,7 +98,7 @@ export function DailyHabitsCard({
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault()
     const clean = title.trim()
-    if (!clean || isSubmitting) return
+    if (!clean || isSubmitting || isAtSlotLimit) return
 
     setIsSubmitting(true)
     try {
@@ -82,7 +110,7 @@ export function DailyHabitsCard({
   }
 
   const handleQuickPreset = async (preset: { title: string; icon: string }) => {
-    if (isSubmitting) return
+    if (isSubmitting || isAtSlotLimit) return
     setIsSubmitting(true)
     try {
       await onAddHabit(preset)
@@ -100,6 +128,16 @@ export function DailyHabitsCard({
     }
   }
 
+  const handleBuySlot = async () => {
+    if (isBuyingSlot || !canAffordNextSlot) return
+    setIsBuyingSlot(true)
+    try {
+      await onBuyHabitSlot()
+    } finally {
+      setIsBuyingSlot(false)
+    }
+  }
+
   const panelClass = surfaceMode === 'solid' ? 'glass-panel-solid' : 'glass-panel'
 
   return (
@@ -110,21 +148,48 @@ export function DailyHabitsCard({
       {/* Header Row */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#C77D32]/15 text-[#B46B22] dark:bg-[#E09A4F]/20 dark:text-[#E7A965]">
               <Sparkles className="h-3.5 w-3.5" />
             </span>
             <h2 className="text-base font-semibold text-[#1e2326] dark:text-neutral-100">
               {t.habitsTitle}
             </h2>
+            <span
+              id="habits-slots-badge"
+              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                isAtSlotLimit
+                  ? 'border-amber-400/60 bg-amber-100/80 text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-200'
+                  : 'border-[#1e2326]/12 bg-white/70 text-[#4b5258] dark:border-white/15 dark:bg-white/[0.08] dark:text-neutral-200'
+              }`}
+            >
+              {t.habitSlotsBadge(habits.length, effectiveSlots)}
+            </span>
           </div>
           <p className="mt-0.5 text-xs text-[#4b5258] dark:text-neutral-300">
             {t.habitsSubtitle}
           </p>
         </div>
 
-        {/* Daily Habits Completion Pill */}
-        <div className="flex items-center gap-2">
+        {/* Daily Habits Completion Pill & Quick Unlock Slot */}
+        <div className="flex flex-wrap items-center gap-2">
+          {!isAtSlotLimit && (
+            <button
+              id="habits-header-buy-slot-btn"
+              type="button"
+              disabled={isBuyingSlot || !canAffordNextSlot}
+              onClick={() => void handleBuySlot()}
+              title={t.habitSlotLockedDesc(nextSlotNumber, nextSlotPrice)}
+              className="inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-50/85 px-2.5 py-1 text-[11px] font-semibold text-amber-900 transition hover:bg-amber-100 disabled:opacity-45 dark:border-amber-400/35 dark:bg-amber-500/15 dark:text-amber-200 dark:hover:bg-amber-500/25 cursor-pointer tabular-nums"
+            >
+              {isBuyingSlot ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Unlock className="h-3 w-3" />
+              )}
+              <span>{t.habitBuyExtraSlotShort(nextSlotNumber, nextSlotPrice)}</span>
+            </button>
+          )}
           {selectedDate !== todayStr && (
             <button
               type="button"
@@ -216,61 +281,129 @@ export function DailyHabitsCard({
         </div>
       </div>
 
-      {/* Add Daily Habit Inline Form */}
-      <form
-        onSubmit={handleSubmit}
-        className="mt-4 rounded-xl border border-[#1e2326]/12 bg-white/55 p-2.5 transition focus-within:border-[#C77D32]/55 focus-within:bg-white/85 dark:border-white/12 dark:bg-white/[0.06] dark:focus-within:border-[#E09A4F]/55 dark:focus-within:bg-white/[0.1]"
-      >
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            {/* Compact Icon Picker */}
-            <div className="flex shrink-0 items-center gap-0.5 rounded-lg bg-[#2f3437]/[0.04] p-0.5 dark:bg-white/[0.06]">
-              {HABIT_ICONS.slice(0, 4).map((item) => {
-                const IconComp = item.Icon
-                const active = icon === item.id
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    title={lang === 'en' ? item.labelEn : item.labelTh}
-                    onClick={() => setIcon(item.id)}
-                    className={`rounded-md p-1.5 transition cursor-pointer ${
-                      active
-                        ? 'bg-white text-[#B46B22] shadow-2xs dark:bg-[#2a312e] dark:text-[#E7A965]'
-                        : 'text-[#8b8e93] hover:text-[#2f3437] dark:text-[#888f8c] dark:hover:text-white'
-                    }`}
-                  >
-                    <IconComp className="h-3.5 w-3.5" />
-                  </button>
-                )
-              })}
+      {/* Add Daily Habit Form OR Slot-Limit Unlock Banner */}
+      {isAtSlotLimit ? (
+        <div
+          id="habits-slot-locked-card"
+          className="mt-4 flex flex-col gap-3 rounded-xl border border-amber-400/55 bg-amber-50/85 p-3.5 sm:flex-row sm:items-center sm:justify-between dark:border-amber-500/35 dark:bg-amber-950/35"
+        >
+          <div className="flex items-start gap-2.5">
+            <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/20 text-amber-800 dark:text-amber-300">
+              <Lock className="h-4 w-4" />
+            </span>
+            <div>
+              <p className="text-xs font-bold text-amber-950 dark:text-amber-100">
+                {t.habitSlotLockedTitle} ({habits.length}/{effectiveSlots})
+              </p>
+              <p className="mt-0.5 text-[11px] text-amber-900/85 dark:text-amber-200/85">
+                {t.habitSlotLockedDesc(nextSlotNumber, nextSlotPrice)}
+              </p>
+              {!canAffordNextSlot && (
+                <p className="mt-1 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                  {t.xoInsufficientWarning(nextSlotPrice, profile.credits)}
+                </p>
+              )}
             </div>
-
-            <input
-              id="habit-add-input"
-              type="text"
-              placeholder={t.habitsAddPlaceholder}
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              className="w-full min-w-0 bg-transparent text-sm text-[#2f3437] placeholder-[#9b9a97] outline-none dark:text-[#eceeed] dark:placeholder-[#787e7b]"
-            />
           </div>
 
           <button
-            id="habit-add-submit"
-            type="submit"
-            disabled={!title.trim() || isSubmitting}
-            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#B87028] px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-[#9F5F20] disabled:cursor-not-allowed disabled:opacity-45 dark:bg-[#C77D32] dark:hover:bg-[#B26D27] cursor-pointer"
+            id="habit-buy-slot-btn"
+            type="button"
+            disabled={isBuyingSlot || !canAffordNextSlot}
+            onClick={() => void handleBuySlot()}
+            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:from-amber-600 hover:to-orange-600 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer tabular-nums"
           >
-            {isSubmitting ? (
+            {isBuyingSlot ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
-              <Plus className="h-3.5 w-3.5" />
+              <Unlock className="h-3.5 w-3.5" />
             )}
-            <span>{t.habitsAddButton}</span>
+            <span>
+              {isBuyingSlot
+                ? t.habitBuyingSlot
+                : t.habitBuySlotBtn(nextSlotNumber, nextSlotPrice)}
+            </span>
           </button>
         </div>
-      </form>
+      ) : (
+        <form
+          onSubmit={handleSubmit}
+          className="mt-4 rounded-xl border border-[#1e2326]/12 bg-white/55 p-2.5 transition focus-within:border-[#C77D32]/55 focus-within:bg-white/85 dark:border-white/12 dark:bg-white/[0.06] dark:focus-within:border-[#E09A4F]/55 dark:focus-within:bg-white/[0.1]"
+        >
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              {/* Compact Icon Picker */}
+              <div className="flex shrink-0 items-center gap-0.5 rounded-lg bg-[#2f3437]/[0.04] p-0.5 dark:bg-white/[0.06]">
+                {HABIT_ICONS.slice(0, 4).map((item) => {
+                  const IconComp = item.Icon
+                  const active = icon === item.id
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      title={lang === 'en' ? item.labelEn : item.labelTh}
+                      onClick={() => setIcon(item.id)}
+                      className={`rounded-md p-1.5 transition cursor-pointer ${
+                        active
+                          ? 'bg-white text-[#B46B22] shadow-2xs dark:bg-[#2a312e] dark:text-[#E7A965]'
+                          : 'text-[#8b8e93] hover:text-[#2f3437] dark:text-[#888f8c] dark:hover:text-white'
+                      }`}
+                    >
+                      <IconComp className="h-3.5 w-3.5" />
+                    </button>
+                  )
+                })}
+              </div>
+
+              <input
+                id="habit-add-input"
+                type="text"
+                placeholder={t.habitsAddPlaceholder}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                className="w-full min-w-0 bg-transparent text-sm text-[#2f3437] placeholder-[#9b9a97] outline-none dark:text-[#eceeed] dark:placeholder-[#787e7b]"
+              />
+            </div>
+
+            <button
+              id="habit-add-submit"
+              type="submit"
+              disabled={!title.trim() || isSubmitting}
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#B87028] px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-[#9F5F20] disabled:cursor-not-allowed disabled:opacity-45 dark:bg-[#C77D32] dark:hover:bg-[#B26D27] cursor-pointer"
+            >
+              {isSubmitting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Plus className="h-3.5 w-3.5" />
+              )}
+              <span>{t.habitsAddButton}</span>
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Preserved Classic Quick-Add Presets (usable whenever slots are available!) */}
+      {!isAtSlotLimit && habits.length > 0 && availableClassicPresets.length > 0 && (
+        <div
+          id="habits-classic-presets-strip"
+          className="mt-2.5 flex flex-wrap items-center gap-1.5"
+        >
+          <span className="text-[11px] font-medium text-[#6b6f76] dark:text-neutral-400">
+            {t.habitClassicPresetsTitle}
+          </span>
+          {availableClassicPresets.map((preset) => (
+            <button
+              key={preset.title}
+              type="button"
+              disabled={isSubmitting}
+              onClick={() => void handleQuickPreset(preset)}
+              className="rounded-full border border-[#2f3437]/12 bg-white/75 px-2.5 py-0.5 text-[11px] font-medium text-[#3b4248] transition hover:border-[#C77D32]/50 hover:text-[#945619] disabled:opacity-50 dark:border-white/12 dark:bg-white/[0.06] dark:text-neutral-200 dark:hover:border-[#E09A4F]/50 dark:hover:text-[#EDB677] cursor-pointer"
+            >
+              + {preset.title}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Habits Checklist */}
       <div className="mt-4">
@@ -299,10 +432,10 @@ export function DailyHabitsCard({
               className="mt-3.5 inline-flex items-center gap-1.5 rounded-lg border border-[#C77D32]/30 bg-white px-3.5 py-2 text-xs font-medium text-[#945619] transition hover:bg-[#FBF4EC] disabled:opacity-50 dark:border-[#E09A4F]/30 dark:bg-white/[0.06] dark:text-[#EDB677] dark:hover:bg-white/[0.1] cursor-pointer"
             >
               <Sparkles className="h-3.5 w-3.5" />
-              <span>{isSeeding ? t.seedingTasks : t.habitsSeedButton}</span>
+              <span>{isSeeding ? t.seedingTasks : t.habitSeed10Btn}</span>
             </button>
 
-            {/* Quick Individual Presets */}
+            {/* Quick Individual Classic Presets */}
             <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5">
               <span className="text-[11px] text-[#8b8e93] dark:text-[#868c89]">
                 {t.habitsQuickPresets}
@@ -311,7 +444,7 @@ export function DailyHabitsCard({
                 <button
                   key={preset.title}
                   type="button"
-                  onClick={() => handleQuickPreset(preset)}
+                  onClick={() => void handleQuickPreset(preset)}
                   className="rounded-full border border-[#2f3437]/10 bg-white/80 px-2.5 py-1 text-[11px] text-[#52565c] transition hover:border-[#C77D32]/40 hover:text-[#945619] dark:border-white/10 dark:bg-white/[0.05] dark:text-[#c9cecc] dark:hover:border-[#E09A4F]/40 dark:hover:text-[#EDB677] cursor-pointer"
                 >
                   + {preset.title}

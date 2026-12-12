@@ -22,6 +22,14 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { usePreferences } from '../context/preferencesStore'
 import {
+  MEMBERSHIP_PLANS,
+  computeRemainingTimerSeconds,
+  formatTimerSecondsText,
+  getEffectiveGameTimeoutSeconds,
+  getEffectiveMembershipTier,
+} from '../lib/membership'
+import type { QuestEventType } from '../lib/questsService'
+import {
   SCIENCE_BOT_FALLBACK_SECONDS,
   SCIENCE_DIFFICULTY_OPTIONS,
   SCIENCE_MULTIPLIER_OPTIONS,
@@ -67,6 +75,7 @@ interface ScienceBattleArenaProps {
   surfaceMode: SurfaceMode
   onBackToPlanner: () => void
   onSyncCredits: () => Promise<void>
+  onQuestEventRecorded?: (eventType: QuestEventType) => void
   onNotify: (message: string, type?: ToastMessage['type']) => void
   onWaitingGameChange?: (waitingGameId: string | null) => void
 }
@@ -83,11 +92,13 @@ export function ScienceBattleArena({
   surfaceMode,
   onBackToPlanner,
   onSyncCredits,
+  onQuestEventRecorded,
   onNotify,
   onWaitingGameChange,
 }: ScienceBattleArenaProps) {
   const { lang, t } = usePreferences()
   const surfaceClass = surfaceMode === 'glass' ? 'glass-panel' : 'solid-panel'
+  const myMembershipTier = getEffectiveMembershipTier(profile)
 
   const [selectedSubject, setSelectedSubject] = useState<ScienceSubject>('physics')
   const [selectedDifficulty, setSelectedDifficulty] =
@@ -135,11 +146,14 @@ export function ScienceBattleArena({
   const roomConnRef = useRef<ScienceRoomConnection | null>(null)
   const pendingMatchStartBroadcastRef = useRef<ScienceGame | null>(null)
   const botSpawnTriggeredForIdRef = useRef<string | null>(null)
+  const recordedScienceFinishedIdsRef = useRef<Set<string>>(new Set())
+  const myMembershipTierRef = useRef(myMembershipTier)
   const prevStatusRef = useRef<string | null>(null)
   const lastAdvanceAttemptRef = useRef<number>(0)
   const tRef = useRef(t)
   const onNotifyRef = useRef(onNotify)
   const onSyncCreditsRef = useRef(onSyncCredits)
+  const onQuestEventRecordedRef = useRef(onQuestEventRecorded)
 
   useEffect(() => {
     isMountedRef.current = true
@@ -168,6 +182,35 @@ export function ScienceBattleArena({
   useEffect(() => {
     onSyncCreditsRef.current = onSyncCredits
   }, [onSyncCredits])
+
+  useEffect(() => {
+    onQuestEventRecordedRef.current = onQuestEventRecorded
+  }, [onQuestEventRecorded])
+
+  useEffect(() => {
+    myMembershipTierRef.current = myMembershipTier
+  }, [myMembershipTier])
+
+  const recordFinishedScienceMatchOnce = useCallback(
+    (finishedGame: ScienceGame) => {
+      if (
+        !finishedGame.id ||
+        recordedScienceFinishedIdsRef.current.has(finishedGame.id)
+      ) {
+        return
+      }
+      recordedScienceFinishedIdsRef.current.add(finishedGame.id)
+      onQuestEventRecordedRef.current?.('science_play')
+      const isQualifiedDifficulty =
+        finishedGame.difficulty === 'medium' ||
+        finishedGame.difficulty === 'hard' ||
+        finishedGame.difficulty === 'special'
+      if (finishedGame.winner_id === profile.id && isQualifiedDifficulty) {
+        onQuestEventRecordedRef.current?.('science_qualified_win')
+      }
+    },
+    [profile.id],
+  )
 
   // Report waiting room ID to parent hub so Back/Tab-switch cancels cleanly
   useEffect(() => {
@@ -258,11 +301,12 @@ export function ScienceBattleArena({
           void onSyncCreditsRef.current()
         } else if (merged.status === 'finished') {
           setConfirmForfeit(false)
+          recordFinishedScienceMatchOnce(merged)
           void onSyncCreditsRef.current()
         }
       }
     },
-    [profile.id],
+    [profile.id, recordFinishedScienceMatchOnce],
   )
 
   // Resume any active Science Battle room on mount & preload all 10 questions immediately
@@ -482,7 +526,10 @@ export function ScienceBattleArena({
               latest.subject,
               latest.difficulty,
               latest.player1_multiplier,
-              { shouldAbortBeforeCharge: isAborted },
+              {
+                shouldAbortBeforeCharge: isAborted,
+                playerTier: myMembershipTierRef.current,
+              },
             )
           if (isAborted()) {
             botTransitioningRoomIdRef.current = null
@@ -647,7 +694,8 @@ export function ScienceBattleArena({
     Boolean(currentQuestion) &&
     (questions.length >= expectedQuestionCount || loadedQuestions.settled)
 
-  // Per-difficulty question timer (Easy 10s / Medium 20s / Hard 30s / Special 20s) + 2.1s reveal auto-advance
+  // Per-difficulty question timer (Easy 10s / Medium 20s / Hard 30s / Special 20s)
+  // scaled on player's OWN side by active membership tier (Plus 1.15x -> 11.5s/23s/34.5s, Pro 1.30x -> 13s/26s/39s)
   const selectedDifficultyCfg = useMemo(
     () => getScienceDifficultyConfig(selectedDifficulty),
     [selectedDifficulty],
@@ -655,8 +703,12 @@ export function ScienceBattleArena({
   const currentQIndex = game?.current_question_index ?? 0
   const questionStartedAt = game?.question_started_at ?? null
   const roundCompletedAt = game?.round_completed_at ?? null
-  const questionTimeoutSeconds =
+  const baseQuestionTimeoutSeconds =
     game?.question_timeout_seconds ?? selectedDifficultyCfg.timeoutSeconds
+  const myEffectiveTimeoutSeconds = getEffectiveGameTimeoutSeconds(
+    baseQuestionTimeoutSeconds,
+    myMembershipTier,
+  )
   const isBotMatch = isScienceBotGameId(gameId)
   // Client-side StudyBot games always stamp question_started_at with local Date.now(),
   // so never apply Supabase server clock offset to Bot countdowns!
@@ -697,7 +749,7 @@ export function ScienceBattleArena({
         : NaN
       const bothAnsweredReady =
         !Number.isNaN(completedMs) && syncedNow - completedMs >= 1800
-      const timedOutReady = elapsedSec >= questionTimeoutSeconds + 0.35
+      const timedOutReady = elapsedSec >= myEffectiveTimeoutSeconds + 0.35
 
       if (bothAnsweredReady || timedOutReady) {
         if (now - lastAdvanceAttemptRef.current >= 1200) {
@@ -715,7 +767,7 @@ export function ScienceBattleArena({
             })
         }
       }
-    }, 200)
+    }, 100)
 
     return () => window.clearInterval(intervalId)
   }, [
@@ -724,7 +776,7 @@ export function ScienceBattleArena({
     currentQIndex,
     questionStartedAt,
     roundCompletedAt,
-    questionTimeoutSeconds,
+    myEffectiveTimeoutSeconds,
     areQuestionsReady,
     effectiveClockOffsetMs,
     profile.id,
@@ -740,25 +792,27 @@ export function ScienceBattleArena({
       !questionStartedAt ||
       !areQuestionsReady
     ) {
-      return questionTimeoutSeconds
+      return myEffectiveTimeoutSeconds
     }
     const startMs = Date.parse(questionStartedAt)
-    if (Number.isNaN(startMs)) return questionTimeoutSeconds
+    if (Number.isNaN(startMs)) return myEffectiveTimeoutSeconds
     const syncedNow = clockNowMs - effectiveClockOffsetMs
     const elapsedSec = (syncedNow - startMs) / 1000
-    return Math.max(
-      0,
-      Math.min(questionTimeoutSeconds, Math.ceil(questionTimeoutSeconds - elapsedSec)),
-    )
+    return computeRemainingTimerSeconds(elapsedSec, myEffectiveTimeoutSeconds)
   }, [
     gameId,
     gameStatus,
     questionStartedAt,
-    questionTimeoutSeconds,
+    myEffectiveTimeoutSeconds,
     areQuestionsReady,
     clockNowMs,
     effectiveClockOffsetMs,
   ])
+
+  const remainingTimerText = formatTimerSecondsText(
+    remainingSeconds,
+    myEffectiveTimeoutSeconds,
+  )
 
   const mySelectedStake = selectedDifficultyCfg.stake * selectedMultiplier
   const mySelectedPayout = selectedDifficultyCfg.payout * selectedMultiplier
@@ -882,7 +936,7 @@ export function ScienceBattleArena({
     const startedMs = Date.parse(active.question_started_at ?? '') || Date.now()
     const syncedNow = Date.now() - (isScienceBotGameId(active.id) ? 0 : serverClockOffsetMs)
     const elapsedMs = Math.min(
-      active.question_timeout_seconds * 1000,
+      Math.round(myEffectiveTimeoutSeconds * 1000),
       Math.max(150, Math.round(syncedNow - startedMs)),
     )
     const baseMyScore = isPlayerA ? active.player_a_score : active.player_b_score
@@ -1057,7 +1111,7 @@ export function ScienceBattleArena({
 
   const timerPct = Math.max(
     0,
-    Math.min(100, (remainingSeconds / questionTimeoutSeconds) * 100),
+    Math.min(100, (remainingSeconds / myEffectiveTimeoutSeconds) * 100),
   )
 
   const matchEconomy = useMemo(
@@ -1854,35 +1908,45 @@ export function ScienceBattleArena({
       ) : (
         /* Active Question Arena */
         <div className="space-y-4">
-          {/* Per-Difficulty Countdown Bar (Easy 10s / Medium 20s / Hard 30s) */}
+          {/* Per-Difficulty Countdown Bar (Easy 10s / Medium 20s / Hard 30s + Plus/Pro Bonus) */}
           {(() => {
             const urgentThreshold = Math.min(
               5,
-              Math.max(3, Math.ceil(questionTimeoutSeconds * 0.28)),
+              Math.max(3, Math.ceil(myEffectiveTimeoutSeconds * 0.28)),
             )
-            const warnThreshold = Math.ceil(questionTimeoutSeconds * 0.5)
+            const warnThreshold = Math.ceil(myEffectiveTimeoutSeconds * 0.5)
             const isUrgent = remainingSeconds <= urgentThreshold
             const isWarn = !isUrgent && remainingSeconds <= warnThreshold
 
             return (
               <div className="space-y-1.5 rounded-2xl border border-[#2f3437]/10 bg-white/60 p-3 dark:border-white/10 dark:bg-white/[0.05]">
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="font-semibold text-[#1e2326] dark:text-neutral-100">
                     {t.sciQuestionProgress(game.current_question_index + 1, totalQ)}
                   </span>
-                  <span
-                    id="science-question-timer"
-                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-bold tabular-nums ${
-                      isUrgent
-                        ? 'animate-pulse bg-red-500/18 text-red-700 dark:bg-red-500/25 dark:text-red-300'
-                        : isWarn
-                          ? 'bg-amber-500/18 text-amber-800 dark:bg-amber-400/20 dark:text-amber-200'
-                          : 'bg-[#2e483b]/12 text-[#2e483b] dark:bg-[#4d9a76]/20 dark:text-[#86d1ab]'
-                    }`}
-                  >
-                    <Clock className="h-3.5 w-3.5" />
-                    <span>{t.xoTurnTimerLabel(remainingSeconds)}</span>
-                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {myMembershipTier !== 'free' && (
+                      <span
+                        id="science-membership-time-badge"
+                        className="inline-flex items-center rounded-full bg-amber-500/18 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-400/20 dark:text-amber-200"
+                      >
+                        👑 {t.memberTimeBonusTag(MEMBERSHIP_PLANS[myMembershipTier].timeBonusPercent)}
+                      </span>
+                    )}
+                    <span
+                      id="science-question-timer"
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-bold tabular-nums ${
+                        isUrgent
+                          ? 'animate-pulse bg-red-500/18 text-red-700 dark:bg-red-500/25 dark:text-red-300'
+                          : isWarn
+                            ? 'bg-amber-500/18 text-amber-800 dark:bg-amber-400/20 dark:text-amber-200'
+                            : 'bg-[#2e483b]/12 text-[#2e483b] dark:bg-[#4d9a76]/20 dark:text-[#86d1ab]'
+                      }`}
+                    >
+                      <Clock className="h-3.5 w-3.5" />
+                      <span>{t.xoTurnTimerLabel(remainingTimerText)}</span>
+                    </span>
+                  </div>
                 </div>
                 <div className="h-2 w-full overflow-hidden rounded-full bg-[#2f3437]/10 dark:bg-white/12">
                   <div

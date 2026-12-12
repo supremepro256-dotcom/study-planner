@@ -1,3 +1,16 @@
+export type MembershipTier = 'free' | 'plus' | 'pro'
+
+export type MembershipBillingCycle = 'daily' | 'weekly'
+
+export type GrammarModeId =
+  | 'conversation'
+  | 'grammar'
+  | 'vocabulary'
+  | 'spot_error'
+  | 'reading_passage'
+
+export type ProfileModalTab = 'profile' | 'quests' | 'membership'
+
 export interface UserProfile {
   id: string
   email: string
@@ -10,8 +23,17 @@ export interface UserProfile {
   study_progress: number
   credits: number
   gems: number
+  emeralds: number
   gem_exchange_date?: string | null
   gem_exchange_count?: number
+  emerald_exchange_date?: string | null
+  emerald_exchange_count?: number
+  daily_habit_slots: number
+  membership_tier: MembershipTier
+  membership_billing_cycle?: MembershipBillingCycle | null
+  membership_expires_at?: string | null
+  membership_auto_renew: boolean
+  unlocked_grammar_modes: GrammarModeId[]
   xo_quota_date?: string | null
   xo_5x_free_used?: number
   xo_10x_free_used?: number
@@ -28,8 +50,17 @@ export interface UserProfile {
 export interface ProfileEconomySnapshot {
   credits: number
   gems: number
+  emeralds: number
   gem_exchange_date: string | null
   gem_exchange_count: number
+  emerald_exchange_date: string | null
+  emerald_exchange_count: number
+  daily_habit_slots: number
+  membership_tier: MembershipTier
+  membership_billing_cycle: MembershipBillingCycle | null
+  membership_expires_at: string | null
+  membership_auto_renew: boolean
+  unlocked_grammar_modes: GrammarModeId[]
   xo_quota_date: string | null
   xo_5x_free_used: number
   xo_10x_free_used: number
@@ -46,6 +77,7 @@ export interface RedeemCodeRecord {
   code: string
   reward_credits: number
   reward_gems: number
+  reward_emeralds: number
   max_uses: number
   used_count: number
   expires_at: string | null
@@ -61,9 +93,30 @@ export interface AdminUserSummary {
   friend_code: string
   credits: number
   gems: number
+  emeralds: number
+  membership_tier: MembershipTier
   login_streak: number
   is_admin: boolean
   created_at: string | null
+}
+
+export type QuestPeriodType = 'daily' | 'weekly'
+
+export interface QuestProgressRecord {
+  period_type: QuestPeriodType
+  period_key: string
+  xo_plays: number
+  science_plays: number
+  science_qualified_wins: number
+  chat_messages: number
+  habit_gt60_days: string[]
+  reward_claimed: boolean
+  claimed_at?: string | null
+}
+
+export interface QuestSnapshot {
+  daily: QuestProgressRecord
+  weekly: QuestProgressRecord
 }
 
 export interface StudyTask {
@@ -142,7 +195,7 @@ export interface ChatMessage {
 
 export type AppSection = 'planner' | 'minigame' | 'admin'
 
-export type MiniGameTab = 'xo' | 'science' | 'shop'
+export type MiniGameTab = 'xo' | 'science' | 'grammar' | 'shop'
 
 export type RealtimeConnectionState = 'connecting' | 'connected' | 'reconnecting'
 

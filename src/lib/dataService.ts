@@ -1,8 +1,11 @@
 import type { User } from '@supabase/supabase-js'
 import type {
   DailyHabit,
+  GrammarModeId,
   HabitInput,
   Language,
+  MembershipBillingCycle,
+  MembershipTier,
   StudyTask,
   TaskInput,
   UserProfile,
@@ -14,10 +17,22 @@ import {
 } from './achievements'
 import { translateErrorMessage } from './authErrors'
 import {
+  DEFAULT_FREE_DAILY_ROUTINES,
+  FREE_DAILY_HABIT_SLOTS,
+  getDefaultFreeRoutineInputs,
+} from './dailyRoutines'
+import {
   getLocalDateString,
   getOffsetDateString,
   getTomorrowDateString,
 } from './date'
+import { normalizeUnlockedGrammarModes } from './grammarService'
+import {
+  getDailyFreeCreditsAmount,
+  getEffectiveMembershipTier,
+  normalizeBillingCycle,
+  normalizeMembershipTier,
+} from './membership'
 import { calculateNextStreak } from './streak'
 import { generateLocalFriendCode } from './socialService'
 import { isSupabaseConfigured, supabase } from './supabase'
@@ -52,8 +67,17 @@ interface LocalStoredUser {
   study_progress?: number
   credits?: number
   gems?: number
+  emeralds?: number
   gem_exchange_date?: string | null
   gem_exchange_count?: number
+  emerald_exchange_date?: string | null
+  emerald_exchange_count?: number
+  daily_habit_slots?: number
+  membership_tier?: MembershipTier
+  membership_billing_cycle?: MembershipBillingCycle | null
+  membership_expires_at?: string | null
+  membership_auto_renew?: boolean
+  unlocked_grammar_modes?: GrammarModeId[]
   xo_quota_date?: string | null
   xo_5x_free_used?: number
   xo_10x_free_used?: number
@@ -147,50 +171,50 @@ function createSampleTasks(userId: string): StudyTask[] {
 }
 
 function createSampleHabits(userId: string): DailyHabit[] {
-  const nowIso = new Date().toISOString()
+  const nowMs = Date.now()
   const d0 = getLocalDateString()
   const d1 = getOffsetDateString(-1)
   const d2 = getOffsetDateString(-2)
   const d3 = getOffsetDateString(-3)
   const d4 = getOffsetDateString(-4)
 
-  return [
-    {
+  return DEFAULT_FREE_DAILY_ROUTINES.map((item, idx) => {
+    const ts = new Date(nowMs + idx * 1000).toISOString()
+    // Mark first 5 completed today (50%, just 2 taps from >60% quest threshold)
+    // and populate past 4 days for realistic dashboard graphs
+    let completedDates: string[] = []
+    if (idx < 3) {
+      completedDates = [d4, d3, d2, d1, d0]
+    } else if (idx < 5) {
+      completedDates = [d3, d1, d0]
+    } else if (idx < 7) {
+      completedDates = [d4, d2, d1]
+    }
+    return {
       id: createUuid(),
       user_id: userId,
-      title: 'ดื่มน้ำครบ 8 ขวด',
-      icon: 'droplets',
-      completed_dates: [d4, d3, d2, d1, d0],
-      created_at: nowIso,
-      updated_at: nowIso,
-    },
-    {
-      id: createUuid(),
-      user_id: userId,
-      title: 'ออกกำลังกาย 30 นาที',
-      icon: 'dumbbell',
-      completed_dates: [d3, d1, d0],
-      created_at: nowIso,
-      updated_at: nowIso,
-    },
-    {
-      id: createUuid(),
-      user_id: userId,
-      title: 'นอนก่อน 4 ทุ่ม',
-      icon: 'moon',
-      completed_dates: [d4, d2, d1],
-      created_at: nowIso,
-      updated_at: nowIso,
-    },
-  ]
+      title: item.titleTh,
+      icon: item.icon,
+      completed_dates: completedDates,
+      created_at: ts,
+      updated_at: ts,
+    }
+  })
 }
 
 function toUserProfile(u: LocalStoredUser): UserProfile {
   const credits =
     typeof u.credits === 'number' ? u.credits : DEFAULT_USER_CREDITS
   const gems = typeof u.gems === 'number' ? u.gems : 0
+  const emeralds = typeof u.emeralds === 'number' ? u.emeralds : 0
   const loginStreak = Math.max(u.login_streak ?? u.streak_count ?? 1, 1)
   const bestStreak = Math.max(loginStreak, u.longest_streak ?? 1)
+  const rawTier = normalizeMembershipTier(u.membership_tier)
+  const rawExpires = u.membership_expires_at ?? null
+  const activeTier = getEffectiveMembershipTier({
+    membership_tier: rawTier,
+    membership_expires_at: rawExpires,
+  })
   return {
     id: u.id,
     email: u.email,
@@ -203,8 +227,26 @@ function toUserProfile(u: LocalStoredUser): UserProfile {
     study_progress: u.study_progress ?? 0,
     credits,
     gems,
+    emeralds,
     gem_exchange_date: u.gem_exchange_date ?? null,
     gem_exchange_count: u.gem_exchange_count ?? 0,
+    emerald_exchange_date: u.emerald_exchange_date ?? null,
+    emerald_exchange_count: u.emerald_exchange_count ?? 0,
+    daily_habit_slots: Math.max(
+      FREE_DAILY_HABIT_SLOTS,
+      u.daily_habit_slots ?? FREE_DAILY_HABIT_SLOTS,
+    ),
+    membership_tier: activeTier,
+    membership_billing_cycle:
+      activeTier === 'free'
+        ? null
+        : normalizeBillingCycle(u.membership_billing_cycle),
+    membership_expires_at: activeTier === 'free' ? null : rawExpires,
+    membership_auto_renew:
+      activeTier === 'free' ? false : Boolean(u.membership_auto_renew),
+    unlocked_grammar_modes: normalizeUnlockedGrammarModes(
+      u.unlocked_grammar_modes,
+    ),
     xo_quota_date: u.xo_quota_date ?? null,
     xo_5x_free_used: u.xo_5x_free_used ?? 0,
     xo_10x_free_used: u.xo_10x_free_used ?? 0,
@@ -321,6 +363,15 @@ export async function syncSupabaseProfile(user: User): Promise<{
       typeof inserted.login_streak === 'number' ? inserted.login_streak : 1,
       typeof inserted.streak_count === 'number' ? inserted.streak_count : 1,
     )
+    const insertedRawTier = normalizeMembershipTier(inserted.membership_tier)
+    const insertedRawExp =
+      typeof inserted.membership_expires_at === 'string'
+        ? inserted.membership_expires_at
+        : null
+    const insertedActiveTier = getEffectiveMembershipTier({
+      membership_tier: insertedRawTier,
+      membership_expires_at: insertedRawExp,
+    })
 
     return {
       profile: {
@@ -335,11 +386,37 @@ export async function syncSupabaseProfile(user: User): Promise<{
         study_progress: inserted.study_progress ?? 0,
         credits: insertedCredits,
         gems: typeof inserted.gems === 'number' ? inserted.gems : 0,
+        emeralds: typeof inserted.emeralds === 'number' ? inserted.emeralds : 0,
         gem_exchange_date: inserted.gem_exchange_date ?? null,
         gem_exchange_count:
           typeof inserted.gem_exchange_count === 'number'
             ? inserted.gem_exchange_count
             : 0,
+        emerald_exchange_date: inserted.emerald_exchange_date ?? null,
+        emerald_exchange_count:
+          typeof inserted.emerald_exchange_count === 'number'
+            ? inserted.emerald_exchange_count
+            : 0,
+        daily_habit_slots: Math.max(
+          FREE_DAILY_HABIT_SLOTS,
+          typeof inserted.daily_habit_slots === 'number'
+            ? inserted.daily_habit_slots
+            : FREE_DAILY_HABIT_SLOTS,
+        ),
+        membership_tier: insertedActiveTier,
+        membership_billing_cycle:
+          insertedActiveTier === 'free'
+            ? null
+            : normalizeBillingCycle(inserted.membership_billing_cycle),
+        membership_expires_at:
+          insertedActiveTier === 'free' ? null : insertedRawExp,
+        membership_auto_renew:
+          insertedActiveTier === 'free'
+            ? false
+            : Boolean(inserted.membership_auto_renew),
+        unlocked_grammar_modes: normalizeUnlockedGrammarModes(
+          inserted.unlocked_grammar_modes,
+        ),
         xo_quota_date: inserted.xo_quota_date ?? null,
         xo_5x_free_used:
           typeof inserted.xo_5x_free_used === 'number'
@@ -466,6 +543,15 @@ export async function syncSupabaseProfile(user: User): Promise<{
     finalLoginStreak,
     typeof finalRow.longest_streak === 'number' ? finalRow.longest_streak : 1,
   )
+  const finalRawTier = normalizeMembershipTier(finalRow.membership_tier)
+  const finalRawExp =
+    typeof finalRow.membership_expires_at === 'string'
+      ? finalRow.membership_expires_at
+      : null
+  const finalActiveTier = getEffectiveMembershipTier({
+    membership_tier: finalRawTier,
+    membership_expires_at: finalRawExp,
+  })
 
   return {
     profile: {
@@ -480,11 +566,36 @@ export async function syncSupabaseProfile(user: User): Promise<{
       study_progress: finalRow.study_progress ?? 0,
       credits: finalCredits,
       gems: typeof finalRow.gems === 'number' ? finalRow.gems : 0,
+      emeralds: typeof finalRow.emeralds === 'number' ? finalRow.emeralds : 0,
       gem_exchange_date: finalRow.gem_exchange_date ?? null,
       gem_exchange_count:
         typeof finalRow.gem_exchange_count === 'number'
           ? finalRow.gem_exchange_count
           : 0,
+      emerald_exchange_date: finalRow.emerald_exchange_date ?? null,
+      emerald_exchange_count:
+        typeof finalRow.emerald_exchange_count === 'number'
+          ? finalRow.emerald_exchange_count
+          : 0,
+      daily_habit_slots: Math.max(
+        FREE_DAILY_HABIT_SLOTS,
+        typeof finalRow.daily_habit_slots === 'number'
+          ? finalRow.daily_habit_slots
+          : FREE_DAILY_HABIT_SLOTS,
+      ),
+      membership_tier: finalActiveTier,
+      membership_billing_cycle:
+        finalActiveTier === 'free'
+          ? null
+          : normalizeBillingCycle(finalRow.membership_billing_cycle),
+      membership_expires_at: finalActiveTier === 'free' ? null : finalRawExp,
+      membership_auto_renew:
+        finalActiveTier === 'free'
+          ? false
+          : Boolean(finalRow.membership_auto_renew),
+      unlocked_grammar_modes: normalizeUnlockedGrammarModes(
+        finalRow.unlocked_grammar_modes,
+      ),
       xo_quota_date: finalRow.xo_quota_date ?? null,
       xo_5x_free_used:
         typeof finalRow.xo_5x_free_used === 'number'
@@ -612,6 +723,13 @@ export async function signUpWithEmail(
     study_progress: 0,
     credits: DEFAULT_USER_CREDITS,
     gems: 0,
+    emeralds: 0,
+    daily_habit_slots: FREE_DAILY_HABIT_SLOTS,
+    membership_tier: 'free',
+    membership_billing_cycle: null,
+    membership_expires_at: null,
+    membership_auto_renew: false,
+    unlocked_grammar_modes: ['conversation'],
     is_admin: users.length === 0,
     last_login_date: today,
     created_at: new Date().toISOString(),
@@ -671,6 +789,14 @@ export async function signInWithEmail(
         ? users[idx].credits
         : DEFAULT_USER_CREDITS,
     gems: typeof users[idx].gems === 'number' ? users[idx].gems : 0,
+    emeralds: typeof users[idx].emeralds === 'number' ? users[idx].emeralds : 0,
+    daily_habit_slots: Math.max(
+      FREE_DAILY_HABIT_SLOTS,
+      users[idx].daily_habit_slots ?? FREE_DAILY_HABIT_SLOTS,
+    ),
+    unlocked_grammar_modes: normalizeUnlockedGrammarModes(
+      users[idx].unlocked_grammar_modes,
+    ),
     last_login_date: calc.last_login_date,
   }
   writeJson(LOCAL_USERS_KEY, users)
@@ -716,8 +842,15 @@ export async function enterPreviewDemoAccount(): Promise<AuthResult> {
       login_streak: 5,
       longest_streak: 5,
       study_progress: 50,
-      credits: 250,
-      gems: 3,
+      credits: 500,
+      gems: 25,
+      emeralds: 6,
+      daily_habit_slots: FREE_DAILY_HABIT_SLOTS,
+      membership_tier: 'free',
+      membership_billing_cycle: null,
+      membership_expires_at: null,
+      membership_auto_renew: false,
+      unlocked_grammar_modes: ['conversation'],
       is_admin: true,
       last_login_date: today,
       created_at: new Date().toISOString(),
@@ -731,7 +864,23 @@ export async function enterPreviewDemoAccount(): Promise<AuthResult> {
       changed = true
     }
     if (typeof demoUser.credits !== 'number') {
-      demoUser.credits = DEFAULT_USER_CREDITS
+      demoUser.credits = 500
+      changed = true
+    }
+    if (typeof demoUser.gems !== 'number') {
+      demoUser.gems = 25
+      changed = true
+    }
+    if (typeof demoUser.emeralds !== 'number') {
+      demoUser.emeralds = 6
+      changed = true
+    }
+    if (typeof demoUser.daily_habit_slots !== 'number') {
+      demoUser.daily_habit_slots = FREE_DAILY_HABIT_SLOTS
+      changed = true
+    }
+    if (!Array.isArray(demoUser.unlocked_grammar_modes)) {
+      demoUser.unlocked_grammar_modes = ['conversation']
       changed = true
     }
     if (changed) writeJson(LOCAL_USERS_KEY, users)
@@ -793,6 +942,7 @@ export interface DailyCreditClaimResult {
   claimed: boolean
   credits: number
   lastDailyCreditDate: string | null
+  rewardAmount: number
 }
 
 export async function fetchUserCreditStatus(userId: string): Promise<{
@@ -986,6 +1136,7 @@ export async function claimDailyFreeCredits(
     const row = (data ?? {}) as {
       claimed?: unknown
       credits?: unknown
+      reward_amount?: unknown
       last_daily_credit_date?: unknown
     }
 
@@ -997,10 +1148,14 @@ export async function claimDailyFreeCredits(
         typeof row.last_daily_credit_date === 'string'
           ? row.last_daily_credit_date
           : today,
+      rewardAmount:
+        typeof row.reward_amount === 'number' && row.reward_amount > 0
+          ? row.reward_amount
+          : DAILY_FREE_CREDITS,
     }
   }
 
-  // Local Preview Mode daily claim
+  // Local Preview Mode daily claim (respects active Study Plus / Study Pro membership!)
   const users = readJson<LocalStoredUser[]>(LOCAL_USERS_KEY, [])
   const idx = users.findIndex((u) => u.id === userId)
   if (idx === -1) {
@@ -1008,8 +1163,15 @@ export async function claimDailyFreeCredits(
       claimed: true,
       credits: DEFAULT_USER_CREDITS + DAILY_FREE_CREDITS,
       lastDailyCreditDate: today,
+      rewardAmount: DAILY_FREE_CREDITS,
     }
   }
+
+  const activeTier = getEffectiveMembershipTier({
+    membership_tier: normalizeMembershipTier(users[idx].membership_tier),
+    membership_expires_at: users[idx].membership_expires_at ?? null,
+  })
+  const rewardAmount = getDailyFreeCreditsAmount(activeTier)
 
   const currentCredits =
     typeof users[idx].credits === 'number'
@@ -1020,10 +1182,11 @@ export async function claimDailyFreeCredits(
       claimed: false,
       credits: currentCredits,
       lastDailyCreditDate: today,
+      rewardAmount,
     }
   }
 
-  const nextCredits = currentCredits + DAILY_FREE_CREDITS
+  const nextCredits = currentCredits + rewardAmount
   users[idx] = {
     ...users[idx],
     credits: nextCredits,
@@ -1034,6 +1197,7 @@ export async function claimDailyFreeCredits(
     claimed: true,
     credits: nextCredits,
     lastDailyCreditDate: today,
+    rewardAmount,
   }
 }
 
@@ -1601,22 +1765,18 @@ export async function deleteUserDailyHabit(
 export async function seedStarterDailyHabits(
   userId: string,
   lang: Language,
+  existingTitles: string[] = [],
+  maxSlots: number = FREE_DAILY_HABIT_SLOTS,
 ): Promise<DailyHabit[]> {
-  const templates: HabitInput[] =
-    lang === 'en'
-      ? [
-          { title: 'Drink 8 glasses of water', icon: 'droplets' },
-          { title: 'Exercise for 30 minutes', icon: 'dumbbell' },
-          { title: 'Sleep before 10 PM', icon: 'moon' },
-        ]
-      : [
-          { title: 'ดื่มน้ำครบ 8 ขวด', icon: 'droplets' },
-          { title: 'ออกกำลังกาย 30 นาที', icon: 'dumbbell' },
-          { title: 'นอนก่อน 4 ทุ่ม', icon: 'moon' },
-        ]
+  const templates = getDefaultFreeRoutineInputs(lang)
+  const existingSet = new Set(existingTitles.map((t) => t.trim().toLowerCase()))
+  const remainingSlots = Math.max(0, maxSlots - existingTitles.length)
+  const toCreate = templates
+    .filter((item) => !existingSet.has(item.title.trim().toLowerCase()))
+    .slice(0, remainingSlots)
 
   const created: DailyHabit[] = []
-  for (const item of templates) {
+  for (const item of toCreate) {
     const habit = await createUserDailyHabit(userId, item)
     created.push(habit)
   }

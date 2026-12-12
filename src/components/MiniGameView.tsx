@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Atom,
+  BookOpenCheck,
   Bot,
   CheckCircle2,
   Circle,
@@ -37,6 +38,15 @@ import {
 } from '../lib/dataService'
 import { getLocalDateString } from '../lib/date'
 import { fetchProfileEconomy, getXoQuotaStatus } from '../lib/economyService'
+import {
+  MEMBERSHIP_PLANS,
+  computeRemainingTimerSeconds,
+  formatTimerSecondsText,
+  getDailyFreeCreditsAmount,
+  getEffectiveGameTimeoutSeconds,
+  getEffectiveMembershipTier,
+} from '../lib/membership'
+import type { QuestEventType } from '../lib/questsService'
 import {
   cancelScienceMatchmaking,
   fetchActiveScienceGame,
@@ -74,6 +84,7 @@ import type {
   XoPlayerBrief,
 } from '../types'
 import { AchievementsModal } from './AchievementsModal'
+import { GrammarGameView } from './GrammarGameView'
 import { ScienceBattleArena } from './ScienceBattleArena'
 import { ShopView } from './ShopView'
 import { UserAvatar } from './UserAvatar'
@@ -83,6 +94,7 @@ interface MiniGameViewProps {
   surfaceMode: SurfaceMode
   onBackToPlanner: () => void
   onProfileEconomyUpdated: (patch: Partial<UserProfile>) => void
+  onQuestEventRecorded?: (eventType: QuestEventType) => void
   onNotify: (message: string, type?: ToastMessage['type']) => void
 }
 
@@ -109,12 +121,16 @@ export function MiniGameView({
   surfaceMode,
   onBackToPlanner,
   onProfileEconomyUpdated,
+  onQuestEventRecorded,
   onNotify,
 }: MiniGameViewProps) {
   const { lang, t } = usePreferences()
   const surfaceClass = surfaceMode === 'glass' ? 'glass-panel' : 'solid-panel'
 
-  // App Grid Home ('hub') vs individual screen ('xo' | 'science' | 'shop')
+  const myMembershipTier = getEffectiveMembershipTier(profile)
+  const dailyFreeCreditsAmount = getDailyFreeCreditsAmount(myMembershipTier)
+
+  // App Grid Home ('hub') vs individual screen ('xo' | 'science' | 'grammar' | 'shop')
   const [selectedGame, setSelectedGame] = useState<'hub' | MiniGameTab>('hub')
   const [isClaimingDaily, setIsClaimingDaily] = useState(false)
   const [dailyNowMs, setDailyNowMs] = useState<number>(() => Date.now())
@@ -178,6 +194,8 @@ export function MiniGameView({
   const prevStatusRef = useRef<string | null>(null)
   const lastTimeoutClaimAtRef = useRef<number>(0)
   const xoBotSpawnTriggeredForIdRef = useRef<string | null>(null)
+  const recordedXoFinishedIdsRef = useRef<Set<string>>(new Set())
+  const myMembershipTierRef = useRef(myMembershipTier)
   const prevUnlockedRef = useRef<Set<AchievementId>>(
     new Set(unlockedAchievements),
   )
@@ -185,6 +203,7 @@ export function MiniGameView({
   const tRef = useRef(t)
   const onNotifyRef = useRef(onNotify)
   const onProfileEconomyUpdatedRef = useRef(onProfileEconomyUpdated)
+  const onQuestEventRecordedRef = useRef(onQuestEventRecorded)
 
   useEffect(() => {
     isMountedRef.current = true
@@ -209,6 +228,22 @@ export function MiniGameView({
   useEffect(() => {
     onProfileEconomyUpdatedRef.current = onProfileEconomyUpdated
   }, [onProfileEconomyUpdated])
+
+  useEffect(() => {
+    onQuestEventRecordedRef.current = onQuestEventRecorded
+  }, [onQuestEventRecorded])
+
+  useEffect(() => {
+    myMembershipTierRef.current = myMembershipTier
+  }, [myMembershipTier])
+
+  const recordFinishedXoMatchOnce = useCallback((finishedGameId: string) => {
+    if (!finishedGameId || recordedXoFinishedIdsRef.current.has(finishedGameId)) {
+      return
+    }
+    recordedXoFinishedIdsRef.current.add(finishedGameId)
+    onQuestEventRecordedRef.current?.('xo_play')
+  }, [])
 
   // Notify & permanently sync to Supabase whenever a new credit or streak milestone is reached
   useEffect(() => {
@@ -311,7 +346,10 @@ export function MiniGameView({
       })
       setDailyNowMs(Date.now())
       if (result.claimed) {
-        onNotify(t.dailyCreditClaimedToast, 'success')
+        onNotify(
+          t.dailyCreditClaimedToastWithAmount(result.rewardAmount),
+          'success',
+        )
       } else {
         onNotify(t.dailyCreditAlreadyClaimedToast, 'info')
       }
@@ -365,11 +403,12 @@ export function MiniGameView({
         } else if (incoming.status === 'finished') {
           setXoSearchStartedAtMs(null)
           setConfirmForfeit(false)
+          recordFinishedXoMatchOnce(incoming.id)
           void syncCreditsFromStore()
         }
       }
     },
-    [syncCreditsFromStore],
+    [syncCreditsFromStore, recordFinishedXoMatchOnce],
   )
 
   // Resume active XO or Science Battle match & refresh full live economy status on mount
@@ -530,7 +569,11 @@ export function MiniGameView({
             }
           }
 
-          const botGame = await startXoBotMatch(profile.id, latest.multiplier)
+          const botGame = await startXoBotMatch(
+            profile.id,
+            latest.multiplier,
+            myMembershipTierRef.current,
+          )
           xoBotTransitioningRoomIdRef.current = null
           if (!isMountedRef.current) return
 
@@ -588,9 +631,21 @@ export function MiniGameView({
     )
   }, [gameId, gameStatus, xoSearchStartedAtMs, clockNowMs])
 
-  // 10-second XO turn countdown + server-verified timeout claim
+  // Derived XO turn info (computed BEFORE timer so Study Plus/Pro time bonus applies ONLY on player's own turn!)
+  const isPlayerX = game ? game.player_x_id === profile.id : true
+  const mySymbol = isPlayerX ? 'X' : 'O'
+  const isMyTurn =
+    Boolean(game) &&
+    game?.status === 'playing' &&
+    game.current_turn === mySymbol
+
+  // XO turn countdown (10s base; Study Plus 11.5s / Study Pro 13s on player's OWN turn — exact decimal preserved!)
   const turnStartedAt = game?.turn_started_at ?? null
-  const turnTimeoutSeconds = game?.turn_timeout_seconds ?? XO_TURN_TIMEOUT_SECONDS
+  const baseTurnTimeoutSeconds =
+    game?.turn_timeout_seconds ?? XO_TURN_TIMEOUT_SECONDS
+  const effectiveTurnTimeoutSeconds = isMyTurn
+    ? getEffectiveGameTimeoutSeconds(baseTurnTimeoutSeconds, myMembershipTier)
+    : baseTurnTimeoutSeconds
   const currentTurn = game?.current_turn ?? 'X'
 
   useEffect(() => {
@@ -611,7 +666,7 @@ export function MiniGameView({
       setClockNowMs(now)
       const elapsedSec = (now - startMs) / 1000
 
-      if (elapsedSec >= turnTimeoutSeconds + 0.35) {
+      if (elapsedSec >= effectiveTurnTimeoutSeconds + 0.35) {
         if (now - lastTimeoutClaimAtRef.current >= 1500) {
           lastTimeoutClaimAtRef.current = now
           void claimXoTimeout(gameId, profile.id)
@@ -624,14 +679,14 @@ export function MiniGameView({
             })
         }
       }
-    }, 250)
+    }, 100)
     return () => window.clearInterval(intervalId)
   }, [
     selectedGame,
     gameId,
     gameStatus,
     turnStartedAt,
-    turnTimeoutSeconds,
+    effectiveTurnTimeoutSeconds,
     currentTurn,
     profile.id,
     applyIncomingXoState,
@@ -639,16 +694,24 @@ export function MiniGameView({
 
   const remainingSeconds = useMemo(() => {
     if (!gameId || gameStatus !== 'playing' || !turnStartedAt) {
-      return turnTimeoutSeconds
+      return effectiveTurnTimeoutSeconds
     }
     const startMs = Date.parse(turnStartedAt)
-    if (Number.isNaN(startMs)) return turnTimeoutSeconds
+    if (Number.isNaN(startMs)) return effectiveTurnTimeoutSeconds
     const elapsedSec = (clockNowMs - startMs) / 1000
-    return Math.max(
-      0,
-      Math.min(turnTimeoutSeconds, Math.ceil(turnTimeoutSeconds - elapsedSec)),
-    )
-  }, [gameId, gameStatus, turnStartedAt, turnTimeoutSeconds, clockNowMs])
+    return computeRemainingTimerSeconds(elapsedSec, effectiveTurnTimeoutSeconds)
+  }, [
+    gameId,
+    gameStatus,
+    turnStartedAt,
+    effectiveTurnTimeoutSeconds,
+    clockNowMs,
+  ])
+
+  const remainingTimerText = formatTimerSecondsText(
+    remainingSeconds,
+    effectiveTurnTimeoutSeconds,
+  )
 
   const selectedTier = useMemo(
     () =>
@@ -762,8 +825,8 @@ export function MiniGameView({
   const handleCellClick = async (cellIndex: number) => {
     const active = gameRef.current
     if (!active || active.status !== 'playing' || isSubmittingMove) return
-    const mySymbol = active.player_x_id === profile.id ? 'X' : 'O'
-    if (active.current_turn !== mySymbol) return
+    const activeMySymbol = active.player_x_id === profile.id ? 'X' : 'O'
+    if (active.current_turn !== activeMySymbol) return
     if (active.board[cellIndex] !== '') return
 
     // 1. Optimistic local UI update + instant sub-second Realtime Broadcast to opponent (no DB wait!)
@@ -775,7 +838,7 @@ export function MiniGameView({
       xoConnRef.current?.broadcastMove({
         gameId: active.id,
         cellIndex,
-        symbol: mySymbol,
+        symbol: activeMySymbol,
         playerId: profile.id,
         game: optimistic,
       })
@@ -792,6 +855,7 @@ export function MiniGameView({
       if (updated.status === 'finished') {
         prevStatusRef.current = 'finished'
         setConfirmForfeit(false)
+        recordFinishedXoMatchOnce(updated.id)
         await syncCreditsFromStore()
       }
     } catch (err) {
@@ -834,13 +898,6 @@ export function MiniGameView({
     scienceWaitingIdRef.current = waitingId
   }, [])
 
-  // Derived XO gameplay info
-  const isPlayerX = game ? game.player_x_id === profile.id : true
-  const mySymbol = isPlayerX ? 'X' : 'O'
-  const isMyTurn =
-    Boolean(game) &&
-    game?.status === 'playing' &&
-    game.current_turn === mySymbol
   const winInfo = useMemo(
     () => (game ? getXoWinningLine(game.board) : null),
     [game],
@@ -866,7 +923,7 @@ export function MiniGameView({
 
   const timerPct = Math.max(
     0,
-    Math.min(100, (remainingSeconds / turnTimeoutSeconds) * 100),
+    Math.min(100, (remainingSeconds / effectiveTurnTimeoutSeconds) * 100),
   )
 
   const activeTierForGame = useMemo(() => {
@@ -1003,6 +1060,27 @@ export function MiniGameView({
             </div>
           </div>
 
+          {/* ❇️ Emeralds Balance right next to Gems */}
+          <div
+            id="minigame-emeralds-badge"
+            className="inline-flex items-center gap-2.5 rounded-2xl border border-emerald-300/80 bg-emerald-50/90 px-3.5 py-2 shadow-xs backdrop-blur-md dark:border-emerald-400/35 dark:bg-emerald-500/15"
+          >
+            <span
+              aria-hidden="true"
+              className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-400/25 text-lg dark:bg-emerald-400/20"
+            >
+              ❇️
+            </span>
+            <div className="leading-tight">
+              <p className="text-[10px] font-medium uppercase tracking-wide text-emerald-800/80 dark:text-emerald-300/80">
+                {t.yourEmeraldsLabel}
+              </p>
+              <p className="text-base font-bold text-emerald-900 dark:text-emerald-200 tabular-nums">
+                {(profile.emeralds ?? 0).toLocaleString()} {t.emeraldsUnit}
+              </p>
+            </div>
+          </div>
+
           {/* 🛍️ Shop Button */}
           <button
             id="minigame-shop-btn"
@@ -1092,7 +1170,7 @@ export function MiniGameView({
               <span>
                 {isClaimingDaily
                   ? t.dailyCreditClaiming
-                  : t.dailyCreditClaimBtn}
+                  : t.dailyCreditClaimBtnWithAmount(dailyFreeCreditsAmount)}
               </span>
             </button>
           )}
@@ -1118,6 +1196,11 @@ export function MiniGameView({
                 <Gamepad2 className="h-3.5 w-3.5 text-[#2e483b] dark:text-[#7ccba4]" />
                 <span>{t.miniGameTabXoTitle}</span>
               </>
+            ) : selectedGame === 'grammar' ? (
+              <>
+                <BookOpenCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-300" />
+                <span>{t.miniGameTabGrammarTitle}</span>
+              </>
             ) : selectedGame === 'shop' ? (
               <>
                 <ShoppingBag className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-300" />
@@ -1133,7 +1216,7 @@ export function MiniGameView({
         </div>
       )}
 
-      {/* Main Content: Compact Square App Grid Home vs Shop vs Active Game */}
+      {/* Main Content: Compact Square App Grid Home vs Shop vs Grammar vs Active Game */}
       {selectedGame === 'hub' ? (
         <div className={`${surfaceClass} rounded-2xl p-5 sm:p-6`}>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
@@ -1202,7 +1285,32 @@ export function MiniGameView({
               </p>
             </button>
 
-            {/* Square App Card 3: Shop (Gems, XO Quotas & Redeem Code) */}
+            {/* Square App Card 3: Grammar (5 Modes • Permanent Unlocks) */}
+            <button
+              id="minigame-card-grammar"
+              type="button"
+              onClick={() => void handleOpenGame('grammar')}
+              className="group relative flex aspect-square flex-col items-center justify-between rounded-2xl border border-[#2f3437]/12 bg-white/75 p-4 text-center shadow-xs transition duration-200 hover:-translate-y-0.5 hover:border-emerald-500/55 hover:bg-white/95 hover:shadow-md active:scale-[0.98] dark:border-white/12 dark:bg-white/[0.06] dark:hover:border-emerald-400/60 dark:hover:bg-white/[0.11] cursor-pointer"
+            >
+              <span className="self-end rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-200">
+                ❇️ {t.miniGameBadgeLive}
+              </span>
+
+              <div className="flex flex-col items-center">
+                <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-md transition-transform duration-200 group-hover:scale-105 sm:h-16 sm:w-16">
+                  <BookOpenCheck className="h-7 w-7 sm:h-8 sm:w-8" />
+                </span>
+                <p className="mt-3 text-sm font-bold text-[#1e2326] dark:text-neutral-100 sm:text-base">
+                  {t.miniGameTabGrammarTitle}
+                </p>
+              </div>
+
+              <p className="line-clamp-2 text-[11px] leading-snug text-[#52565c] dark:text-neutral-300">
+                {t.miniGameTabGrammarDesc}
+              </p>
+            </button>
+
+            {/* Square App Card 4: Shop (Gems, Emeralds, XO Quotas & Redeem Code) */}
             <button
               id="minigame-card-shop"
               type="button"
@@ -1226,30 +1334,6 @@ export function MiniGameView({
                 {t.shopSubtitle}
               </p>
             </button>
-
-            {/* Placeholder Square Card 4: Coming Soon */}
-            <div
-              id="minigame-card-coming-1"
-              aria-disabled="true"
-              className="flex aspect-square flex-col items-center justify-between rounded-2xl border border-dashed border-[#2f3437]/18 bg-white/40 p-4 text-center opacity-65 select-none dark:border-white/15 dark:bg-white/[0.03]"
-            >
-              <span className="self-end rounded-full bg-[#2f3437]/10 px-2 py-0.5 text-[10px] font-semibold text-[#52565c] dark:bg-white/10 dark:text-neutral-400">
-                {t.miniGameBadgeSoon}
-              </span>
-
-              <div className="flex flex-col items-center">
-                <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#2f3437]/8 text-2xl dark:bg-white/8 sm:h-16 sm:w-16">
-                  📚
-                </span>
-                <p className="mt-3 text-sm font-semibold text-[#4b5258] dark:text-neutral-300">
-                  {t.miniGameComingSoonTitle}
-                </p>
-              </div>
-
-              <p className="text-[11px] text-[#6b7280] dark:text-neutral-400">
-                {t.miniGameComingSoonSub1}
-              </p>
-            </div>
           </div>
         </div>
       ) : selectedGame === 'shop' ? (
@@ -1259,12 +1343,19 @@ export function MiniGameView({
           onEconomyUpdated={(patch) => onProfileEconomyUpdated(patch)}
           onNotify={onNotify}
         />
+      ) : selectedGame === 'grammar' ? (
+        <GrammarGameView
+          profile={profile}
+          onEconomyUpdated={(patch) => onProfileEconomyUpdated(patch)}
+          onNotify={(msg, tone) => onNotify(msg, tone)}
+        />
       ) : selectedGame === 'science' ? (
         <ScienceBattleArena
           profile={profile}
           surfaceMode={surfaceMode}
           onBackToPlanner={() => void handleBackToHub()}
           onSyncCredits={syncCreditsFromStore}
+          onQuestEventRecorded={onQuestEventRecorded}
           onNotify={onNotify}
           onWaitingGameChange={handleScienceWaitingChange}
         />
@@ -1776,19 +1867,29 @@ export function MiniGameView({
                     : t.xoOpponentTurnBanner(opponentBrief.display_name)}
                 </span>
 
-                <span
-                  id="xo-turn-timer"
-                  className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums ${
-                    remainingSeconds <= 3
-                      ? 'animate-pulse bg-red-500/18 text-red-700 dark:bg-red-500/25 dark:text-red-300'
-                      : remainingSeconds <= 5
-                        ? 'bg-amber-500/18 text-amber-800 dark:bg-amber-400/20 dark:text-amber-200'
-                        : 'bg-[#2e483b]/12 text-[#2e483b] dark:bg-[#4d9a76]/20 dark:text-[#86d1ab]'
-                  }`}
-                >
-                  <Clock className="h-3.5 w-3.5" />
-                  <span>{t.xoTurnTimerLabel(remainingSeconds)}</span>
-                </span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {isMyTurn && myMembershipTier !== 'free' && (
+                    <span
+                      id="xo-membership-time-badge"
+                      className="inline-flex items-center rounded-full bg-amber-500/18 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-400/20 dark:text-amber-200"
+                    >
+                      👑 {t.memberTimeBonusTag(MEMBERSHIP_PLANS[myMembershipTier].timeBonusPercent)}
+                    </span>
+                  )}
+                  <span
+                    id="xo-turn-timer"
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums ${
+                      remainingSeconds <= 3
+                        ? 'animate-pulse bg-red-500/18 text-red-700 dark:bg-red-500/25 dark:text-red-300'
+                        : remainingSeconds <= 5
+                          ? 'bg-amber-500/18 text-amber-800 dark:bg-amber-400/20 dark:text-amber-200'
+                          : 'bg-[#2e483b]/12 text-[#2e483b] dark:bg-[#4d9a76]/20 dark:text-[#86d1ab]'
+                    }`}
+                  >
+                    <Clock className="h-3.5 w-3.5" />
+                    <span>{t.xoTurnTimerLabel(remainingTimerText)}</span>
+                  </span>
+                </div>
               </div>
 
               <div className="h-2 w-full overflow-hidden rounded-full bg-[#2f3437]/10 dark:bg-white/12">

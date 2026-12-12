@@ -1,4 +1,4 @@
-import { Download, Loader2 } from 'lucide-react'
+import { Crown, Download, Loader2, Target } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AdminPanelView } from './components/AdminPanelView'
 import { AdvancedSettingsModal } from './components/AdvancedSettingsModal'
@@ -26,6 +26,7 @@ import { ToastContainer } from './components/Toast'
 import { usePreferences } from './context/preferencesStore'
 import { usePwaInstall } from './hooks/usePwaInstall'
 import { unlockAmbientVideoAudio } from './lib/ambientAudioEngine'
+import { getEffectiveHabitSlots } from './lib/dailyRoutines'
 import {
   createUserDailyHabit,
   createUserTask,
@@ -45,7 +46,12 @@ import {
   uploadUserAvatar,
 } from './lib/dataService'
 import { formatFullDate, getGreeting } from './lib/date'
+import {
+  buyDailyHabitSlot,
+  processMembershipRenewal,
+} from './lib/economyService'
 import { getSubjectDisplayName } from './lib/i18n'
+import { getEffectiveMembershipTier } from './lib/membership'
 import {
   WALLPAPER_AUTO_ROTATE_MS,
   getDailyBackgroundIndex,
@@ -64,6 +70,12 @@ import {
   subscribeDeviceToWebPush,
   unsubscribeDeviceFromWebPush,
 } from './lib/pushService'
+import {
+  type QuestEventType,
+  hasClaimableQuestReward,
+  recordQuestEvent,
+  syncQuestHabitStatus,
+} from './lib/questsService'
 import {
   type ChatAttachmentInput,
   editChatMessage,
@@ -87,6 +99,8 @@ import type {
   FriendProfile,
   FriendRelation,
   HabitInput,
+  ProfileModalTab,
+  QuestSnapshot,
   StudyTask,
   SurfaceMode,
   TaskInput,
@@ -148,12 +162,15 @@ export function App() {
   const [profile, setProfile] = useState<UserProfile | null>(null)
   const [tasks, setTasks] = useState<StudyTask[]>([])
   const [habits, setHabits] = useState<DailyHabit[]>([])
+  const [questSnapshot, setQuestSnapshot] = useState<QuestSnapshot | null>(null)
   const [isAuthChecking, setIsAuthChecking] = useState(true)
   const [isLoadingTasks, setIsLoadingTasks] = useState(false)
   const [isLoadingHabits, setIsLoadingHabits] = useState(false)
   const [selectedSubject, setSelectedSubject] = useState('ทั้งหมด')
   const [editingTask, setEditingTask] = useState<StudyTask | null>(null)
   const [profileModalOpen, setProfileModalOpen] = useState(false)
+  const [profileModalTab, setProfileModalTab] =
+    useState<ProfileModalTab>('profile')
   const [advancedSettingsOpen, setAdvancedSettingsOpen] = useState(false)
   const [activeSection, setActiveSection] = useState<AppSection>(() => {
     if (
@@ -166,6 +183,14 @@ export function App() {
   })
   const [onboardingOpen, setOnboardingOpen] = useState(false)
   const [toasts, setToasts] = useState<ToastMessage[]>([])
+
+  const handleOpenProfileModal = useCallback(
+    (tab: ProfileModalTab = 'profile') => {
+      setProfileModalTab(tab)
+      setProfileModalOpen(true)
+    },
+    [],
+  )
 
   const handleSelectSection = useCallback((section: AppSection) => {
     setActiveSection(section)
@@ -358,12 +383,19 @@ export function App() {
       setIsLoadingHabits(true)
       setIsLoadingRelations(true)
       try {
-        const [taskList, habitList] = await Promise.all([
+        const [taskList, habitList, renewalPatch] = await Promise.all([
           fetchUserTasks(userId),
           fetchUserDailyHabits(userId),
+          processMembershipRenewal(userId).catch(() => null),
         ])
         setTasks(taskList)
         setHabits(habitList)
+        if (renewalPatch) {
+          setProfile((prev) => (prev ? { ...prev, ...renewalPatch } : prev))
+        }
+        void syncQuestHabitStatus(userId, habitList)
+          .then((snap) => setQuestSnapshot(snap))
+          .catch(() => {})
         await refreshFriendRelations(userId, true)
       } catch (err) {
         addToast(
@@ -425,6 +457,7 @@ export function App() {
           setProfile(null)
           setTasks([])
           setHabits([])
+          setQuestSnapshot(null)
           setRelations([])
           setActiveChatFriend(null)
           setChatMessages([])
@@ -977,12 +1010,37 @@ export function App() {
     }
   }
 
+  const handleQuestEventRecorded = useCallback(
+    (eventType: QuestEventType) => {
+      if (!activeUserId) return
+      void recordQuestEvent(activeUserId, eventType)
+        .then((next) => {
+          if (next) setQuestSnapshot(next)
+        })
+        .catch(() => {})
+    },
+    [activeUserId],
+  )
+
   // Daily Habits Handlers
+  const syncHabitsToQuests = useCallback(
+    (userId: string, nextHabits: DailyHabit[]) => {
+      void syncQuestHabitStatus(userId, nextHabits)
+        .then((snap) => setQuestSnapshot(snap))
+        .catch(() => {})
+    },
+    [],
+  )
+
   const handleAddHabit = async (input: HabitInput) => {
     if (!profile) return
     try {
       const created = await createUserDailyHabit(profile.id, input)
-      setHabits((prev) => [...prev, created])
+      setHabits((prev) => {
+        const next = [...prev, created]
+        syncHabitsToQuests(profile.id, next)
+        return next
+      })
       addToast(t.toastHabitAdded(created.title))
     } catch (err) {
       addToast(
@@ -1000,13 +1058,15 @@ export function App() {
       ? habit.completed_dates.filter((d) => d !== dateStr)
       : [...habit.completed_dates, dateStr]
 
-    setHabits((prev) =>
-      prev.map((item) =>
+    setHabits((prev) => {
+      const next = prev.map((item) =>
         item.id === habit.id
           ? { ...item, completed_dates: nextDates }
           : item,
-      ),
-    )
+      )
+      syncHabitsToQuests(profile.id, next)
+      return next
+    })
 
     try {
       const updated = await toggleUserDailyHabitDate(
@@ -1018,9 +1078,11 @@ export function App() {
         prev.map((item) => (item.id === updated.id ? updated : item)),
       )
     } catch (err) {
-      setHabits((prev) =>
-        prev.map((item) => (item.id === habit.id ? habit : item)),
-      )
+      setHabits((prev) => {
+        const rolled = prev.map((item) => (item.id === habit.id ? habit : item))
+        syncHabitsToQuests(profile.id, rolled)
+        return rolled
+      })
       addToast(
         err instanceof Error ? err.message : 'ไม่สามารถอัปเดตกิจวัตรได้',
         'error',
@@ -1031,12 +1093,15 @@ export function App() {
   const handleDeleteHabit = async (habit: DailyHabit) => {
     if (!profile) return
     const previous = habits
-    setHabits((prev) => prev.filter((item) => item.id !== habit.id))
+    const nextList = habits.filter((item) => item.id !== habit.id)
+    setHabits(nextList)
+    syncHabitsToQuests(profile.id, nextList)
     try {
       await deleteUserDailyHabit(profile.id, habit.id)
       addToast(t.toastHabitDeleted, 'info')
     } catch (err) {
       setHabits(previous)
+      syncHabitsToQuests(profile.id, previous)
       addToast(
         err instanceof Error ? err.message : 'ไม่สามารถลบกิจวัตรได้',
         'error',
@@ -1047,14 +1112,48 @@ export function App() {
   const handleSeedStarterHabits = async () => {
     if (!profile) return
     try {
-      const created = await seedStarterDailyHabits(profile.id, lang)
-      setHabits((prev) => [...prev, ...created])
+      const effectiveSlots = getEffectiveHabitSlots(
+        profile.daily_habit_slots,
+        habits.length,
+      )
+      const created = await seedStarterDailyHabits(
+        profile.id,
+        lang,
+        habits.map((h) => h.title),
+        effectiveSlots,
+      )
+      setHabits((prev) => {
+        const next = [...prev, ...created]
+        syncHabitsToQuests(profile.id, next)
+        return next
+      })
       addToast(t.toastStarterHabitsAdded)
     } catch (err) {
       addToast(
         err instanceof Error ? err.message : 'ไม่สามารถเพิ่มตัวอย่างกิจวัตรได้',
         'error',
       )
+    }
+  }
+
+  const handleBuyHabitSlot = async () => {
+    if (!profile) return
+    try {
+      const res = await buyDailyHabitSlot(profile.id, habits.length)
+      handleProfileEconomyUpdated({
+        credits: res.credits,
+        daily_habit_slots: res.daily_habit_slots,
+      })
+      addToast(t.habitSlotBoughtToast(res.daily_habit_slots, res.pricePaid), 'success')
+    } catch (err) {
+      const code = err instanceof Error ? err.message : ''
+      if (code === 'INSUFFICIENT_CREDITS') {
+        addToast(t.xoErrorInsufficient, 'error')
+      } else if (code === 'ECONOMY_SCHEMA_NOT_READY') {
+        addToast(t.economyErrSchemaNotReady, 'error')
+      } else {
+        addToast(code || 'ไม่สามารถปลดล็อกช่องกิจวัตรได้', 'error')
+      }
     }
   }
 
@@ -1171,6 +1270,7 @@ export function App() {
             : r,
         ),
       )
+      handleQuestEventRecorded('chat_message')
     } catch (err) {
       addToast(
         err instanceof Error ? err.message : 'ไม่สามารถส่งข้อความได้',
@@ -1262,6 +1362,12 @@ export function App() {
     return count
   }, [relations])
 
+  const hasClaimableQuest = useMemo(
+    () => hasClaimableQuestReward(questSnapshot),
+    [questSnapshot],
+  )
+  const activeMembershipTier = getEffectiveMembershipTier(profile)
+
   return (
     <div className="relative min-h-dvh">
       <NatureBackground
@@ -1286,6 +1392,7 @@ export function App() {
             surfaceMode={surfaceMode}
             canInstallPwa={canInstall}
             socialBadgeCount={socialBadgeCount}
+            hasClaimableQuest={hasClaimableQuest}
             webPushStatus={webPushStatus}
             onSelectSection={handleSelectSection}
             onEnableWebPush={handleEnableWebPush}
@@ -1293,7 +1400,7 @@ export function App() {
             onOpenOnboardingTour={() => setOnboardingOpen(true)}
             onInstallPwa={handleInstallPwa}
             onToggleSurfaceMode={handleToggleSurfaceMode}
-            onOpenProfileModal={() => setProfileModalOpen(true)}
+            onOpenProfileModal={handleOpenProfileModal}
             onOpenAdvancedSettings={() => setAdvancedSettingsOpen(true)}
             onSignOut={handleSignOut}
           />
@@ -1304,10 +1411,11 @@ export function App() {
                 profile={profile}
                 surfaceMode={surfaceMode}
                 onBackToPlanner={() => handleSelectSection('planner')}
-                onSelfEconomyChanged={(credits, gems, unlocked) =>
+                onSelfEconomyChanged={(credits, gems, emeralds, unlocked) =>
                   handleProfileEconomyUpdated({
                     credits,
                     gems,
+                    emeralds,
                     unlocked_achievements: unlocked,
                   })
                 }
@@ -1319,20 +1427,61 @@ export function App() {
                 surfaceMode={surfaceMode}
                 onBackToPlanner={() => handleSelectSection('planner')}
                 onProfileEconomyUpdated={handleProfileEconomyUpdated}
+                onQuestEventRecorded={handleQuestEventRecorded}
                 onNotify={addToast}
               />
             ) : (
               <>
-                {/* Notion-style Minimalist Page Title Strip (always readable over any bright or dark sky) */}
-                <div className="animate-fade-up glass-panel flex flex-col justify-between gap-2 rounded-2xl px-5 py-4 sm:flex-row sm:items-center">
-                  <div>
+                {/* Notion-style Minimalist Page Title Strip + Quests & Study Plus/Pro shortcuts right beside Display Name */}
+                <div className="animate-fade-up glass-panel flex flex-col justify-between gap-3 rounded-2xl px-5 py-4 sm:flex-row sm:items-center">
+                  <div className="min-w-0">
                     <p className="text-xs font-medium text-[#4b5258] dark:text-neutral-300">
                       {formatFullDate(lang)}
                     </p>
-                    <h1 className="text-xl font-semibold tracking-tight text-[#1e2326] dark:text-neutral-100 sm:text-2xl">
-                      {getGreeting(lang)}, {profile.display_name}
-                    </h1>
-                    <p className="mt-0.5 text-xs text-[#4b5258] dark:text-neutral-300 sm:text-sm">
+                    <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                      <h1 className="text-xl font-semibold tracking-tight text-[#1e2326] dark:text-neutral-100 sm:text-2xl">
+                        {getGreeting(lang)}, {profile.display_name}
+                      </h1>
+                      {activeMembershipTier !== 'free' && (
+                        <span
+                          id="greeting-membership-badge"
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold shadow-xs ${
+                            activeMembershipTier === 'pro'
+                              ? 'bg-gradient-to-r from-amber-500 to-rose-500 text-white'
+                              : 'bg-gradient-to-r from-sky-500 to-indigo-600 text-white'
+                          }`}
+                        >
+                          <Crown className="h-3 w-3" />
+                          <span>
+                            {activeMembershipTier === 'pro'
+                              ? 'Study Pro'
+                              : 'Study Plus'}
+                          </span>
+                        </span>
+                      )}
+                      <button
+                        id="greeting-quests-btn"
+                        type="button"
+                        onClick={() => handleOpenProfileModal('quests')}
+                        className="relative inline-flex items-center gap-1.5 rounded-full border border-emerald-400/50 bg-emerald-50/90 px-3 py-1 text-xs font-semibold text-emerald-800 shadow-2xs transition hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/18 dark:text-emerald-200 dark:hover:bg-emerald-500/28 cursor-pointer"
+                      >
+                        <Target className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-300" />
+                        <span>{t.profileTabQuests}</span>
+                        {hasClaimableQuest && (
+                          <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                        )}
+                      </button>
+                      <button
+                        id="greeting-membership-btn"
+                        type="button"
+                        onClick={() => handleOpenProfileModal('membership')}
+                        className="inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-50/90 px-3 py-1 text-xs font-semibold text-amber-900 shadow-2xs transition hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/18 dark:text-amber-200 dark:hover:bg-amber-500/28 cursor-pointer"
+                      >
+                        <Crown className="h-3.5 w-3.5 text-amber-500" />
+                        <span>{t.profileTabMembership}</span>
+                      </button>
+                    </div>
+                    <p className="mt-1 text-xs text-[#4b5258] dark:text-neutral-300 sm:text-sm">
                       {t.subtitleFocus}
                     </p>
                   </div>
@@ -1388,6 +1537,7 @@ export function App() {
                 {/* Daily Habits Section */}
                 <div className="animate-fade-up">
                   <DailyHabitsCard
+                    profile={profile}
                     habits={habits}
                     isLoading={isLoadingHabits}
                     surfaceMode={surfaceMode}
@@ -1395,6 +1545,7 @@ export function App() {
                     onToggleHabitDate={handleToggleHabitDate}
                     onDeleteHabit={handleDeleteHabit}
                     onSeedStarterHabits={handleSeedStarterHabits}
+                    onBuyHabitSlot={handleBuyHabitSlot}
                   />
                 </div>
 
@@ -1487,7 +1638,14 @@ export function App() {
 
       {profile && profileModalOpen && (
         <EditProfileModal
+          key={profileModalTab}
           profile={profile}
+          initialTab={profileModalTab}
+          habits={habits}
+          questSnapshot={questSnapshot}
+          onQuestSnapshotChange={setQuestSnapshot}
+          onEconomyUpdated={handleProfileEconomyUpdated}
+          onNotify={addToast}
           onSaveDisplayName={handleSaveDisplayName}
           onUploadAvatar={handleUploadAvatar}
           onClose={() => setProfileModalOpen(false)}
