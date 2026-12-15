@@ -26,8 +26,10 @@ import { ToastContainer } from './components/Toast'
 import { usePreferences } from './context/preferencesStore'
 import { usePwaInstall } from './hooks/usePwaInstall'
 import { unlockAmbientVideoAudio } from './lib/ambientAudioEngine'
-import { getEffectiveHabitSlots } from './lib/dailyRoutines'
+import { splitHabitsByRoutineType } from './lib/dailyRoutines'
 import {
+  AVATAR_CHANGE_COST,
+  DISPLAY_NAME_CHANGE_COST,
   createUserDailyHabit,
   createUserTask,
   deleteUserDailyHabit,
@@ -1112,16 +1114,7 @@ export function App() {
   const handleSeedStarterHabits = async () => {
     if (!profile) return
     try {
-      const effectiveSlots = getEffectiveHabitSlots(
-        profile.daily_habit_slots,
-        habits.length,
-      )
-      const created = await seedStarterDailyHabits(
-        profile.id,
-        lang,
-        habits.map((h) => h.title),
-        effectiveSlots,
-      )
+      const created = await seedStarterDailyHabits(profile.id, lang, habits)
       setHabits((prev) => {
         const next = [...prev, ...created]
         syncHabitsToQuests(profile.id, next)
@@ -1139,16 +1132,22 @@ export function App() {
   const handleBuyHabitSlot = async () => {
     if (!profile) return
     try {
-      const res = await buyDailyHabitSlot(profile.id, habits.length)
+      const { personalHabits } = splitHabitsByRoutineType(habits)
+      const res = await buyDailyHabitSlot(profile.id, personalHabits.length)
       handleProfileEconomyUpdated({
         credits: res.credits,
         daily_habit_slots: res.daily_habit_slots,
       })
-      addToast(t.habitSlotBoughtToast(res.daily_habit_slots, res.pricePaid), 'success')
+      addToast(
+        t.habitSlotBoughtToast(res.purchasedSlots, res.pricePaid),
+        'success',
+      )
     } catch (err) {
       const code = err instanceof Error ? err.message : ''
       if (code === 'INSUFFICIENT_CREDITS') {
         addToast(t.xoErrorInsufficient, 'error')
+      } else if (code === 'MAX_PERSONAL_HABIT_SLOTS_REACHED') {
+        addToast(t.habitSlotMaxReachedErr, 'info')
       } else if (code === 'ECONOMY_SCHEMA_NOT_READY') {
         addToast(t.economyErrSchemaNotReady, 'error')
       } else {
@@ -1323,18 +1322,24 @@ export function App() {
 
   const handleSaveDisplayName = async (nextName: string) => {
     if (!profile) return
-    const saved = await updateProfileDisplayName(profile.id, nextName)
-    setProfile((prev) => (prev ? { ...prev, display_name: saved } : prev))
-    addToast(t.toastNameUpdated)
+    const res = await updateProfileDisplayName(profile.id, nextName)
+    setProfile((prev) =>
+      prev
+        ? { ...prev, display_name: res.displayName, credits: res.credits }
+        : prev,
+    )
+    addToast(t.toastNameUpdatedWithCost(DISPLAY_NAME_CHANGE_COST), 'success')
   }
 
   const handleUploadAvatar = async (file: File) => {
     if (!profile) return
-    const nextAvatarUrl = await uploadUserAvatar(profile.id, file)
+    const res = await uploadUserAvatar(profile.id, file)
     setProfile((prev) =>
-      prev ? { ...prev, avatar_url: nextAvatarUrl } : prev,
+      prev
+        ? { ...prev, avatar_url: res.avatarUrl, credits: res.credits }
+        : prev,
     )
-    addToast(t.toastAvatarUpdated)
+    addToast(t.toastAvatarUpdatedWithCost(AVATAR_CHANGE_COST), 'success')
   }
 
   const handleInstallPwa = async () => {

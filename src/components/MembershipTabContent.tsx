@@ -1,10 +1,12 @@
 import {
+  ArrowLeftRight,
   Bot,
   CheckCircle2,
   Clock,
   Coins,
   Crown,
   Loader2,
+  Lock,
   RefreshCw,
   ShieldOff,
   Sparkles,
@@ -34,15 +36,24 @@ export function MembershipTabContent({
   onNotify,
 }: MembershipTabContentProps) {
   const { lang, t } = usePreferences()
-  const [autoRenew, setAutoRenew] = useState(false)
-  const [billingCycle, setBillingCycle] =
-    useState<MembershipBillingCycle>('daily')
+  const activeTier = getEffectiveMembershipTier(profile)
+  const currentCycle: MembershipBillingCycle | null =
+    activeTier === 'free'
+      ? null
+      : (profile.membership_billing_cycle ?? 'daily')
+
+  const [autoRenew, setAutoRenew] = useState(
+    activeTier !== 'free' ? Boolean(profile.membership_auto_renew) : false,
+  )
+  const [billingCycle, setBillingCycle] = useState<MembershipBillingCycle>(
+    currentCycle ?? 'daily',
+  )
+  const [changePlanOpen, setChangePlanOpen] = useState(false)
   const [subscribingTier, setSubscribingTier] = useState<'plus' | 'pro' | null>(
     null,
   )
   const [cancellingAutoRenew, setCancellingAutoRenew] = useState(false)
 
-  const activeTier = getEffectiveMembershipTier(profile)
   const currentGems = profile.gems ?? 0
 
   const formatExpiry = (iso: string | null | undefined): string => {
@@ -55,8 +66,27 @@ export function MembershipTabContent({
     }).format(d)
   }
 
+  const getProjectedExpiryIso = (cycle: MembershipBillingCycle): string | null => {
+    if (activeTier === 'free' || !profile.membership_expires_at) return null
+    const curExpMs = Date.parse(profile.membership_expires_at)
+    if (Number.isNaN(curExpMs)) return null
+    const durationMs = (cycle === 'weekly' ? 7 : 1) * 24 * 60 * 60 * 1000
+    return new Date(curExpMs + durationMs).toISOString()
+  }
+
+  const handleToggleChangePlan = () => {
+    setChangePlanOpen((prev) => !prev)
+  }
+
   const handleSubscribe = async (tier: 'plus' | 'pro') => {
     if (subscribingTier || cancellingAutoRenew) return
+
+    // Client-side guard against duplicate purchase of exact active plan + cycle
+    if (activeTier === tier && currentCycle === billingCycle) {
+      onNotify(t.memberAlreadyOnPlanToast, 'info')
+      return
+    }
+
     const cost = getMembershipPriceGems(tier, billingCycle)
     if (currentGems < cost) {
       onNotify(t.economyErrInsufficientGems, 'error')
@@ -80,10 +110,13 @@ export function MembershipTabContent({
         membership_expires_at: snap.membership_expires_at,
         membership_auto_renew: snap.membership_auto_renew,
       })
+      setChangePlanOpen(false)
       onNotify(t.memberSubscribedToast(MEMBERSHIP_PLANS[tier].name), 'success')
     } catch (err) {
       const msg = err instanceof Error ? err.message : ''
-      if (msg === 'INSUFFICIENT_GEMS') {
+      if (msg === 'ALREADY_ON_CURRENT_PLAN') {
+        onNotify(t.memberAlreadyOnPlanToast, 'info')
+      } else if (msg === 'INSUFFICIENT_GEMS') {
         onNotify(t.economyErrInsufficientGems, 'error')
       } else if (msg === 'ECONOMY_SCHEMA_NOT_READY') {
         onNotify(t.economyErrSchemaNotReady, 'error')
@@ -106,6 +139,7 @@ export function MembershipTabContent({
         membership_expires_at: snap.membership_expires_at,
         membership_auto_renew: snap.membership_auto_renew,
       })
+      setAutoRenew(false)
       onNotify(t.memberAutoRenewCancelledToast, 'info')
     } catch (err) {
       const msg = err instanceof Error ? err.message : ''
@@ -143,6 +177,13 @@ export function MembershipTabContent({
     },
   ]
 
+  const currentCycleText =
+    currentCycle === 'weekly'
+      ? t.memberCycleWeeklyShort
+      : currentCycle === 'daily'
+        ? t.memberCycleDailyShort
+        : ''
+
   return (
     <div id="membership-tab-content" className="space-y-4">
       {/* Header & Current Membership Status */}
@@ -161,7 +202,7 @@ export function MembershipTabContent({
             <p className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
               {t.memberCurrentPlanLabel}
             </p>
-            <div className="mt-0.5 flex items-center gap-2">
+            <div className="mt-0.5 flex flex-wrap items-center gap-2">
               <Crown
                 className={`h-4 w-4 ${
                   activeTier === 'pro'
@@ -181,6 +222,18 @@ export function MembershipTabContent({
                     ? 'Study Plus'
                     : t.memberFreeLabel}
               </span>
+              {activeTier !== 'free' && (
+                <span
+                  id="membership-current-plan-pill"
+                  className="inline-flex items-center gap-1 rounded-full bg-emerald-100/95 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-200"
+                >
+                  <CheckCircle2 className="h-3 w-3" />
+                  <span>
+                    {t.memberCurrentPlanBadge}
+                    {currentCycleText ? ` • ${currentCycleText}` : ''}
+                  </span>
+                </span>
+              )}
             </div>
           </div>
 
@@ -192,40 +245,89 @@ export function MembershipTabContent({
         </div>
 
         {activeTier !== 'free' && (
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pt-1 border-t border-black/5 dark:border-white/10">
-            <div className="space-y-0.5 text-xs text-neutral-700 dark:text-neutral-200">
-              {profile.membership_expires_at && (
-                <p>{t.memberActiveUntil(formatExpiry(profile.membership_expires_at))}</p>
-              )}
-              <p className="inline-flex items-center gap-1.5 text-[11px] font-medium text-neutral-600 dark:text-neutral-300">
-                <RefreshCw className="h-3 w-3" />
-                <span id="membership-autorenew-status">
-                  {profile.membership_auto_renew
-                    ? t.memberAutoRenewOn
-                    : t.memberAutoRenewOff}
-                </span>
-              </p>
+          <div className="flex flex-col gap-2.5 pt-2 border-t border-black/5 dark:border-white/10">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div className="space-y-0.5 text-xs text-neutral-700 dark:text-neutral-200">
+                {profile.membership_expires_at && (
+                  <p id="membership-expiry-text" className="font-medium">
+                    {t.memberActiveUntil(
+                      formatExpiry(profile.membership_expires_at),
+                    )}
+                  </p>
+                )}
+                <p className="inline-flex items-center gap-1.5 text-[11px] font-medium text-neutral-600 dark:text-neutral-300">
+                  <RefreshCw className="h-3 w-3" />
+                  <span id="membership-autorenew-status">
+                    {profile.membership_auto_renew
+                      ? t.memberAutoRenewOn
+                      : t.memberAutoRenewOff}
+                  </span>
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  id="membership-change-plan-btn"
+                  type="button"
+                  onClick={handleToggleChangePlan}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-300 bg-white/90 px-3 py-1.5 text-xs font-semibold text-indigo-700 shadow-2xs hover:bg-indigo-50 dark:border-indigo-700/80 dark:bg-indigo-950/50 dark:text-indigo-200 dark:hover:bg-indigo-950/80 transition-colors cursor-pointer"
+                >
+                  <ArrowLeftRight className="h-3.5 w-3.5" />
+                  <span>
+                    {changePlanOpen
+                      ? t.memberChangePlanCloseBtn
+                      : t.memberChangePlanBtn}
+                  </span>
+                </button>
+
+                {profile.membership_auto_renew && (
+                  <button
+                    id="membership-cancel-autorenew-btn"
+                    type="button"
+                    disabled={cancellingAutoRenew}
+                    onClick={() => void handleCancelAutoRenew()}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-800/80 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-950/80 transition-colors disabled:opacity-60 cursor-pointer"
+                  >
+                    {cancellingAutoRenew ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <ShieldOff className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {cancellingAutoRenew
+                        ? t.memberCancellingAutoRenew
+                        : t.memberCancelAutoRenewBtn}
+                    </span>
+                  </button>
+                )}
+              </div>
             </div>
 
-            {profile.membership_auto_renew && (
-              <button
-                id="membership-cancel-autorenew-btn"
-                type="button"
-                disabled={cancellingAutoRenew}
-                onClick={() => void handleCancelAutoRenew()}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-800/80 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-950/80 transition-colors disabled:opacity-60"
+            {changePlanOpen && (
+              <div
+                id="membership-change-plan-panel"
+                className="rounded-xl border border-indigo-200/80 bg-white/85 px-3 py-2.5 text-xs text-indigo-950 dark:border-indigo-800/70 dark:bg-indigo-950/40 dark:text-indigo-100 space-y-2"
               >
-                {cancellingAutoRenew ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <ShieldOff className="h-3.5 w-3.5" />
-                )}
-                <span>
-                  {cancellingAutoRenew
-                    ? t.memberCancellingAutoRenew
-                    : t.memberCancelAutoRenewBtn}
-                </span>
-              </button>
+                <p className="whitespace-normal break-words leading-relaxed">
+                  {t.memberChangePlanHint}
+                </p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    id="membership-quick-switch-cycle-btn"
+                    type="button"
+                    onClick={() =>
+                      setBillingCycle(
+                        billingCycle === 'daily' ? 'weekly' : 'daily',
+                      )
+                    }
+                    className="rounded-lg border border-indigo-300/80 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-100 dark:border-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-200 cursor-pointer"
+                  >
+                    {billingCycle === 'daily'
+                      ? `↻ ${t.memberCycleWeekly}`
+                      : `↻ ${t.memberCycleDaily}`}
+                  </button>
+                </div>
+              </div>
             )}
           </div>
         )}
@@ -242,7 +344,7 @@ export function MembershipTabContent({
               id="membership-type-onetime"
               type="button"
               onClick={() => setAutoRenew(false)}
-              className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all ${
+              className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
                 !autoRenew
                   ? 'bg-white text-neutral-900 shadow-sm dark:bg-neutral-700 dark:text-white'
                   : 'text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white'
@@ -254,7 +356,7 @@ export function MembershipTabContent({
               id="membership-type-autorenew"
               type="button"
               onClick={() => setAutoRenew(true)}
-              className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all ${
+              className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
                 autoRenew
                   ? 'bg-white text-neutral-900 shadow-sm dark:bg-neutral-700 dark:text-white'
                   : 'text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white'
@@ -274,7 +376,7 @@ export function MembershipTabContent({
               id="membership-cycle-daily"
               type="button"
               onClick={() => setBillingCycle('daily')}
-              className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all ${
+              className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
                 billingCycle === 'daily'
                   ? 'bg-white text-neutral-900 shadow-sm dark:bg-neutral-700 dark:text-white'
                   : 'text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white'
@@ -286,7 +388,7 @@ export function MembershipTabContent({
               id="membership-cycle-weekly"
               type="button"
               onClick={() => setBillingCycle('weekly')}
-              className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all ${
+              className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
                 billingCycle === 'weekly'
                   ? 'bg-white text-neutral-900 shadow-sm dark:bg-neutral-700 dark:text-white'
                   : 'text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white'
@@ -303,15 +405,46 @@ export function MembershipTabContent({
         {planCards.map(({ tier, gradient, border, badgeBg, timeExamples }) => {
           const plan = MEMBERSHIP_PLANS[tier]
           const priceGems = getMembershipPriceGems(tier, billingCycle)
-          const isCurrent = activeTier === tier
+          const isCurrentTier = activeTier === tier
+          const isExactCurrentPlan =
+            isCurrentTier && currentCycle === billingCycle
+          const isSwitchingCycleOnly =
+            isCurrentTier && currentCycle !== billingCycle
+          const isUpgrade = activeTier === 'plus' && tier === 'pro'
+          const isDowngrade = activeTier === 'pro' && tier === 'plus'
           const canAfford = currentGems >= priceGems
           const isBusy = subscribingTier === tier
+
+          const buttonLabel = isExactCurrentPlan
+            ? t.memberCurrentPlanBadge
+            : isBusy
+              ? t.memberSubscribing
+              : isUpgrade
+                ? t.memberUpgradeBtn(plan.name, priceGems)
+                : isDowngrade
+                  ? t.memberDowngradeBtn(plan.name, priceGems)
+                  : isSwitchingCycleOnly
+                    ? t.memberSwitchCycleBtn(
+                        billingCycle === 'weekly'
+                          ? t.memberCycleWeeklyShort
+                          : t.memberCycleDailyShort,
+                        priceGems,
+                      )
+                    : t.memberSubscribeBtn(plan.name, priceGems)
+
+          const projectedExpiryFormatted = formatExpiry(
+            getProjectedExpiryIso(billingCycle),
+          )
 
           return (
             <div
               key={tier}
               id={`membership-card-${tier}`}
-              className={`rounded-2xl border ${border} bg-white/85 dark:bg-neutral-900/75 p-4 flex flex-col justify-between gap-4 shadow-sm`}
+              className={`rounded-2xl border ${
+                isCurrentTier
+                  ? 'ring-2 ring-emerald-400/60 dark:ring-emerald-500/50 ' + border
+                  : border
+              } bg-white/85 dark:bg-neutral-900/75 p-4 flex flex-col justify-between gap-4 shadow-sm`}
             >
               <div className="space-y-3">
                 <div className="flex items-start justify-between gap-2">
@@ -327,7 +460,7 @@ export function MembershipTabContent({
                       </h4>
                     </div>
                   </div>
-                  {isCurrent && (
+                  {isCurrentTier && (
                     <span
                       className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${badgeBg}`}
                     >
@@ -374,29 +507,45 @@ export function MembershipTabContent({
               </div>
 
               <div className="space-y-1.5">
+                {activeTier !== 'free' && !isExactCurrentPlan && (
+                  <p className="text-[11px] text-center font-medium text-emerald-700 dark:text-emerald-300">
+                    {t.memberNewExpiryPreview(projectedExpiryFormatted)}
+                  </p>
+                )}
+
                 <button
                   id={`membership-subscribe-${tier}-btn`}
                   type="button"
-                  disabled={isBusy || subscribingTier !== null || !canAfford}
+                  disabled={
+                    isExactCurrentPlan ||
+                    isBusy ||
+                    subscribingTier !== null ||
+                    !canAfford
+                  }
                   onClick={() => void handleSubscribe(tier)}
                   className={`w-full inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-semibold transition-all ${
-                    canAfford
-                      ? `bg-gradient-to-r ${gradient} text-white shadow-sm hover:opacity-95 active:scale-[0.99]`
-                      : 'bg-neutral-200/80 text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400 cursor-not-allowed'
+                    isExactCurrentPlan
+                      ? 'border border-emerald-300/80 bg-emerald-50 text-emerald-800 dark:border-emerald-700/70 dark:bg-emerald-950/50 dark:text-emerald-200 cursor-not-allowed'
+                      : canAfford
+                        ? `bg-gradient-to-r ${gradient} text-white shadow-sm hover:opacity-95 active:scale-[0.99] cursor-pointer`
+                        : 'bg-neutral-200/80 text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400 cursor-not-allowed'
                   }`}
                 >
-                  {isBusy ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
+                  {isExactCurrentPlan ? (
+                    <Lock className="h-4 w-4 shrink-0" />
+                  ) : isBusy ? (
+                    <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                  ) : isUpgrade || isDowngrade || isSwitchingCycleOnly ? (
+                    <ArrowLeftRight className="h-4 w-4 shrink-0" />
                   ) : (
-                    <Sparkles className="h-4 w-4" />
+                    <Sparkles className="h-4 w-4 shrink-0" />
                   )}
-                  <span>
-                    {isBusy
-                      ? t.memberSubscribing
-                      : t.memberSubscribeBtn(plan.name, priceGems)}
+                  <span className="whitespace-normal break-words">
+                    {buttonLabel}
                   </span>
                 </button>
-                {!canAfford && (
+
+                {!isExactCurrentPlan && !canAfford && (
                   <p className="text-[11px] text-center text-rose-600 dark:text-rose-400">
                     {t.memberNeedMoreGems(priceGems, currentGems)}
                   </p>

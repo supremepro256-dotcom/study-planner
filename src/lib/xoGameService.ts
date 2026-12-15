@@ -10,7 +10,7 @@ import type {
   XoSymbol,
 } from '../types'
 import { translateErrorMessage } from './authErrors'
-import { FREE_DAILY_HABIT_SLOTS } from './dailyRoutines'
+import { resolveHabitSlots } from './dailyRoutines'
 import { adjustBotMatchCredits, fetchUserCredits } from './dataService'
 import { getLocalDateString } from './date'
 import {
@@ -1135,10 +1135,13 @@ export function subscribeToProfileCredits(
         if (typeof row.emerald_exchange_count === 'number') {
           patch.emerald_exchange_count = row.emerald_exchange_count
         }
-        if (typeof row.daily_habit_slots === 'number') {
-          patch.daily_habit_slots = Math.max(
-            FREE_DAILY_HABIT_SLOTS,
+        if (
+          typeof row.daily_habit_slots === 'number' ||
+          typeof row.purchased_habit_slots === 'number'
+        ) {
+          patch.daily_habit_slots = resolveHabitSlots(
             row.daily_habit_slots,
+            row.purchased_habit_slots,
           )
         }
         if (typeof row.membership_tier === 'string') {

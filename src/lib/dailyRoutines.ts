@@ -1,6 +1,12 @@
-import type { DailyHabit, HabitInput, Language } from '../types'
+import type {
+  DailyHabit,
+  HabitInput,
+  HabitRoutineType,
+  Language,
+} from '../types'
 
 export const FREE_DAILY_HABIT_SLOTS = 10
+export const MAX_PERSONAL_HABIT_SLOTS = 20
 export const FIRST_EXTRA_HABIT_SLOT_PRICE = 55
 export const EXTRA_HABIT_SLOT_INCREMENT = 5
 export const MAX_EXTRA_HABIT_SLOT_PRICE = 150
@@ -12,7 +18,7 @@ export interface DefaultRoutineTemplate {
 }
 
 /**
- * 10 Default Free Daily Routines
+ * 10 Free System Basic Daily Routines (Tab 1)
  */
 export const DEFAULT_FREE_DAILY_ROUTINES: DefaultRoutineTemplate[] = [
   {
@@ -71,12 +77,7 @@ const DEFAULT_STARTER_TITLE_SET = new Set<string>(
   DEFAULT_FREE_DAILY_ROUTINES.flatMap((item) => {
     const th = item.titleTh.trim().toLowerCase()
     const en = item.titleEn.trim().toLowerCase()
-    return [
-      th,
-      th.replace(/–/g, '-'),
-      en,
-      en.replace(/–/g, '-'),
-    ]
+    return [th, th.replace(/–/g, '-'), en, en.replace(/–/g, '-')]
   }),
 )
 
@@ -88,23 +89,58 @@ export function isDefaultFreeRoutineTitle(title: string): boolean {
   )
 }
 
+/**
+ * Resolves whether a habit belongs to Tab 1 ('basic') or Tab 2 ('personal').
+ * Uses explicit `routine_type` when persisted; falls back to auto-classification by title
+ * for legacy or unmigrated rows.
+ */
+export function resolveHabitRoutineType(
+  habit: Pick<DailyHabit, 'title' | 'routine_type'>,
+): HabitRoutineType {
+  if (habit.routine_type === 'basic' || habit.routine_type === 'personal') {
+    return habit.routine_type
+  }
+  return isDefaultFreeRoutineTitle(habit.title) ? 'basic' : 'personal'
+}
+
+/**
+ * Splits active habits into Tab 1 (basic) and Tab 2 (personal) lists without deleting any habit.
+ */
+export function splitHabitsByRoutineType(habits: DailyHabit[]): {
+  basicHabits: DailyHabit[]
+  personalHabits: DailyHabit[]
+} {
+  const basicHabits: DailyHabit[] = []
+  const personalHabits: DailyHabit[] = []
+  for (const habit of habits) {
+    if (resolveHabitRoutineType(habit) === 'basic') {
+      basicHabits.push(habit)
+    } else {
+      personalHabits.push(habit)
+    }
+  }
+  return { basicHabits, personalHabits }
+}
+
 export function getDefaultFreeRoutineInputs(lang: Language): HabitInput[] {
   return DEFAULT_FREE_DAILY_ROUTINES.map((item) => ({
     title: lang === 'en' ? item.titleEn : item.titleTh,
     icon: item.icon,
+    routine_type: 'basic',
   }))
 }
 
 /**
- * Returns whichever of the 10 default free daily routines are not yet present in `habits`
- * (matching both TH and EN variants so bilingual switches never duplicate).
+ * Returns whichever of the 10 free basic daily routines are not yet present in Tab 1 (`basicHabits`),
+ * matching both TH and EN variants so language switches never duplicate.
  */
 export function getAvailableStarterRoutineInputs(
   habits: DailyHabit[],
   lang: Language,
 ): HabitInput[] {
+  const { basicHabits } = splitHabitsByRoutineType(habits)
   const existingSet = new Set(
-    habits.flatMap((h) => {
+    basicHabits.flatMap((h) => {
       const clean = h.title.trim().toLowerCase()
       return [clean, clean.replace(/–/g, '-')]
     }),
@@ -121,14 +157,67 @@ export function getAvailableStarterRoutineInputs(
   }).map((item) => ({
     title: lang === 'en' ? item.titleEn : item.titleTh,
     icon: item.icon,
+    routine_type: 'basic',
   }))
 }
 
 /**
- * Computes effective total daily habit slots:
- * - Free starter quota: 10 slots
- * - Legacy accounts with K pre-existing habits keep all K habits counted as purchased slots
- *   PLUS 10 free starter slots (e.g. 10 existing -> 20 total slots).
+ * Resolves total habit slots from either `daily_habit_slots` or `10 + purchased_habit_slots`.
+ */
+export function resolveHabitSlots(
+  dailyHabitSlots: unknown,
+  purchasedHabitSlots?: unknown,
+): number {
+  const fromTotal =
+    typeof dailyHabitSlots === 'number' && !Number.isNaN(dailyHabitSlots)
+      ? Math.floor(dailyHabitSlots)
+      : FREE_DAILY_HABIT_SLOTS
+  const fromPurchased =
+    typeof purchasedHabitSlots === 'number' && !Number.isNaN(purchasedHabitSlots)
+      ? FREE_DAILY_HABIT_SLOTS + Math.max(0, Math.floor(purchasedHabitSlots))
+      : FREE_DAILY_HABIT_SLOTS
+  return Math.max(FREE_DAILY_HABIT_SLOTS, fromTotal, fromPurchased)
+}
+
+/**
+ * Computes effective unlocked Tab 2 (Personal Routine) slots:
+ * - Derived from `daily_habit_slots - 10`
+ * - Automatically grandfathers any legacy account with N existing personal habits (`>= N`)
+ */
+export function getEffectivePersonalHabitSlots(
+  profileDailySlots: number | null | undefined,
+  personalHabitCount: number,
+): number {
+  const totalSlots =
+    typeof profileDailySlots === 'number' && !Number.isNaN(profileDailySlots)
+      ? Math.floor(profileDailySlots)
+      : FREE_DAILY_HABIT_SLOTS
+  const savedPurchased = Math.max(0, totalSlots - FREE_DAILY_HABIT_SLOTS)
+  return Math.max(savedPurchased, Math.max(0, personalHabitCount))
+}
+
+export function canUnlockMorePersonalSlots(
+  effectivePersonalSlots: number,
+): boolean {
+  return Math.max(0, Math.floor(effectivePersonalSlots)) < MAX_PERSONAL_HABIT_SLOTS
+}
+
+/**
+ * Progressive price for unlocking the next Tab 2 (Personal) slot:
+ * LEAST(150, 55 + (N * 5)), where N = currently unlocked personal slots.
+ */
+export function getNextPersonalSlotPrice(
+  effectivePersonalSlots: number,
+): number {
+  const n = Math.max(0, Math.floor(effectivePersonalSlots))
+  return Math.min(
+    MAX_EXTRA_HABIT_SLOT_PRICE,
+    FIRST_EXTRA_HABIT_SLOT_PRICE + n * EXTRA_HABIT_SLOT_INCREMENT,
+  )
+}
+
+/**
+ * Legacy helper kept for backward compatibility (maps total slots -> effective total).
  */
 export function getEffectiveHabitSlots(
   profileSlots: number | null | undefined,
@@ -143,10 +232,6 @@ export function getEffectiveHabitSlots(
   )
 }
 
-/**
- * Number of unlocked slots beyond the 10 free starter slots
- * (includes both legacy grandfathered slots and credit-purchased slots).
- */
 export function getPurchasedHabitSlots(currentEffectiveSlots: number): number {
   const safeSlots = Math.max(
     FREE_DAILY_HABIT_SLOTS,
@@ -155,70 +240,56 @@ export function getPurchasedHabitSlots(currentEffectiveSlots: number): number {
   return Math.max(0, safeSlots - FREE_DAILY_HABIT_SLOTS)
 }
 
+export function getNextHabitSlotPrice(currentEffectiveSlots: number): number {
+  return getNextPersonalSlotPrice(getPurchasedHabitSlots(currentEffectiveSlots))
+}
+
 /**
- * One-time idempotent legacy quota migration (mirrors SQL migration for Local Preview Mode):
- * If a pre-existing account already had K habits before the upgrade (not solely the 10 new
- * starter routines), all K existing habits are preserved as purchased slots + 10 free slots.
+ * Auto-classifies habits into 'basic' vs 'personal' and grandfathers legacy Tab 2
+ * personal habits as already-unlocked slots (mirrors SQL migration for Local Preview Mode).
  */
 export function computeLegacyHabitSlotMigration(
   savedSlots: number | null | undefined,
   habits: DailyHabit[],
   alreadyMigrated: boolean,
-): { daily_habit_slots: number; migrated: boolean } {
+): {
+  daily_habit_slots: number
+  purchased_habit_slots: number
+  classifiedHabits: DailyHabit[]
+  migrated: boolean
+} {
   const baseSlots = Math.max(
     FREE_DAILY_HABIT_SLOTS,
     typeof savedSlots === 'number' && !Number.isNaN(savedSlots)
       ? Math.floor(savedSlots)
       : FREE_DAILY_HABIT_SLOTS,
   )
-  if (alreadyMigrated) {
-    return {
-      daily_habit_slots: Math.max(baseSlots, habits.length),
-      migrated: true,
-    }
-  }
 
-  const totalHabits = habits.length
-  const nonStarterCount = habits.filter(
-    (h) => !isDefaultFreeRoutineTitle(h.title),
+  const classifiedHabits = habits.map((habit) => ({
+    ...habit,
+    routine_type: resolveHabitRoutineType(habit),
+  }))
+
+  const personalCount = classifiedHabits.filter(
+    (h) => h.routine_type === 'personal',
   ).length
-  const isPureFreshStarterOnly =
-    totalHabits === FREE_DAILY_HABIT_SLOTS &&
-    nonStarterCount === 0 &&
-    baseSlots === FREE_DAILY_HABIT_SLOTS
 
-  if (totalHabits > 0 && !isPureFreshStarterOnly) {
-    const purchasedSlots =
-      totalHabits + Math.max(0, baseSlots - Math.max(FREE_DAILY_HABIT_SLOTS, totalHabits))
-    return {
-      daily_habit_slots: Math.max(baseSlots, FREE_DAILY_HABIT_SLOTS + purchasedSlots),
-      migrated: true,
-    }
-  }
+  const savedPurchased = Math.max(0, baseSlots - FREE_DAILY_HABIT_SLOTS)
+  const nextPurchased = alreadyMigrated
+    ? Math.max(savedPurchased, personalCount)
+    : Math.max(savedPurchased, personalCount)
 
   return {
-    daily_habit_slots: baseSlots,
+    daily_habit_slots: FREE_DAILY_HABIT_SLOTS + nextPurchased,
+    purchased_habit_slots: nextPurchased,
+    classifiedHabits,
     migrated: true,
   }
 }
 
 /**
- * Progressive price for unlocking the next slot (currentEffectiveSlots + 1):
- * - 0 purchased slots (effectiveSlots = 10 -> slot #11): 55 + (0 * 5) = 55 credits
- * - 1 purchased slot  (effectiveSlots = 11 -> slot #12): 55 + (1 * 5) = 60 credits
- * - 10 legacy/purchased slots (effectiveSlots = 20 -> slot #21): 55 + (10 * 5) = 105 credits
- * - +5 credits per slot, capped at 150 credits/slot.
- */
-export function getNextHabitSlotPrice(currentEffectiveSlots: number): number {
-  const purchasedCount = getPurchasedHabitSlots(currentEffectiveSlots)
-  return Math.min(
-    MAX_EXTRA_HABIT_SLOT_PRICE,
-    FIRST_EXTRA_HABIT_SLOT_PRICE + purchasedCount * EXTRA_HABIT_SLOT_INCREMENT,
-  )
-}
-
-/**
- * Checks whether daily routine completion on `dateStr` is STRICTLY greater than 60% (> 60%).
+ * Checks whether daily routine completion on `dateStr` is STRICTLY greater than 60% (> 60%),
+ * counting ALL active habits combined across BOTH Tab 1 (Basic) and Tab 2 (Personal).
  */
 export function isHabitDayAbove60Percent(
   habits: DailyHabit[],

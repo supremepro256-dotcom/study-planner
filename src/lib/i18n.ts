@@ -767,25 +767,39 @@ export const translations = {
     adminCodeStatusFull: 'เต็มสิทธิ์แล้ว',
     adminCodeStatusExpired: 'หมดอายุ',
     adminNoExpiry: 'ไม่หมดอายุ',
-    // Daily Routine Slot Lock & Progressive Unlocks
+    // Daily Routine 2-Tab System (Basic Free 10 + Personal Expandable up to 20)
+    habitTabBasic: 'กิจวัตรพื้นฐาน (ฟรี 10 อย่าง)',
+    habitTabPersonal: 'กิจวัตรส่วนตัว (ช่องเพิ่มเติม)',
+    habitBasicDesc: 'กิจวัตรพื้นฐานฟรี 10 อย่าง สำหรับสร้างวินัยในทุกวัน',
+    habitPersonalDesc:
+      'พื้นที่กิจวัตรส่วนตัว — ขยายเพิ่มได้สูงสุด 20 ช่อง เพื่อจัดตารางในแบบของคุณ',
+    habitPersonalSlotsBadge: (used: number, unlocked: number, maxSlots: number) =>
+      `ใช้ไป ${used} / ${unlocked} ช่อง (สูงสุด ${maxSlots})`,
     habitSlotsBadge: (used: number, total: number) => `ช่องกิจวัตร ${used} / ${total}`,
     habitSlotsBreakdown: (freeSlots: number, purchasedSlots: number) =>
-      `ฟรี ${freeSlots} + ปลดล็อกแล้ว ${purchasedSlots}`,
-    habitSlotLockedTitle: 'ช่องกิจวัตรประจำวันเต็มแล้ว',
-    habitSlotLockedDesc: (nextSlot: number, price: number) =>
-      `ปลดล็อกช่องที่ ${nextSlot} เพิ่มได้ทันทีด้วย ${price.toLocaleString()} เครดิต (คิดต่อจากจำนวนช่องที่ปลดล็อกแล้ว +5 เครดิต/ช่อง สูงสุด 150 เครดิต)`,
-    habitBuySlotBtn: (nextSlot: number, price: number) =>
-      `ปลดล็อกช่องที่ ${nextSlot} (${price.toLocaleString()} 🪙)`,
-    habitBuyExtraSlotShort: (nextSlot: number, price: number) =>
-      `+ ซื้อช่องที่ ${nextSlot} (${price} 🪙)`,
+      `พื้นฐาน ${freeSlots} + ส่วนตัว ${purchasedSlots}`,
+    habitSlotLockedTitle: 'พื้นที่กิจวัตรส่วนตัวเต็มแล้ว',
+    habitSlotMaxReachedTitle: 'ขยายพื้นที่กิจวัตรส่วนตัวครบสูงสุดแล้ว (20/20 ช่อง)',
+    habitSlotLockedDesc: () =>
+      'พื้นที่กิจวัตรส่วนตัว — ขยายเพิ่มได้สูงสุด 20 ช่อง เพื่อจัดตารางในแบบของคุณ',
+    habitBuySlotBtn: (price: number) =>
+      `ปลดล็อกช่องใหม่ (${price.toLocaleString()} เครดิต)`,
+    habitBuyExtraSlotShort: (price: number) =>
+      `ปลดล็อกช่องใหม่ (${price.toLocaleString()} เครดิต)`,
     habitBuyingSlot: 'กำลังปลดล็อกช่อง...',
-    habitSlotBoughtToast: (newSlots: number, price: number) =>
-      `ปลดล็อกช่องกิจวัตรสำเร็จ! ตอนนี้มีทั้งหมด ${newSlots} ช่อง (-${price.toLocaleString()} 🪙)`,
-    habitSeed10Btn: 'เพิ่มกิจวัตรฟรีเริ่มต้น 10 รายการ',
-    habitStarterPresetsTitle: 'กิจวัตรเริ่มต้นฟรี 10 อย่าง (แยกจากกิจวัตรเดิม):',
+    habitSlotBoughtToast: (personalSlots: number, price: number) =>
+      `ปลดล็อกช่องกิจวัตรส่วนตัวสำเร็จ! ขยายเป็น ${personalSlots} ช่อง (-${price.toLocaleString()} 🪙)`,
+    habitSlotMaxReachedErr: 'คุณขยายพื้นที่กิจวัตรส่วนตัวครบสูงสุด 20 ช่องแล้ว',
+    habitSeed10Btn: 'เพิ่มกิจวัตรพื้นฐานฟรี 10 อย่าง',
+    habitStarterPresetsTitle: 'กิจวัตรพื้นฐานฟรี 10 อย่าง:',
     habitAddMissingStartersBtn: (count: number) =>
-      `+ เพิ่มกิจวัตรฟรีเริ่มต้นที่เหลือ (${count})`,
-    habitClassicPresetsTitle: 'กิจวัตรแนะนำเพิ่มเติม:',
+      `+ เพิ่มกิจวัตรพื้นฐานที่เหลือ (${count})`,
+    habitClassicPresetsTitle: 'ตัวอย่างกิจวัตรแนะนำ:',
+    habitPersonalEmptyHint:
+      'เพิ่มกิจวัตรส่วนตัวของคุณด้านบน หรือเลือกจากตัวอย่างกิจวัตรแนะนำด้านล่างได้เลย',
+    habitPersonalUnlockToAddHint:
+      'ปลดล็อกช่องกิจวัตรส่วนตัวเพื่อเพิ่มรายการใหม่หรือเลือกจากตัวอย่างด้านล่าง',
+    habitQuestBothTabsHint: 'นับรวมความสำเร็จทั้ง 2 แถบสำหรับเควส (>60%)',
     // Emeralds (❇️) & Emerald Shop
     emeraldsUnit: 'อัญมณี',
     yourEmeraldsLabel: 'อัญมณีของคุณ',
@@ -810,16 +824,52 @@ export const translations = {
       `รับเครดิตฟรีรายวัน (+${amt} 🪙)`,
     dailyCreditClaimedToastWithAmount: (amt: number) =>
       `ได้รับเครดิตฟรีรายวัน +${amt} 🪙 เรียบร้อยแล้ว!`,
-    // Profile Tabs & Study Plus / Study Pro Membership
+    // Profile Tabs, Credit Fees & Study Plus / Study Pro Membership
     menuMembershipBtn: 'สมาชิก Study Plus / Pro',
     menuQuestsBtn: 'เควสรายวัน & รายสัปดาห์',
     profileTabProfile: 'โปรไฟล์ & สถิติ',
     profileTabQuests: 'เควส',
     profileTabMembership: 'สมาชิก Plus/Pro',
+    profileNameFeeBadge: 'ค่าบริการ 1,000 เครดิต/ครั้ง',
+    profileAvatarFeeBadge: 'ค่าบริการ 1,500 เครดิต/ครั้ง',
+    profileConfirmNameTitle: 'ยืนยันการเปลี่ยนชื่อแสดงผล',
+    profileConfirmAvatarTitle: 'ยืนยันการเปลี่ยนรูปโปรไฟล์',
+    profileConfirmFeeLabel: 'ค่าบริการ',
+    profileConfirmCurrentBalance: 'เครดิตคงเหลือปัจจุบัน',
+    profileConfirmRemainingBalance: 'เครดิตคงเหลือหลังทำรายการ',
+    profileConfirmOldNameLabel: 'ชื่อเดิม',
+    profileConfirmNewNameLabel: 'ชื่อใหม่',
+    profileConfirmPayBtn: (cost: number) =>
+      `ยืนยันและชำระ ${cost.toLocaleString()} 🪙`,
+    profileInsufficientCreditsErr: (cost: number, have: number) =>
+      `เครดิตไม่เพียงพอ (ต้องใช้ ${cost.toLocaleString()} 🪙 แต่คุณมี ${have.toLocaleString()} 🪙)`,
+    profileNameUnchangedErr: 'ชื่อแสดงผลเหมือนเดิม ไม่มีการเปลี่ยนแปลง',
+    profileNameTooLongErr: 'ชื่อแสดงผลต้องยาวไม่เกิน 60 ตัวอักษร',
+    profileFeeSchemaNotReadyErr:
+      'ระบบหลังบ้านยังไม่พร้อม กรุณารันไฟล์ SQL routine_tabs_membership_profile_fees_upgrade.sql ใน Supabase ก่อน',
+    toastNameUpdatedWithCost: (cost: number) =>
+      `อัปเดตชื่อแสดงผลเรียบร้อยแล้ว (-${cost.toLocaleString()} 🪙)`,
+    toastAvatarUpdatedWithCost: (cost: number) =>
+      `อัปเดตรูปโปรไฟล์เรียบร้อยแล้ว (-${cost.toLocaleString()} 🪙)`,
     memberTitle: 'สมาชิก Study Plus & Study Pro',
     memberSubtitle:
       'ปลดล็อกเครดิตรายวันเพิ่ม เวลาคิดในเกมเพิ่มเฉพาะฝั่งคุณ และลดความแม่นยำของ Bot',
     memberCurrentPlanLabel: 'สถานะสมาชิกปัจจุบัน',
+    memberCurrentPlanBadge: 'แพ็กเกจปัจจุบัน (Current Plan)',
+    memberChangePlanBtn: 'เปลี่ยนแพ็กเกจ (Change Plan)',
+    memberChangePlanCloseBtn: 'ปิดโหมดเปลี่ยนแพ็กเกจ',
+    memberChangePlanHint:
+      'เลือกอัปเกรด (Plus → Pro), ดาวน์เกรด (Pro → Plus) หรือสลับรอบบิล (รายวัน ↔ รายสัปดาห์) ด้านล่าง — เวลาที่เหลืออยู่จะถูกบวกทบต่อให้อัตโนมัติ ไม่เสียเวลาฟรี',
+    memberUpgradeBtn: (planName: string, gems: number) =>
+      `อัปเกรดเป็น ${planName} (${gems} 💎)`,
+    memberDowngradeBtn: (planName: string, gems: number) =>
+      `ดาวน์เกรดเป็น ${planName} (${gems} 💎)`,
+    memberSwitchCycleBtn: (cycleLabel: string, gems: number) =>
+      `เปลี่ยนเป็น${cycleLabel} (${gems} 💎)`,
+    memberAlreadyOnPlanToast:
+      'คุณกำลังใช้งานแพ็กเกจและรอบบิลนี้อยู่แล้ว ไม่สามารถซื้อซ้ำได้',
+    memberNewExpiryPreview: (formatted: string) =>
+      `วันหมดอายุใหม่: ${formatted}`,
     memberFreeLabel: 'สมาชิกทั่วไป (Free)',
     memberActiveUntil: (formatted: string) => `ใช้งานได้ถึง ${formatted}`,
     memberAutoRenewOn: 'ต่ออายุอัตโนมัติ: เปิดอยู่',
@@ -834,20 +884,22 @@ export const translations = {
     memberCycleLabel: 'รอบระยะเวลา',
     memberCycleDaily: 'รายวัน (1 วัน)',
     memberCycleWeekly: 'รายสัปดาห์ (7 วัน)',
+    memberCycleDailyShort: 'รายวัน',
+    memberCycleWeeklyShort: 'รายสัปดาห์',
     memberPerDaySuffix: '💎 / วัน',
     memberPerWeekSuffix: '💎 / สัปดาห์',
     memberSubscribeBtn: (planName: string, gems: number) =>
       `สมัคร ${planName} (${gems} 💎)`,
-    memberSubscribing: 'กำลังสมัครสมาชิก...',
+    memberSubscribing: 'กำลังดำเนินการ...',
     memberSubscribedToast: (planName: string) =>
-      `👑 สมัคร ${planName} สำเร็จ! สิทธิพิเศษมีผลทันที`,
+      `👑 อัปเดตสมาชิก ${planName} สำเร็จ! สิทธิพิเศษและวันหมดอายุใหม่มีผลทันที`,
     memberPerkDailyCredits: (amt: number) =>
       `เครดิตฟรีรายวันเพิ่มเป็น ${amt} เครดิต/วัน (จากปกติ 5)`,
     memberPerkTimeBonus: (pct: number, examples: string) =>
       `เพิ่มเวลาคิด XO & Science Battle เฉพาะฝั่งคุณ +${pct}% (${examples})`,
     memberPerkBotNerf: (pct: number) =>
       `ลดความแม่นยำของ Bot ลง ${pct}% แบบสัมพัทธ์`,
-    memberActiveBadge: 'กำลังใช้งาน',
+    memberActiveBadge: 'แพ็กเกจปัจจุบัน',
     memberNeedMoreGems: (cost: number, have: number) =>
       `ต้องใช้ ${cost} 💎 (คุณมี ${have} 💎)`,
     memberTimeBonusTag: (pct: number) => `+${pct}% เวลาพิเศษ`,
@@ -1656,25 +1708,39 @@ export const translations = {
     adminCodeStatusFull: 'Maxed Out',
     adminCodeStatusExpired: 'Expired',
     adminNoExpiry: 'Never expires',
-    // Daily Routine Slot Lock & Progressive Unlocks
+    // Daily Routine 2-Tab System (Basic Free 10 + Personal Expandable up to 20)
+    habitTabBasic: 'Basic Routines (10 Free)',
+    habitTabPersonal: 'Personal Routines (Extra Slots)',
+    habitBasicDesc: '10 free foundational daily routines to build steady habits',
+    habitPersonalDesc:
+      'Personal Routine Space — Expand up to 20 custom slots to tailor your schedule',
+    habitPersonalSlotsBadge: (used: number, unlocked: number, maxSlots: number) =>
+      `${used} / ${unlocked} slots used (max ${maxSlots})`,
     habitSlotsBadge: (used: number, total: number) => `Slots ${used} / ${total}`,
     habitSlotsBreakdown: (freeSlots: number, purchasedSlots: number) =>
-      `${freeSlots} free + ${purchasedSlots} unlocked`,
-    habitSlotLockedTitle: 'Daily routine slots are full',
-    habitSlotLockedDesc: (nextSlot: number, price: number) =>
-      `Unlock slot #${nextSlot} now for ${price.toLocaleString()} credits (scales from unlocked slots, +5 credits/slot, capped at 150 credits).`,
-    habitBuySlotBtn: (nextSlot: number, price: number) =>
-      `Unlock Slot #${nextSlot} (${price.toLocaleString()} 🪙)`,
-    habitBuyExtraSlotShort: (nextSlot: number, price: number) =>
-      `+ Unlock #${nextSlot} (${price} 🪙)`,
+      `${freeSlots} basic + ${purchasedSlots} personal`,
+    habitSlotLockedTitle: 'Personal routine slots are full',
+    habitSlotMaxReachedTitle: 'Maximum personal routine space unlocked (20/20 slots)',
+    habitSlotLockedDesc: () =>
+      'Personal Routine Space — Expand up to 20 custom slots to tailor your schedule',
+    habitBuySlotBtn: (price: number) =>
+      `Unlock New Slot (${price.toLocaleString()} Credits)`,
+    habitBuyExtraSlotShort: (price: number) =>
+      `Unlock New Slot (${price.toLocaleString()} Credits)`,
     habitBuyingSlot: 'Unlocking slot...',
-    habitSlotBoughtToast: (newSlots: number, price: number) =>
-      `Unlocked! You now have ${newSlots} daily routine slots (-${price.toLocaleString()} 🪙)`,
-    habitSeed10Btn: 'Add 10 Free Starter Routines',
-    habitStarterPresetsTitle: '10 Free Starter Routines (separate from legacy routines):',
+    habitSlotBoughtToast: (personalSlots: number, price: number) =>
+      `Personal slot unlocked! Expanded to ${personalSlots} slots (-${price.toLocaleString()} 🪙)`,
+    habitSlotMaxReachedErr: 'You have unlocked the maximum 20 personal routine slots',
+    habitSeed10Btn: 'Add 10 Free Basic Routines',
+    habitStarterPresetsTitle: '10 Free Basic Routines:',
     habitAddMissingStartersBtn: (count: number) =>
-      `+ Add Remaining Free Starter Routines (${count})`,
-    habitClassicPresetsTitle: 'Classic quick-add routines:',
+      `+ Add Remaining Basic Routines (${count})`,
+    habitClassicPresetsTitle: 'Classic Sample Routines:',
+    habitPersonalEmptyHint:
+      'Add your own personal routine above or pick from the classic sample routines below.',
+    habitPersonalUnlockToAddHint:
+      'Unlock a personal routine slot to create custom items or add from the samples below.',
+    habitQuestBothTabsHint: 'Counts active routines across both tabs for Quests (>60%)',
     // Emeralds (❇️) & Emerald Shop
     emeraldsUnit: 'emeralds',
     yourEmeraldsLabel: 'Your Emeralds',
@@ -1699,16 +1765,52 @@ export const translations = {
       `Claim Daily Free (+${amt} 🪙)`,
     dailyCreditClaimedToastWithAmount: (amt: number) =>
       `Claimed +${amt} 🪙 daily free credits!`,
-    // Profile Tabs & Study Plus / Study Pro Membership
+    // Profile Tabs, Credit Fees & Study Plus / Study Pro Membership
     menuMembershipBtn: 'Study Plus / Pro Membership',
     menuQuestsBtn: 'Daily & Weekly Quests',
     profileTabProfile: 'Profile & Streak',
     profileTabQuests: 'Quests',
     profileTabMembership: 'Plus / Pro',
+    profileNameFeeBadge: 'Fee: 1,000 credits/change',
+    profileAvatarFeeBadge: 'Fee: 1,500 credits/change',
+    profileConfirmNameTitle: 'Confirm Display Name Change',
+    profileConfirmAvatarTitle: 'Confirm Profile Photo Change',
+    profileConfirmFeeLabel: 'Service Fee',
+    profileConfirmCurrentBalance: 'Current Credits',
+    profileConfirmRemainingBalance: 'Credits After Change',
+    profileConfirmOldNameLabel: 'Current Name',
+    profileConfirmNewNameLabel: 'New Name',
+    profileConfirmPayBtn: (cost: number) =>
+      `Confirm & Pay ${cost.toLocaleString()} 🪙`,
+    profileInsufficientCreditsErr: (cost: number, have: number) =>
+      `Insufficient credits (requires ${cost.toLocaleString()} 🪙, you have ${have.toLocaleString()} 🪙)`,
+    profileNameUnchangedErr: 'Display name is unchanged',
+    profileNameTooLongErr: 'Display name must be 60 characters or fewer',
+    profileFeeSchemaNotReadyErr:
+      'Backend RPC not ready — please run routine_tabs_membership_profile_fees_upgrade.sql in Supabase first',
+    toastNameUpdatedWithCost: (cost: number) =>
+      `Display name updated (-${cost.toLocaleString()} 🪙)`,
+    toastAvatarUpdatedWithCost: (cost: number) =>
+      `Profile photo updated (-${cost.toLocaleString()} 🪙)`,
     memberTitle: 'Study Plus & Study Pro Membership',
     memberSubtitle:
       'Boost daily free credits, expand your own game turn/question timer, and weaken StudyBot accuracy',
     memberCurrentPlanLabel: 'Current Membership',
+    memberCurrentPlanBadge: 'Current Plan',
+    memberChangePlanBtn: 'Change Plan',
+    memberChangePlanCloseBtn: 'Close Change Plan',
+    memberChangePlanHint:
+      'Upgrade (Plus → Pro), downgrade (Pro → Plus), or switch billing cycle (Daily ↔ Weekly) below — your remaining paid time is automatically preserved and extended.',
+    memberUpgradeBtn: (planName: string, gems: number) =>
+      `Upgrade to ${planName} (${gems} 💎)`,
+    memberDowngradeBtn: (planName: string, gems: number) =>
+      `Downgrade to ${planName} (${gems} 💎)`,
+    memberSwitchCycleBtn: (cycleLabel: string, gems: number) =>
+      `Switch to ${cycleLabel} (${gems} 💎)`,
+    memberAlreadyOnPlanToast:
+      'You are already on this exact plan and billing cycle',
+    memberNewExpiryPreview: (formatted: string) =>
+      `New expiration: ${formatted}`,
     memberFreeLabel: 'Free Plan',
     memberActiveUntil: (formatted: string) => `Active until ${formatted}`,
     memberAutoRenewOn: 'Auto-Renew: ON',
@@ -1723,20 +1825,22 @@ export const translations = {
     memberCycleLabel: 'Billing Cycle',
     memberCycleDaily: 'Daily (1 day)',
     memberCycleWeekly: 'Weekly (7 days)',
+    memberCycleDailyShort: 'Daily',
+    memberCycleWeeklyShort: 'Weekly',
     memberPerDaySuffix: '💎 / day',
     memberPerWeekSuffix: '💎 / week',
     memberSubscribeBtn: (planName: string, gems: number) =>
       `Get ${planName} (${gems} 💎)`,
-    memberSubscribing: 'Subscribing...',
+    memberSubscribing: 'Processing...',
     memberSubscribedToast: (planName: string) =>
-      `👑 Activated ${planName}! Your perks are live immediately`,
+      `👑 Updated to ${planName}! Your perks and new expiry are live immediately`,
     memberPerkDailyCredits: (amt: number) =>
       `Daily free credits upgraded to ${amt}/day (up from 5)`,
     memberPerkTimeBonus: (pct: number, examples: string) =>
       `+${pct}% thinking time on YOUR side in XO & Science Battle (${examples})`,
     memberPerkBotNerf: (pct: number) =>
       `${pct}% relative reduction in StudyBot accuracy`,
-    memberActiveBadge: 'Active',
+    memberActiveBadge: 'Current Plan',
     memberNeedMoreGems: (cost: number, have: number) =>
       `Needs ${cost} 💎 (you have ${have} 💎)`,
     memberTimeBonusTag: (pct: number) => `+${pct}% Time`,

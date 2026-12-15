@@ -16,8 +16,10 @@ import {
 import { translateErrorMessage } from './authErrors'
 import {
   FREE_DAILY_HABIT_SLOTS,
-  getEffectiveHabitSlots,
-  getNextHabitSlotPrice,
+  MAX_PERSONAL_HABIT_SLOTS,
+  getEffectivePersonalHabitSlots,
+  getNextPersonalSlotPrice,
+  resolveHabitSlots,
 } from './dailyRoutines'
 import { adjustBotMatchCredits, DEFAULT_USER_CREDITS } from './dataService'
 import { getLocalDateString } from './date'
@@ -223,6 +225,12 @@ function mapEconomyError(message: string): Error {
   }
   if (/REDEEM_CODE_ALREADY_USED/i.test(message)) {
     return new Error('REDEEM_CODE_ALREADY_USED')
+  }
+  if (/ALREADY_ON_CURRENT_PLAN/i.test(message)) {
+    return new Error('ALREADY_ON_CURRENT_PLAN')
+  }
+  if (/MAX_PERSONAL_HABIT_SLOTS_REACHED/i.test(message)) {
+    return new Error('MAX_PERSONAL_HABIT_SLOTS_REACHED')
   }
   if (/FORBIDDEN_ADMIN_ONLY/i.test(message)) {
     return new Error('FORBIDDEN_ADMIN_ONLY')
@@ -607,15 +615,16 @@ export async function exchangeForEmeralds(
 }
 
 /**
- * Unlock 1 additional Daily Habit slot (Slot 11 = 55 credits, +5/slot, capped at 150 credits).
- * Respects grandfathering for existing accounts with >10 habits!
+ * Unlock 1 additional Tab 2 (Personal Routine) slot (max 20 personal slots).
+ * Prices progressively from currently unlocked/grandfathered personal slots: LEAST(150, 55 + N * 5).
  */
 export async function buyDailyHabitSlot(
   userId: string,
-  existingHabitCount: number,
+  personalHabitCount: number,
 ): Promise<{
   credits: number
   daily_habit_slots: number
+  purchasedSlots: number
   pricePaid: number
 }> {
   if (isSupabaseConfigured && supabase) {
@@ -624,9 +633,20 @@ export async function buyDailyHabitSlot(
       throw mapEconomyError(error?.message ?? 'ไม่สามารถซื้อช่องกิจวัตรเพิ่มได้')
     }
     const row = data as Record<string, unknown>
+    const totalSlots = resolveHabitSlots(
+      typeof row.daily_habit_slots === 'number'
+        ? row.daily_habit_slots
+        : Number(row.daily_habit_slots ?? FREE_DAILY_HABIT_SLOTS + 1),
+      typeof row.purchased_slots === 'number' ? row.purchased_slots : undefined,
+    )
+    const purchasedSlots =
+      typeof row.purchased_slots === 'number'
+        ? row.purchased_slots
+        : Math.max(0, totalSlots - FREE_DAILY_HABIT_SLOTS)
     return {
       credits: Number(row.credits ?? 0),
-      daily_habit_slots: Number(row.daily_habit_slots ?? FREE_DAILY_HABIT_SLOTS + 1),
+      daily_habit_slots: totalSlots,
+      purchasedSlots,
       pricePaid: Number(row.price_paid ?? 55),
     }
   }
@@ -639,33 +659,40 @@ export async function buyDailyHabitSlot(
   const user = users[idx]
   const currentCredits =
     typeof user.credits === 'number' ? user.credits : DEFAULT_USER_CREDITS
-  const effectiveSlots = getEffectiveHabitSlots(
+  const effectivePersonalSlots = getEffectivePersonalHabitSlots(
     user.daily_habit_slots,
-    existingHabitCount,
+    personalHabitCount,
   )
-  const price = getNextHabitSlotPrice(effectiveSlots)
+  if (effectivePersonalSlots >= MAX_PERSONAL_HABIT_SLOTS) {
+    throw new Error('MAX_PERSONAL_HABIT_SLOTS_REACHED')
+  }
+  const price = getNextPersonalSlotPrice(effectivePersonalSlots)
   if (currentCredits < price) {
     throw new Error('INSUFFICIENT_CREDITS')
   }
 
   const nextCredits = currentCredits - price
-  const nextSlots = effectiveSlots + 1
+  const nextPurchased = effectivePersonalSlots + 1
+  const nextTotalSlots = FREE_DAILY_HABIT_SLOTS + nextPurchased
   users[idx] = {
     ...user,
     credits: nextCredits,
-    daily_habit_slots: nextSlots,
+    daily_habit_slots: nextTotalSlots,
   }
   writeJson(LOCAL_USERS_KEY, users)
 
   return {
     credits: nextCredits,
-    daily_habit_slots: nextSlots,
+    daily_habit_slots: nextTotalSlots,
+    purchasedSlots: nextPurchased,
     pricePaid: price,
   }
 }
 
 /**
- * Subscribe / extend Study Plus or Study Pro (Daily or Weekly, One-Time or Auto-Renew)
+ * Subscribe or Change Plan for Study Plus / Study Pro (Daily or Weekly, One-Time or Auto-Renew).
+ * - Blocks duplicate purchase of exact active (tier + billingCycle) -> ALREADY_ON_CURRENT_PLAN
+ * - Always extends expiry from GREATEST(now(), membership_expires_at) so paid time is never lost
  */
 export async function subscribeMembership(
   userId: string,
@@ -682,7 +709,29 @@ export async function subscribeMembership(
     if (error || !data) {
       throw mapEconomyError(error?.message ?? 'ไม่สามารถสมัครสมาชิกได้')
     }
-    return fetchProfileEconomy(userId)
+    const row = data as Record<string, unknown>
+    const fetched = await fetchProfileEconomy(userId)
+    const rpcTier = normalizeMembershipTier(row.membership_tier)
+    const rpcCycle = normalizeBillingCycle(row.membership_billing_cycle)
+    const rpcExpires =
+      typeof row.membership_expires_at === 'string'
+        ? row.membership_expires_at
+        : fetched.membership_expires_at
+    const rpcAutoRenew =
+      typeof row.membership_auto_renew === 'boolean'
+        ? row.membership_auto_renew
+        : fetched.membership_auto_renew
+    const rpcGems =
+      typeof row.gems === 'number' ? row.gems : fetched.gems
+
+    return {
+      ...fetched,
+      gems: rpcGems,
+      membership_tier: rpcTier !== 'free' ? rpcTier : fetched.membership_tier,
+      membership_billing_cycle: rpcCycle ?? fetched.membership_billing_cycle,
+      membership_expires_at: rpcExpires,
+      membership_auto_renew: rpcAutoRenew,
+    }
   }
 
   // Local Preview Mode
@@ -691,6 +740,19 @@ export async function subscribeMembership(
   if (idx === -1) throw new Error('PROFILE_NOT_FOUND')
 
   const user = users[idx]
+  const nowMs = Date.now()
+  const curTier = normalizeMembershipTier(user.membership_tier)
+  const curCycle = normalizeBillingCycle(user.membership_billing_cycle)
+  const curExpMs = user.membership_expires_at
+    ? Date.parse(user.membership_expires_at)
+    : NaN
+  const isActive =
+    curTier !== 'free' && !Number.isNaN(curExpMs) && curExpMs > nowMs
+
+  if (isActive && curTier === tier && (curCycle ?? 'daily') === billingCycle) {
+    throw new Error('ALREADY_ON_CURRENT_PLAN')
+  }
+
   const currentGems = typeof user.gems === 'number' ? user.gems : 0
   const gemCost = getMembershipPriceGems(tier, billingCycle)
   if (currentGems < gemCost) {
@@ -699,14 +761,7 @@ export async function subscribeMembership(
 
   const durationMs =
     (billingCycle === 'weekly' ? 7 : 1) * 24 * 60 * 60 * 1000
-  const nowMs = Date.now()
-  const curExpMs = user.membership_expires_at
-    ? Date.parse(user.membership_expires_at)
-    : NaN
-  const baseMs =
-    user.membership_tier === tier && !Number.isNaN(curExpMs) && curExpMs > nowMs
-      ? curExpMs
-      : nowMs
+  const baseMs = isActive ? Math.max(nowMs, curExpMs) : nowMs
   const nextExpires = new Date(baseMs + durationMs).toISOString()
 
   users[idx] = {
@@ -732,7 +787,16 @@ export async function cancelMembershipAutoRenew(
     if (error || !data) {
       throw mapEconomyError(error?.message ?? 'ไม่สามารถยกเลิกการต่ออายุอัตโนมัติได้')
     }
-    return fetchProfileEconomy(userId)
+    const row = data as Record<string, unknown>
+    const fetched = await fetchProfileEconomy(userId)
+    return {
+      ...fetched,
+      membership_auto_renew: false,
+      membership_expires_at:
+        typeof row.membership_expires_at === 'string'
+          ? row.membership_expires_at
+          : fetched.membership_expires_at,
+    }
   }
 
   // Local Preview Mode

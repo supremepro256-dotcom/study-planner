@@ -139,11 +139,14 @@ export interface TaskInput {
   due_date?: string | null
 }
 
+export type HabitRoutineType = 'basic' | 'personal'
+
 export interface DailyHabit {
   id: string
   user_id: string
   title: string
   icon: string
+  routine_type?: HabitRoutineType
   completed_dates: string[]
   created_at: string
   updated_at: string
@@ -152,6 +155,7 @@ export interface DailyHabit {
 export interface HabitInput {
   title: string
   icon?: string
+  routine_type?: HabitRoutineType
 }
 
 export type FriendshipStatus = 'pending' | 'accepted' | 'rejected'
